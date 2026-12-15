@@ -70,6 +70,21 @@ def json_bool(body: Mapping[str, Any], key: str, default: bool) -> tuple[bool, s
     return default, f"{key} must be true or false"
 
 
+def json_optional_float(
+    body: Mapping[str, Any], key: str, low: float, high: float
+) -> tuple[float | None, str | None]:
+    """Read an optional JSON number. Missing stays None. `true` is not `1`."""
+    if key not in body or body[key] is None:
+        return None, None
+    value = body[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None, f"{key} must be a number between {low:g} and {high:g}"
+    number = float(value)
+    if number < low or number > high:
+        return None, f"{key} must be a number between {low:g} and {high:g}"
+    return number, None
+
+
 def json_int(
     body: Mapping[str, Any], key: str, default: int, low: int, high: int
 ) -> tuple[int, str | None]:

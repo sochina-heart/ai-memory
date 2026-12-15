@@ -23,11 +23,13 @@ import { readEnum, useRoute } from '../route.tsx'
 import { useSession } from '../session.tsx'
 import type { ReviewRecord, ReviewStatus, ReviewTool } from '../types.ts'
 import { SkillDraftsPanel } from '../components/SkillDraftsPanel.tsx'
+import { DedupePanel } from '../components/DedupePanel.tsx'
 import { ReviewSource } from '../components/ReviewSource.tsx'
 import { REVIEW_TOOLS, reviewToolLabel } from '../review.ts'
 
 const VIEWS = [
   { value: 'queue', label: '待审队列' },
+  { value: 'dedupe', label: '可合并' },
   { value: 'archive', label: '已归档' },
   { value: 'drafts', label: '技能草稿' },
 ] as const
@@ -314,7 +316,9 @@ export function ReviewQueuePage() {
           onChange={(next) => setQuery({ tab: next === 'queue' ? null : next })}
         />
       </div>
-      {view === 'archive' ? (
+      {view === 'dedupe' ? (
+        <DedupePanel />
+      ) : view === 'archive' ? (
         <ReviewArchivePanel />
       ) : view === 'drafts' ? (
         <SkillDraftsPanel />

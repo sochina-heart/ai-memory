@@ -391,10 +391,76 @@ def connect(path: str) -> sqlite3.Connection:
         ON review_archive (archived_at, id)
         """
     )
+    # Near-duplicate pairs for human review. Not review_item: a pending review
+    # row is hidden from search while the gate is on, and these memories are
+    # already live. The body stays in Qdrant.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS dedupe_candidate (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            project TEXT NOT NULL DEFAULT '',
+            left_id TEXT NOT NULL,
+            right_id TEXT NOT NULL,
+            suggested_keep TEXT NOT NULL,
+            cosine REAL NOT NULL,
+            relation TEXT NOT NULL,
+            status TEXT NOT NULL,
+            origin TEXT NOT NULL DEFAULT 'app'
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS dedupe_candidate_pair
+        ON dedupe_candidate (left_id, right_id)
+        """
+    )
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS dedupe_candidate_status
+        ON dedupe_candidate (status, updated_at, id)
+        """
+    )
     connection.execute(
         """
         CREATE INDEX IF NOT EXISTS review_archive_memory
         ON review_archive (memory_id)
+        """
+    )
+    # Per-scope retention. A blank project, user_id, or category matches any
+    # value. The singleton settings row is inserted on read, not here.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS retention_rule (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            project TEXT NOT NULL DEFAULT '',
+            user_id TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL DEFAULT '',
+            ttl_days INTEGER NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS retention_rule_scope
+        ON retention_rule (project, user_id, category)
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS retention_setting (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            enabled INTEGER NOT NULL DEFAULT 0,
+            interval_hours INTEGER NOT NULL DEFAULT 24,
+            orphan_days INTEGER NOT NULL DEFAULT 0,
+            last_run TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT ''
+        )
         """
     )
     _tighten(file)

@@ -691,6 +691,14 @@ def access_stamp(payload: Mapping[str, Any]) -> datetime | None:
     )
 
 
+def is_protected(payload: Mapping[str, Any]) -> bool:
+    """True when the point is pinned against cold storage, distill, and evolve."""
+    value = payload.get("protected")
+    if value is True:
+        return True
+    return isinstance(value, str) and value.strip().lower() in {"1", "true", "yes"}
+
+
 def should_cold(
     payload: Mapping[str, Any],
     *,
@@ -702,9 +710,10 @@ def should_cold(
     Age is `last_accessed_at`, then `updated_at`, then `created_at`.
     Search ranking's half-life is not an input, so tuning that decay
     cannot change which memories are marked cold. `after_days <= 0`
-    marks nothing. A missing stamp marks nothing.
+    marks nothing. A missing stamp marks nothing. A protected point
+    stays hot.
     """
-    if after_days <= 0 or is_core(payload) or is_hidden(payload, now=now):
+    if after_days <= 0 or is_core(payload) or is_protected(payload) or is_hidden(payload, now=now):
         return False
     stamp = access_stamp(payload)
     if stamp is None:

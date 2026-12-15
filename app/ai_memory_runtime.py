@@ -866,6 +866,7 @@ def _annotation_fields(payload: Mapping[str, Any]) -> dict[str, Any]:
         "staging_reason",
         "workflow_review",
         "workflow_review_at",
+        "protected",
     ):
         value = payload.get(key)
         if value:

@@ -1,9 +1,6 @@
 # 测试
 
-已经进套件的行为以 `tests/` 为准。还没生成的用例只有两份：
-
-- [缺口形状与审核「不进检索」](2026-12-13-pending-gap-shape-review-search.md)
-- [失败路径日志](2026-12-13-pending-log-paths.md)
+已经进套件的行为以 `tests/` 为准。当前没有待生成的清单。
 
 评测基线在 [eval-history.md](eval-history.md)。协议和重跑脚本是 `scripts/eval-recall.py`。
 

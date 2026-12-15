@@ -87,33 +87,38 @@ def _as_vector(value: Any) -> list[float] | None:
         return None
 
 
-def _find_near_duplicate(user_ids: Sequence[str], vector: Sequence[float]) -> dict[str, Any] | None:
-    """Reuse a same-scope memory when its stored vector is close enough.
+def near_matches(
+    user_ids: Sequence[str],
+    vector: Sequence[float],
+    *,
+    exclude_id: str = "",
+    threshold: float | None = None,
+) -> list[dict[str, Any]] | None:
+    """Same-scope neighbors at or above the cosine threshold, in search order.
 
-    Exact text is handled separately and does not need an embedding. This only
-    runs after a vector exists. Search scores are not trusted: the fake store
-    uses them for rank tests, while Qdrant cosine is recomputed from the
-    stored vector. The search asks for those vectors so a second read is only
-    needed when a hit came back without one. A missing vector does not match.
+    Exact text is a separate check and does not need an embedding. Search scores
+    are not trusted: cosine is recomputed from the stored vector. A missing
+    vector does not match. Hidden points and `exclude_id` are omitted. None
+    means the vector read failed; an empty list means nothing was close enough.
+    This does not consult DEDUPE_ENABLED. The write path checks that itself.
     """
-    threshold = float(rt.DEDUPE_COSINE)
+    floor = float(rt.DEDUPE_COSINE if threshold is None else threshold)
     if (
-        not rt.DEDUPE_ENABLED
-        or threshold <= 0.0
-        or threshold > 1.0
+        floor <= 0.0
+        or floor > 1.0
         or rt.QDRANT_CLIENT is None
         or not user_ids
         or not vector
         or not hasattr(rt.memory, "vector_store")
     ):
-        return None
+        return []
     filters: dict[str, Any] = (
         {"user_id": user_ids[0]} if len(user_ids) == 1 else {"user_id": {"in": list(user_ids)}}
     )
     try:
         raw = rt.memory.vector_store.search("", list(vector), 8, filters, with_vectors=True)
     except Exception:
-        rt.logger.warning("near dedupe search failed, storing anyway", exc_info=True)
+        rt.logger.warning("near dedupe search failed", exc_info=True)
         return None
     rows = raw.get("results") if isinstance(raw, dict) else raw
     if not isinstance(rows, (list, tuple)):
@@ -153,31 +158,56 @@ def _find_near_duplicate(user_ids: Sequence[str], vector: Sequence[float]) -> di
         for point in points:
             ready.append((str(point.id), point.payload or {}, getattr(point, "vector", None)))
     if not ready:
-        return None
+        return []
     query = _as_vector(vector)
     if query is None:
-        return None
-    best_id = ""
-    best_memory = ""
-    best_score = threshold
-    found = False
+        return []
+    found: list[dict[str, Any]] = []
+    skipped = (exclude_id or "").strip()
     for point_id, payload, stored_vector in ready:
-        if rt._is_hidden(payload):
+        if point_id == skipped or rt._is_hidden(payload):
             continue
         stored = _as_vector(stored_vector)
         if stored is None:
             continue
         score = cosine_similarity(query, stored)
-        if score is None or score < best_score:
+        if score is None or score < floor:
             continue
-        found = True
-        best_score = score
-        best_id = point_id
-        best_memory = rt._payload_text(payload)
-    if not found:
+        found.append(
+            {
+                "id": point_id,
+                "memory": rt._payload_text(payload),
+                "cosine": float(score),
+                "updated_at": str(payload.get("updated_at") or ""),
+                "project": str(payload.get("project") or ""),
+            }
+        )
+    return found
+
+
+def _find_near_duplicate(user_ids: Sequence[str], vector: Sequence[float]) -> dict[str, Any] | None:
+    """Reuse a same-scope memory when its stored vector is close enough.
+
+    Exact text is handled separately and does not need an embedding. This only
+    runs after a vector exists. The last neighbor at the highest cosine wins,
+    including a tie at the threshold.
+    """
+    threshold = float(rt.DEDUPE_COSINE)
+    if not rt.DEDUPE_ENABLED or threshold <= 0.0 or threshold > 1.0:
         return None
-    rt.logger.info("dedupe near id=%s cosine=%.3f", best_id, best_score)
-    return {"id": best_id, "memory": best_memory, "event": "DEDUPED"}
+    hits = near_matches(user_ids, vector, threshold=threshold)
+    if not hits:
+        return None
+    best = hits[0]
+    best_score = threshold
+    for hit in hits:
+        score = float(hit["cosine"])
+        if score < best_score:
+            continue
+        best = hit
+        best_score = score
+    rt.logger.info("dedupe near id=%s cosine=%.3f", best["id"], best_score)
+    return {"id": best["id"], "memory": best["memory"], "event": "DEDUPED"}
 
 
 def _extends(new_text: str, old_text: str) -> bool:
@@ -320,6 +350,7 @@ def memory_add(
     provenance_ref: str | None = None,
     secret_ref: str | None = None,
     document_path: str | None = None,
+    protected: bool = False,
 ) -> dict[str, Any]:
     """Store one durable memory verbatim (no LLM rewrite on write).
 
@@ -366,6 +397,8 @@ def memory_add(
     a dangling `[REDACTED:key]`. Omit it and the response carries
     pointer_required=true plus `pointer_missing` on the payload.
     Credentials follow AI_MEMORY_SECRET_POLICY: reject, redact, or store unchanged.
+    protected: when true, the memory stays hot, is not distilled, and evolve will
+    not supersede it.
     """
     started = time.perf_counter()
     try:
@@ -577,6 +610,8 @@ def memory_add(
                         metadata["expiration_date"] = expiration
                 if pointer_missing:
                     metadata["pointer_missing"] = True
+                if protected:
+                    metadata["protected"] = True
                 if policy.stages_for_trust(
                     trust,
                     {
@@ -701,14 +736,18 @@ def memory_update(
     clear_expiration: bool = False,
     secret_ref: str | None = None,
     embed_cache: str = "",
+    protected: bool | None = None,
 ) -> dict[str, Any]:
-    """Change the text, category, or expiration of one memory.
+    """Change the text, category, expiration, or protection of one memory.
 
     Pass only the fields that should change. category is a concrete label
     (not "auto") unless text is also provided, in which case "auto" re-infers.
     expiration_date is `YYYY-MM-DD`. clear_expiration removes the date.
     secret_ref works as in memory_add: after a redaction it is appended as
     `→ 真实值：<ref>`, and without it the response carries pointer_required=true.
+    protected true pins the memory: it is marked hot, skipped by distill, and
+    evolve will not supersede it. protected false clears the pin. Omit it to
+    leave the flag alone.
     """
     started = time.perf_counter()
     try:
@@ -789,7 +828,18 @@ def memory_update(
             else:
                 resolved_category = raw_category
 
-        unchanged = resolved_category is None and expiration is None and not clear_expiration
+        if protected is not None and not isinstance(protected, bool):
+            return rt._finish(
+                {"ok": False, "error": "protected must be true or false"},
+                started,
+                "memory_update",
+            )
+        unchanged = (
+            resolved_category is None
+            and expiration is None
+            and not clear_expiration
+            and protected is None
+        )
         if not content and unchanged:
             return rt._finish(
                 {"ok": False, "error": "pass text, category, or expiration_date"},
@@ -804,6 +854,11 @@ def memory_update(
             metadata["category"] = resolved_category
         if pointer_missing:
             metadata["pointer_missing"] = True
+        if protected is True:
+            metadata["protected"] = True
+            metadata["storage_tier"] = policy.STORAGE_HOT
+        elif protected is False:
+            metadata["protected"] = False
         update_kwargs: dict[str, Any] = {"memory_id": memory_id}
         if content:
             update_kwargs["text"] = content
@@ -840,6 +895,16 @@ def memory_update(
         if content:
             rt.HYBRID_CACHE.touch(memory_id, content)
             _redistill_updated(memory_id)
+        elif protected is True:
+            pinned = rt._load_point(memory_id)
+            pinned_payload = pinned.payload or {} if pinned is not None else {}
+            pinned_text = rt._payload_text(pinned_payload)
+            if pinned_text:
+                rt.HYBRID_CACHE.upsert(
+                    str(pinned_payload.get("user_id") or "global"),
+                    memory_id,
+                    pinned_text,
+                )
         rt.GRAPH.touch(
             memory_id=memory_id,
             text=content or None,
@@ -852,6 +917,8 @@ def memory_update(
             payload["expiration_date"] = None
         elif expiration:
             payload["expiration_date"] = expiration
+        if protected is not None:
+            payload["protected"] = protected
         return rt._finish(payload, started, "memory_update")
     except Exception:
         return rt._internal_error(started, "memory_update")

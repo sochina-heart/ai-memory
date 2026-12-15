@@ -27,7 +27,7 @@ export const ROUTES = [
     path: '/review-queue',
     label: '审核',
     group: '记忆与检索',
-    keywords: '队列 待审 归档 草稿 技能 distill 审核',
+    keywords: '队列 待审 归档 草稿 技能 distill 审核 合并 去重',
   },
   {
     id: 'search',
@@ -42,7 +42,7 @@ export const ROUTES = [
     path: '/maintenance',
     label: '数据维护',
     group: '历史与维护',
-    keywords: '维护 备份 恢复 导出 导入 迁移 删除 项目 migrate delete',
+    keywords: '维护 备份 恢复 导出 导入 迁移 删除 项目 migrate delete 保留 TTL 清理',
   },
   // 服务配置
   {

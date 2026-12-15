@@ -169,6 +169,7 @@ _WRITE_KEYS = frozenset(
         "success_count",
         "fail_count",
         "workflow_review",
+        "protected",
         "verdict",
         "target",
         "name",
@@ -207,6 +208,7 @@ _ADD: dict[str, Field] = {
     "provenance_confidence": (float, False),
     "provenance_ref": (str, False),
     "secret_ref": (str, False),
+    "protected": (bool, False),
 }
 _UPDATE: dict[str, Field] = {
     "memory_id": (str, True),
@@ -215,6 +217,7 @@ _UPDATE: dict[str, Field] = {
     "expiration_date": (str, False),
     "clear_expiration": (bool, False),
     "secret_ref": (str, False),
+    "protected": (bool, False),
 }
 _DELETE: dict[str, Field] = {"memory_id": (str, True)}
 _FEEDBACK: dict[str, Field] = {
@@ -272,6 +275,17 @@ def methods_for(path: str) -> str | None:
         return _GET
     if path == "/dashboard/review-queue":
         return "GET, POST, OPTIONS"
+    if path == "/dashboard/dedupe-candidates":
+        return "GET, POST, OPTIONS"
+    if path == "/dashboard/retention":
+        return "GET, POST, OPTIONS"
+    if path in {
+        "/dashboard/retention/rules",
+        "/dashboard/retention/rules/delete",
+        "/dashboard/retention/preview",
+        "/dashboard/retention/apply",
+    }:
+        return _POST
     if path == "/dashboard/review-queue/batch":
         return _POST
     if path == "/dashboard/review-archive":
@@ -400,6 +414,16 @@ def handle(
         if _method == "POST":
             return review_api.decide(body or {})
         return review_api.queue_listing(query)
+    if path == "/dashboard/dedupe-candidates":
+        from app import dedupe_api
+
+        if _method == "POST":
+            return dedupe_api.decide(body or {})
+        return dedupe_api.listing(query)
+    if path == "/dashboard/retention" or path.startswith("/dashboard/retention/"):
+        from app import retention_api
+
+        return retention_api.handle(_method, path, body or {})
     if path == "/dashboard/review-queue/batch":
         from app import review_api
 
@@ -1591,7 +1615,21 @@ def _search(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         return 400, {"ok": False, "error": "as_of has the wrong type"}
     if view == "brief":
         rejected = [
-            key for key in ("include_private", "include_cold", "mode", "query") if key in body
+            key
+            for key in (
+                "include_private",
+                "include_cold",
+                "mode",
+                "query",
+                "explain",
+                "rrf_k",
+                "rrf_w_dense",
+                "rrf_w_bm25",
+                "rrf_w_entity",
+                "mmr_lambda",
+                "abstain_cosine_min",
+            )
+            if key in body
         ]
         if rejected:
             return 400, {"ok": False, "error": f"brief does not accept {rejected[0]}"}
@@ -1615,7 +1653,20 @@ def _search(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     if view == "graph":
         rejected = [
             key
-            for key in ("query", "mode", "category", "include_private", "include_cold")
+            for key in (
+                "query",
+                "mode",
+                "category",
+                "include_private",
+                "include_cold",
+                "explain",
+                "rrf_k",
+                "rrf_w_dense",
+                "rrf_w_bm25",
+                "rrf_w_entity",
+                "mmr_lambda",
+                "abstain_cosine_min",
+            )
             if key in body
         ]
         if rejected:
@@ -1647,6 +1698,29 @@ def _search(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     query = body.get("query")
     if not isinstance(query, str):
         return 400, {"ok": False, "error": "query is required"}
+    explain, error = _json_bool(body, "explain", False)
+    if error:
+        return 400, {"ok": False, "error": error}
+    rrf_k: int | None = None
+    if "rrf_k" in body and body.get("rrf_k") is not None:
+        rrf_k, error = _json_int(body, "rrf_k", 10, 1, 1000)
+        if error:
+            return 400, {"ok": False, "error": error}
+    rrf_w_dense, error = _json_float(body, "rrf_w_dense", 0, 10)
+    if error:
+        return 400, {"ok": False, "error": error}
+    rrf_w_bm25, error = _json_float(body, "rrf_w_bm25", 0, 10)
+    if error:
+        return 400, {"ok": False, "error": error}
+    rrf_w_entity, error = _json_float(body, "rrf_w_entity", 0, 10)
+    if error:
+        return 400, {"ok": False, "error": error}
+    mmr_lambda, error = _json_float(body, "mmr_lambda", 0, 1)
+    if error:
+        return 400, {"ok": False, "error": error}
+    abstain_cosine_min, error = _json_float(body, "abstain_cosine_min", 0, 1)
+    if error:
+        return 400, {"ok": False, "error": error}
     result = memory_search(
         query=query,
         project=project,
@@ -1658,6 +1732,13 @@ def _search(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         include_cold=include_cold,
         include_private=include_private,
         max_tokens=budget if budget is not None else 1000,
+        explain=explain,
+        rrf_k=rrf_k,
+        rrf_w_dense=rrf_w_dense,
+        rrf_w_bm25=rrf_w_bm25,
+        rrf_w_entity=rrf_w_entity,
+        mmr_lambda=mmr_lambda,
+        abstain_cosine_min=abstain_cosine_min,
     )
     payload = dict(result)
     payload["view"] = "search"
@@ -1826,6 +1907,7 @@ _stamp_filter = api_params.stamp_filter
 _int = api_params.integer
 _json_int = api_params.json_int
 _json_bool = api_params.json_bool
+_json_float = api_params.json_optional_float
 
 
 def _clean_id(value: str) -> str | None:

@@ -4,6 +4,10 @@ import type {
   BackupHistory,
   DocIngestDetailView,
   DocIngestHistory,
+  DedupeList,
+  RetentionPass,
+  RetentionRule,
+  RetentionSettings,
   ReviewArchiveList,
   ReviewBatchDecision,
   ReviewDecision,
@@ -411,6 +415,73 @@ export function loadReviewQueue(
   if (userId) params.set('user_id', userId)
   return expectOk(
     send(`/dashboard/review-queue?${params}`, { token, signal, timeoutMs: 20_000 }),
+  )
+}
+
+export function loadDedupeCandidates(
+  page: number,
+  pageSize: number,
+  status: string,
+  token: string,
+  signal: AbortSignal,
+): Promise<DedupeList> {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  })
+  if (status) params.set('status', status)
+  return expectOk(
+    send(`/dashboard/dedupe-candidates?${params}`, { token, signal, timeoutMs: 20_000 }),
+  )
+}
+
+export function decideDedupe(
+  body: { id: number; action: 'dismiss' } | { id: number; action: 'merge'; keep_id: string },
+  token: string,
+): Promise<{ ok?: boolean; error?: string }> {
+  assertBody(body)
+  return expectOk(
+    send('/dashboard/dedupe-candidates', { method: 'POST', body, token, timeoutMs: 30_000 }),
+  )
+}
+
+export function loadRetention(
+  token: string,
+  signal: AbortSignal,
+): Promise<{ settings: RetentionSettings; rules: RetentionRule[] }> {
+  return expectOk(send('/dashboard/retention', { token, signal, timeoutMs: 20_000 }))
+}
+
+export function saveRetentionSettings(
+  settings: Pick<RetentionSettings, 'enabled' | 'interval_hours' | 'orphan_days'>,
+  token: string,
+): Promise<RetentionSettings & { ok?: boolean }> {
+  const body = { ...settings }
+  assertBody(body)
+  return expectOk(send('/dashboard/retention', { method: 'POST', body, token, timeoutMs: 20_000 }))
+}
+
+export function saveRetentionRule(
+  rule: { project: string; user_id: string; category: string; ttl_days: number },
+  token: string,
+): Promise<{ rules: RetentionRule[] }> {
+  assertBody(rule)
+  return expectOk(
+    send('/dashboard/retention/rules', { method: 'POST', body: rule, token, timeoutMs: 20_000 }),
+  )
+}
+
+export function deleteRetentionRule(id: number, token: string): Promise<{ rules: RetentionRule[] }> {
+  const body = { id }
+  assertBody(body)
+  return expectOk(
+    send('/dashboard/retention/rules/delete', { method: 'POST', body, token, timeoutMs: 20_000 }),
+  )
+}
+
+export function runRetention(kind: 'preview' | 'apply', token: string): Promise<RetentionPass> {
+  return expectOk(
+    send(`/dashboard/retention/${kind}`, { method: 'POST', body: {}, token, timeoutMs: 60_000 }),
   )
 }
 

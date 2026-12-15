@@ -98,6 +98,67 @@ export type MemoryList = {
   category?: string
 }
 
+export type DedupeCandidate = {
+  id: number
+  created_at: string
+  updated_at: string
+  user_id: string
+  project: string
+  left_id: string
+  right_id: string
+  suggested_keep: string
+  cosine: number
+  relation: 'near' | 'contains' | string
+  status: 'pending' | 'merged' | 'dismissed' | string
+}
+
+export type DedupeList = {
+  ok?: boolean
+  records: DedupeCandidate[]
+  pagination: Pagination
+}
+
+export type RetentionSettings = {
+  enabled: boolean
+  interval_hours: number
+  orphan_days: number
+  last_run: string
+}
+
+export type RetentionRule = {
+  id: number
+  created_at: string
+  updated_at: string
+  project: string
+  user_id: string
+  category: string
+  ttl_days: number
+}
+
+export type RetentionCandidate = {
+  id: string
+  excerpt: string
+  project: string
+  user_id: string
+  category: string
+  reason: 'ttl' | 'orphan' | 'expired' | string
+  action: 'invalidate' | 'listed' | string
+  rule_id: number | null
+  age_days: number | null
+}
+
+export type RetentionPass = {
+  ok?: boolean
+  dry_run?: boolean
+  examined?: number
+  truncated?: boolean
+  counts?: Record<string, number>
+  invalidated?: number
+  failed?: number
+  candidates?: RetentionCandidate[]
+  error?: string
+}
+
 export type MemoryDetail = {
   ok?: boolean
   error?: string

@@ -12,6 +12,7 @@ import math
 import os
 import ssl
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -28,6 +29,28 @@ INTEGRATION_ENABLED = os.getenv("AI_MEMORY_INTEGRATION", "").strip().lower() in 
     "yes",
 }
 DEFAULT_COLLECTION = "ai-memory-v4-test"
+# 这个集合装着从 NAS 导入的真实数据。live_qdrant 会重建集合（清空所有点），
+# 默认禁止在这份数据上动手；要跑会写数据的旧集成用例，请改用其它 *_test 集合。
+PROTECTED_COLLECTIONS = frozenset({"ai-memory-v4-test"})
+RESET_PROTECTED_ENV = "AI_MEMORY_INTEGRATION_RESET_PROTECTED"
+
+
+def _assert_collection_writable(client: Any, collection: str) -> None:
+    """Refuse to clear a protected collection that already holds imported data."""
+    if collection not in PROTECTED_COLLECTIONS:
+        return
+    if os.getenv(RESET_PROTECTED_ENV, "").strip().lower() in {"1", "true", "yes"}:
+        return
+    names = {item.name for item in client.get_collections().collections}
+    if collection not in names:
+        return
+    points = int(client.get_collection(collection).points_count or 0)
+    if points:
+        pytest.fail(
+            f"refusing to clear {collection} ({points} points); "
+            f"set AI_MEMORY_INTEGRATION_COLLECTION to another *_test collection, "
+            f"or {RESET_PROTECTED_ENV}=1 to allow the reset explicitly"
+        )
 
 
 class DeterministicEmbedder:
@@ -54,7 +77,7 @@ def _integration_collection() -> str:
         os.getenv("AI_MEMORY_INTEGRATION_COLLECTION", DEFAULT_COLLECTION).strip()
         or DEFAULT_COLLECTION
     )
-    if not name.endswith("_test"):
+    if name not in PROTECTED_COLLECTIONS and not name.endswith("_test"):
         raise pytest.UsageError(
             f"AI_MEMORY_INTEGRATION_COLLECTION={name!r} must end with '_test' "
             "(refusing to touch a production-looking collection)"
@@ -134,6 +157,7 @@ def live_qdrant(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
         # Opted in: a bad host/port must fail the run, not look like a green skip.
         pytest.fail(f"live Qdrant unreachable ({rt.QDRANT_HOST}:{rt.QDRANT_PORT}): {exc}")
 
+    _assert_collection_writable(client, collection)
     _recreate_collection(client, collection, dims)
 
     store = store_lib.MemoryStore(
@@ -160,10 +184,4 @@ def live_qdrant(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
         __import__("app.rerank", fromlist=["RerankStore"]).RerankStore(tmp_path / "rerank.json"),
     )
 
-    class Live:
-        client = client
-        collection = collection
-        dims = dims
-        store = store
-
-    return Live()
+    return SimpleNamespace(client=client, collection=collection, dims=dims, store=store)

@@ -185,7 +185,8 @@ for before/after comparison, not as an external quality score.** Records are in
 - No end-to-end encryption; remote backups can be encrypted with AES-GCM.
 - The graph is an optional additional layer; Qdrant remains the source of truth for raw text.
 - No publicly comparable benchmark (see [docs/design/open-questions.md](docs/design/open-questions.md));
-  unimplemented items are in [docs/plans/remaining.md](docs/plans/remaining.md).
+  unfinished features are in [docs/plans/new-features.md](docs/plans/new-features.md), and explicit
+  non-goals are in [docs/plans/remaining.md](docs/plans/remaining.md).
 
 ## Documentation
 

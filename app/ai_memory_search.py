@@ -6,6 +6,7 @@ import math
 import threading
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -103,13 +104,182 @@ def _retrieval_reason(item: Mapping[str, Any], *, query: str, mode: str) -> str:
     return "dense"
 
 
+@dataclass(frozen=True)
+class SearchTrial:
+    """Request-local retrieval knobs. Nothing here is written back to the process."""
+
+    explain: bool
+    overrides: bool
+    rrf_k: int | None = None
+    w_dense: float | None = None
+    w_bm25: float | None = None
+    w_entity: float | None = None
+    mmr_lambda: float | None = None
+    abstain: float | None = None
+
+    def k(self) -> int:
+        return rt.HYBRID_RRF_K if self.rrf_k is None else self.rrf_k
+
+    def dense(self) -> float:
+        return rt.HYBRID_W_DENSE if self.w_dense is None else self.w_dense
+
+    def bm25(self) -> float:
+        return rt.HYBRID_W_BM25 if self.w_bm25 is None else self.w_bm25
+
+    def entity(self) -> float:
+        return rt.HYBRID_W_ENTITY if self.w_entity is None else self.w_entity
+
+    def mmr(self) -> float:
+        return rt.MMR_LAMBDA if self.mmr_lambda is None else self.mmr_lambda
+
+    def floor(self) -> float:
+        return rt.ABSTAIN_COSINE_MIN if self.abstain is None else self.abstain
+
+
+def _bounded_number(
+    value: Any, name: str, low: float, high: float
+) -> tuple[float | None, str | None]:
+    if value is None:
+        return None, None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None, f"{name} must be a number between {low:g} and {high:g}"
+    number = float(value)
+    if number < low or number > high:
+        return None, f"{name} must be a number between {low:g} and {high:g}"
+    return number, None
+
+
+def _search_trial(
+    explain: bool,
+    rrf_k: int | None,
+    rrf_w_dense: float | None,
+    rrf_w_bm25: float | None,
+    rrf_w_entity: float | None,
+    mmr_lambda: float | None,
+    abstain_cosine_min: float | None,
+) -> tuple[SearchTrial | None, str | None]:
+    """None when this call uses the live knobs and does not explain."""
+    if not isinstance(explain, bool):
+        return None, "explain must be true or false"
+    if rrf_k is not None and (isinstance(rrf_k, bool) or not isinstance(rrf_k, int)):
+        return None, "rrf_k must be an integer between 1 and 1000"
+    if isinstance(rrf_k, int) and (rrf_k < 1 or rrf_k > 1000):
+        return None, "rrf_k must be an integer between 1 and 1000"
+    dense, error = _bounded_number(rrf_w_dense, "rrf_w_dense", 0, 10)
+    if error:
+        return None, error
+    bm25, error = _bounded_number(rrf_w_bm25, "rrf_w_bm25", 0, 10)
+    if error:
+        return None, error
+    entity, error = _bounded_number(rrf_w_entity, "rrf_w_entity", 0, 10)
+    if error:
+        return None, error
+    mmr, error = _bounded_number(mmr_lambda, "mmr_lambda", 0, 1)
+    if error:
+        return None, error
+    abstain, error = _bounded_number(abstain_cosine_min, "abstain_cosine_min", 0, 1)
+    if error:
+        return None, error
+    overrides = any(value is not None for value in (rrf_k, dense, bm25, entity, mmr, abstain))
+    if not explain and not overrides:
+        return None, None
+    return (
+        SearchTrial(
+            explain=True,
+            overrides=overrides,
+            rrf_k=rrf_k,
+            w_dense=dense,
+            w_bm25=bm25,
+            w_entity=entity,
+            mmr_lambda=mmr,
+            abstain=abstain,
+        ),
+        None,
+    )
+
+
+def _remember_channels(
+    item: dict[str, Any],
+    *,
+    dense: float = 0.0,
+    bm25: float = 0.0,
+    graph: float = 0.0,
+    rrf: float | None = None,
+) -> None:
+    item["_channels"] = {
+        "dense": round(float(dense), 6),
+        "bm25": round(float(bm25), 6),
+        "graph": round(float(graph), 6),
+    }
+    item["_rrf_raw"] = None if rrf is None else round(float(rrf), 6)
+
+
+def _add_channel(item: dict[str, Any], name: str, gain: float) -> None:
+    channels = item.get("_channels")
+    if not isinstance(channels, dict):
+        channels = {"dense": 0.0, "bm25": 0.0, "graph": 0.0}
+        item["_channels"] = channels
+    channels[name] = round(float(channels.get(name) or 0.0) + gain, 6)
+
+
+def _hit_explain(item: Mapping[str, Any]) -> dict[str, Any]:
+    channels = item.get("_channels") if isinstance(item.get("_channels"), dict) else {}
+    score_key = "rrf_score" if item.get("rrf_score") is not None else "score"
+    raw_score = item.get(score_key)
+    raw_rrf = item.get("_rrf_raw")
+    return {
+        "dense": round(float(channels.get("dense") or 0.0), 6),
+        "bm25": round(float(channels.get("bm25") or 0.0), 6),
+        "graph": round(float(channels.get("graph") or 0.0), 6),
+        "rrf": None if raw_rrf is None else round(float(raw_rrf), 6),
+        "access_factor": item.get("access_factor"),
+        "quality_factor": item.get("quality_factor"),
+        "cite_factor": item.get("cite_factor"),
+        "layer": round(float(item.get("_layer") or 1.0), 3),
+        "score": None if raw_score is None else round(float(raw_score), 6),
+    }
+
+
+def _attach_explain(
+    payload: dict[str, Any],
+    trial: SearchTrial | None,
+    *,
+    page_best: float | None,
+    mmr_out: Mapping[str, Any] | None,
+) -> None:
+    if trial is None or not trial.explain:
+        return
+    note = payload.get("note")
+    box = mmr_out or {}
+    payload["explain"] = {
+        "trial": trial.overrides,
+        "weights": {
+            "rrf_k": trial.k(),
+            "dense": trial.dense(),
+            "bm25": trial.bm25(),
+            "graph": trial.entity(),
+            "mmr_lambda": box.get("lambda", trial.mmr()),
+            "abstain_cosine_min": trial.floor(),
+        },
+        "abstain": {
+            "floor": trial.floor(),
+            "page_best": None if page_best is None else round(float(page_best), 6),
+            "reason": "no_relevant_match" if note == "no_relevant_match" else None,
+        },
+        "mmr_dropped": list(box.get("dropped") or []),
+    }
+
+
 def _present_search(
     payload: dict[str, Any], *, budget: int, query: str, mode: str
 ) -> dict[str, Any]:
     results = [item for item in (payload.get("results") or []) if isinstance(item, dict)]
     kept, truncated, omitted = _fit_text_budget(results, budget)
+    showing = isinstance(payload.get("explain"), dict)
     for item in kept:
         item["reason"] = _retrieval_reason(item, query=query, mode=mode)
+        if showing:
+            item["explain"] = _hit_explain(item)
     payload["results"] = kept
     payload["total"] = len(results)
     payload["count"] = len(kept)
@@ -219,6 +389,7 @@ def _cut_weak_page(
     *,
     dense_failed: bool,
     query: str,
+    floor: float | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Return an empty page when nothing on the page clears the relevance floor.
 
@@ -236,10 +407,10 @@ def _cut_weak_page(
     cosine while the normalized query equals the normalized text, which is proof
     enough on its own.
     """
-    floor = rt.ABSTAIN_COSINE_MIN
-    if floor <= 0 or dense_failed or not results:
+    used = rt.ABSTAIN_COSINE_MIN if floor is None else floor
+    if used <= 0 or dense_failed or not results:
         return results, None
-    if page_best is not None and page_best >= floor:
+    if page_best is not None and page_best >= used:
         return results, None
     needle = policy.norm_text(query)
     if needle and any(needle == policy.norm_text(_memory_text(item)) for item in results):
@@ -412,14 +583,15 @@ def _without_ranked_layers(
     ]
 
 
-def _rrf_gain(rank: int, weight: float) -> float:
+def _rrf_gain(rank: int, weight: float, *, k: int | None = None) -> float:
     """One channel's RRF contribution at `rank`, scaled by that channel's weight.
 
     Every channel goes through here so the formula lives in one place. A weight
     of 1.0 is the dense reference; lower weights are how a noisier channel stops
-    tying a first-place dense hit.
+    tying a first-place dense hit. `k` overrides the live RRF constant for one call.
     """
-    return max(0.0, float(weight)) / (rt.HYBRID_RRF_K + rank + 1)
+    used = rt.HYBRID_RRF_K if k is None else k
+    return max(0.0, float(weight)) / (used + rank + 1)
 
 
 def _rrf_fuse(
@@ -433,15 +605,25 @@ def _rrf_fuse(
     include_private: bool = False,
     entity_hits: Sequence[Any] | None = None,
     category: str | None = None,
+    trial: SearchTrial | None = None,
+    mmr_out: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
+    explain = trial is not None and trial.explain
+    k = None if trial is None else trial.rrf_k
+    w_dense = rt.HYBRID_W_DENSE if trial is None else trial.dense()
+    w_bm25 = rt.HYBRID_W_BM25 if trial is None else trial.bm25()
+    w_entity = rt.HYBRID_W_ENTITY if trial is None else trial.entity()
     fused: dict[str, dict[str, Any]] = {}
     for rank, item in enumerate(dense_items):
         point_id = str(item.get("id") or "")
         if not point_id or point_id == "None":
             continue
         entry = dict(item)
-        entry["rrf_score"] = _rrf_gain(rank, rt.HYBRID_W_DENSE)
+        gain = _rrf_gain(rank, w_dense, k=k)
+        entry["rrf_score"] = gain
         entry["sources"] = ["dense"]
+        if explain:
+            _add_channel(entry, "dense", gain)
         fused[point_id] = entry
 
     ranked = sorted(bm25_scores.items(), key=lambda kv: kv[1], reverse=True)
@@ -454,7 +636,7 @@ def _rrf_fuse(
     )
 
     for rank, (point_id, _score) in enumerate(ranked):
-        contribution = _rrf_gain(rank, rt.HYBRID_W_BM25)
+        contribution = _rrf_gain(rank, w_bm25, k=k)
         existing = fused.get(point_id)
         if existing is None:
             item = fetched.get(point_id)
@@ -466,13 +648,15 @@ def _rrf_fuse(
             existing = item
         existing["rrf_score"] = float(existing.get("rrf_score") or 0.0) + contribution
         existing["sources"] = sorted(set(existing.get("sources", [])) | {"bm25"})
+        if explain:
+            _add_channel(existing, "bm25", contribution)
 
     for entry in entity_hits or ():
         rank, item, weight = entry if len(entry) == 3 else (*entry, 1.0)
         point_id = str(item.get("id") or "")
         if not point_id:
             continue
-        contribution = _rrf_gain(rank, _safe_weight(weight) * rt.HYBRID_W_ENTITY)
+        contribution = _rrf_gain(rank, _safe_weight(weight) * w_entity, k=k)
         existing = fused.get(point_id)
         if existing is None:
             fresh = dict(item)
@@ -482,16 +666,25 @@ def _rrf_fuse(
             existing = fresh
         existing["rrf_score"] = float(existing.get("rrf_score") or 0.0) + contribution
         existing["sources"] = sorted(set(existing.get("sources") or []) | {"entity"})
+        if explain:
+            _add_channel(existing, "graph", contribution)
 
     for item in fused.values():
         item["rrf_score"] = round(float(item.get("rrf_score") or 0.0), 6)
+        if explain:
+            item["_rrf_raw"] = item["rrf_score"]
         rt._rescore(item, "rrf_score")
     ordered = sorted(
         fused.values(), key=lambda entry: float(entry.get("rrf_score") or 0), reverse=True
     )
     _layer_bias(ordered, query)
     ordered = _without_ranked_layers(ordered, category)
-    return _take_diverse(rt._dedupe_by_text(ordered), count)
+    return _take_diverse(
+        rt._dedupe_by_text(ordered),
+        count,
+        lam=None if trial is None else trial.mmr(),
+        mmr_out=mmr_out,
+    )
 
 
 def _keyword_search(
@@ -503,6 +696,8 @@ def _keyword_search(
     *,
     include_cold: bool = False,
     include_private: bool = False,
+    trial: SearchTrial | None = None,
+    mmr_out: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     query_tokens = rt._tokenize(content)
     if not query_tokens:
@@ -535,6 +730,8 @@ def _keyword_search(
         item = fetched.get(point_id)
         if item is None:
             continue
+        if trial is not None and trial.explain:
+            _remember_channels(item, bm25=float(score))
         item["rrf_score"] = round(score, 6)
         item["sources"] = ["bm25"]
         rt._rescore(item, "rrf_score")
@@ -542,7 +739,15 @@ def _keyword_search(
     results.sort(key=lambda item: float(item.get("rrf_score") or 0), reverse=True)
     _layer_bias(results, content)
     results = _without_ranked_layers(results, category)
-    return _take_diverse(rt._dedupe_by_text(results), count), None
+    return (
+        _take_diverse(
+            rt._dedupe_by_text(results),
+            count,
+            lam=None if trial is None else trial.mmr(),
+            mmr_out=mmr_out,
+        ),
+        None,
+    )
 
 
 def _category_scoped_scores(
@@ -570,7 +775,13 @@ def _category_scoped_scores(
     }
 
 
-def _take_diverse(items: Sequence[dict[str, Any]], count: int) -> list[dict[str, Any]]:
+def _take_diverse(
+    items: Sequence[dict[str, Any]],
+    count: int,
+    *,
+    lam: float | None = None,
+    mmr_out: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     """Keep the first hit, then prefer a different fact over a near copy.
 
     `AI_MEMORY_MMR_LAMBDA` 1 returns the relevance order unchanged. The pool is four
@@ -579,10 +790,15 @@ def _take_diverse(items: Sequence[dict[str, Any]], count: int) -> list[dict[str,
     ranked = [item for item in items if item.get("id")]
     if count <= 0 or not ranked:
         return []
-    weight = float(rt.MMR_LAMBDA)
-    if weight >= 1.0 or len(ranked) == 1:
-        return ranked[:count]
+    weight = float(rt.MMR_LAMBDA if lam is None else lam)
     pool = ranked[: max(count * 4, count)]
+    if weight >= 1.0 or len(ranked) == 1:
+        if mmr_out is not None:
+            mmr_out["lambda"] = weight
+            mmr_out["dropped"] = [str(item.get("id")) for item in pool[count:] if item.get("id")][
+                :20
+            ]
+        return pool[:count]
     ids: list[str] = []
     scores: dict[str, float] = {}
     tokens: dict[str, tuple[str, ...]] = {}
@@ -597,6 +813,10 @@ def _take_diverse(items: Sequence[dict[str, Any]], count: int) -> list[dict[str,
         tokens[point_id] = tuple(rt._tokenize(str(item.get("memory") or "")))
         by_id[point_id] = item
     chosen = mmr_select(ids, scores, tokens, count, lam=weight)
+    if mmr_out is not None:
+        kept = set(chosen)
+        mmr_out["lambda"] = weight
+        mmr_out["dropped"] = [point_id for point_id in ids if point_id not in kept][:20]
     return [by_id[point_id] for point_id in chosen]
 
 
@@ -614,6 +834,8 @@ def _layer_bias(items: list[dict[str, Any]], query: str) -> None:
             factor = 1.12
         else:
             factor = 1.0
+        if item.get("_channels") is not None:
+            item["_layer"] = factor
         if item.get(key) is not None:
             item[key] = round(float(item[key]) * factor, 6)
     items.sort(key=lambda item: float(item.get(key) or 0), reverse=True)
@@ -1113,6 +1335,13 @@ def memory_search(
     include_cold: bool = False,
     include_private: bool = False,
     max_tokens: int = rt.MAX_TOKENS_DEFAULT,
+    explain: bool = False,
+    rrf_k: int | None = None,
+    rrf_w_dense: float | None = None,
+    rrf_w_bm25: float | None = None,
+    rrf_w_entity: float | None = None,
+    mmr_lambda: float | None = None,
+    abstain_cosine_min: float | None = None,
 ) -> dict[str, Any]:
     """Search durable memories.
 
@@ -1142,6 +1371,15 @@ def memory_search(
     (default 0.55) the page comes back empty with note=no_relevant_match instead of
     `limit` neighbours that only look relevant; an exact keyword match is exempt.
     Set AI_MEMORY_ABSTAIN_COSINE_MIN=0 to always return the ranked page.
+    explain: when true, or when any of the knobs below is passed, each hit gains
+    an explain object and the response gains explain.weights, explain.abstain,
+    and explain.mmr_dropped. dense / bm25 / graph are that channel's RRF contribution
+    before rescoring on the hybrid path. Semantic puts the raw cosine in dense.
+    Keyword puts the raw BM25 score in bm25. rrf is the fused value before
+    access, quality, and cite rescoring, and is null when the call did not fuse.
+    access_factor is the time-decay multiplier. rrf_k, rrf_w_dense, rrf_w_bm25,
+    rrf_w_entity, mmr_lambda, and abstain_cosine_min override the live knobs for
+    this call only. They are not stored.
     max_tokens (default 1000, hard cap 1200) stops the result list once the next
     memory text would exceed the budget. The first hit is kept even if it is longer.
     total is the hit count before that cut; count is what was returned. truncated and
@@ -1176,6 +1414,20 @@ def memory_search(
                 started,
                 "memory_search",
             )
+        trial, trial_error = _search_trial(
+            explain,
+            rrf_k,
+            rrf_w_dense,
+            rrf_w_bm25,
+            rrf_w_entity,
+            mmr_lambda,
+            abstain_cosine_min,
+        )
+        if trial_error:
+            return rt._finish({"ok": False, "error": trial_error}, started, "memory_search")
+        showing = trial is not None and trial.explain
+        mmr_out: dict[str, Any] | None = {} if showing else None
+        trial_floor = None if trial is None else trial.floor()
         content = (query or "").strip()
         if not content:
             return rt._finish({"ok": False, "error": "query is empty"}, started, "memory_search")
@@ -1213,7 +1465,15 @@ def memory_search(
 
         if wanted_mode == "keyword":
             results, note = _keyword_search(
-                scopes, content, count, wanted, moment, include_cold=cold, include_private=private
+                scopes,
+                content,
+                count,
+                wanted,
+                moment,
+                include_cold=cold,
+                include_private=private,
+                trial=trial,
+                mmr_out=mmr_out,
             )
             payload = {
                 "ok": True,
@@ -1227,6 +1487,7 @@ def memory_search(
                 payload["category"] = wanted
             if note:
                 payload["note"] = note
+            _attach_explain(payload, trial, page_best=None, mmr_out=mmr_out)
             _publish_hits(
                 payload,
                 results,
@@ -1291,16 +1552,25 @@ def memory_search(
         cosines = _raw_cosines(dense_ranked)
         if wanted_mode == "semantic":
             for item in dense_ranked:
+                if showing:
+                    _remember_channels(item, dense=float(item.get("score") or 0.0))
                 rt._rescore(item, "score")
             dense_ranked.sort(key=lambda item: float(item.get("score") or 0), reverse=True)
             _layer_bias(dense_ranked, content)
             dense_ranked = _without_ranked_layers(dense_ranked, wanted)
-            results = _take_diverse(dense_ranked, count)
+            results = _take_diverse(
+                dense_ranked,
+                count,
+                lam=None if trial is None else trial.mmr(),
+                mmr_out=mmr_out,
+            )
+            page_best = _page_best_cosine(results, cosines)
             results, abstain_note = _cut_weak_page(
                 results,
-                _page_best_cosine(results, cosines),
+                page_best,
                 dense_failed=dense_failed,
                 query=content,
+                floor=trial_floor,
             )
             payload = {
                 "ok": True,
@@ -1320,6 +1590,7 @@ def memory_search(
                 payload["note"] = postfilter_note
             elif abstain_note:
                 payload["note"] = abstain_note
+            _attach_explain(payload, trial, page_best=page_best, mmr_out=mmr_out)
             _publish_hits(
                 payload,
                 results,
@@ -1363,18 +1634,27 @@ def memory_search(
         )
         if not bm25_scores and not entity_hits:
             for item in dense_ranked:
+                if showing:
+                    _remember_channels(item, dense=float(item.get("score") or 0.0))
                 item["rrf_score"] = item.get("score")
                 item["sources"] = ["dense"]
                 rt._rescore(item, "rrf_score")
             dense_ranked.sort(key=lambda item: float(item.get("rrf_score") or 0), reverse=True)
             _layer_bias(dense_ranked, content)
             dense_ranked = _without_ranked_layers(dense_ranked, wanted)
-            results = _take_diverse(dense_ranked, count)
+            results = _take_diverse(
+                dense_ranked,
+                count,
+                lam=None if trial is None else trial.mmr(),
+                mmr_out=mmr_out,
+            )
+            page_best = _page_best_cosine(results, cosines)
             results, abstain_note = _cut_weak_page(
                 results,
-                _page_best_cosine(results, cosines),
+                page_best,
                 dense_failed=dense_failed,
                 query=content,
+                floor=trial_floor,
             )
             payload = {
                 "ok": True,
@@ -1395,6 +1675,7 @@ def memory_search(
             elif not results:
                 payload["note"] = "category_no_match"
             _note_graph_unavailable(payload, graph_ok)
+            _attach_explain(payload, trial, page_best=page_best, mmr_out=mmr_out)
             _publish_hits(
                 payload,
                 results,
@@ -1418,12 +1699,16 @@ def memory_search(
             include_private=private,
             entity_hits=entity_hits,
             category=wanted,
+            trial=trial,
+            mmr_out=mmr_out,
         )
+        page_best = _page_best_cosine(results, cosines)
         results, abstain_note = _cut_weak_page(
             results,
-            _page_best_cosine(results, cosines),
+            page_best,
             dense_failed=dense_failed,
             query=content,
+            floor=trial_floor,
         )
         payload = {
             "ok": True,
@@ -1442,6 +1727,7 @@ def memory_search(
         elif abstain_note:
             payload["note"] = abstain_note
         _note_graph_unavailable(payload, graph_ok)
+        _attach_explain(payload, trial, page_best=page_best, mmr_out=mmr_out)
         _publish_hits(
             payload,
             results,

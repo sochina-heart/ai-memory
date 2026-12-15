@@ -1422,7 +1422,12 @@ def _is_distill_episode(payload: dict[str, Any]) -> bool:
     source = str(payload.get("source") or "").strip()
     if source in _BACKFILL_SKIP_SOURCES:
         return False
-    if policy.is_core(payload) or policy.is_private(payload) or rt._is_hidden(payload):
+    if (
+        policy.is_core(payload)
+        or policy.is_protected(payload)
+        or policy.is_private(payload)
+        or rt._is_hidden(payload)
+    ):
         return False
     text = rt._payload_text(payload)
     if not text or policy.looks_like_command(text):
@@ -2415,6 +2420,7 @@ def _backfill_filter() -> Any:
                 match=models.MatchAny(any=list(_BACKFILL_SKIP_SOURCES)),
             ),
             models.FieldCondition(key="core", match=models.MatchValue(value=True)),
+            models.FieldCondition(key="protected", match=models.MatchValue(value=True)),
             models.FieldCondition(key="sensitivity", match=models.MatchValue(value="private")),
         ],
     )
@@ -2485,6 +2491,7 @@ def _evolve_candidate(payload: Mapping[str, Any]) -> bool:
         return False
     if (
         policy.is_core(payload)
+        or policy.is_protected(payload)
         or policy.is_private(payload)
         or policy.is_topic_card(payload)
         or payload.get("category") in _EVOLVE_SKIP_CATEGORIES
@@ -2530,6 +2537,7 @@ def _evolve_filter(*, unstamped: bool, after: str | None = None) -> Any:
             match=models.MatchValue(value=consolidate_lib.TOPIC_SOURCE),
         ),
         models.FieldCondition(key="core", match=models.MatchValue(value=True)),
+        models.FieldCondition(key="protected", match=models.MatchValue(value=True)),
         models.FieldCondition(key="sensitivity", match=models.MatchValue(value="private")),
     ]
     if unstamped:
@@ -2778,8 +2786,10 @@ def _evolve_group(user_id: str, fact_ids: Sequence[str]) -> dict[str, int]:
     core_retry: tuple[str, str] | None = None
     try:
         for action in store_actions:
-            episode_id = action.old_id or facts[0].id
             old_point = loaded.get(action.old_id) if action.old_id else None
+            if old_point is not None and policy.is_protected(old_point.payload or {}):
+                continue
+            episode_id = action.old_id or facts[0].id
             if old_point is not None:
                 raw_episode = (old_point.payload or {}).get("episode_id")
                 if isinstance(raw_episode, str) and raw_episode.strip():
@@ -2929,6 +2939,8 @@ def _purge_candidate(payload: Mapping[str, Any], *, now: datetime) -> bool:
     Superseded rows are keyed off `invalid_at` (the real write path never sets
     `expiration_date`). Plain expired rows use `expiration_date` age.
     """
+    if policy.is_protected(payload):
+        return False
     if policy.is_superseded(payload):
         stamp = policy.parse_ts(
             payload.get("invalid_at") or payload.get("updated_at") or payload.get("created_at")
@@ -3455,6 +3467,13 @@ def _run_due_maintenance(
             else:
                 schedule_state.record("tally", f"续扫 {pages} 页", stats={"pages": pages})
                 ran = True
+    try:
+        from app import retention
+
+        if retention.maybe_apply():
+            ran = True
+    except Exception:
+        rt.logger.exception("retention pass failed")
     return next_backfill, next_evolve, next_cold, next_purge, ran
 
 

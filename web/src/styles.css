@@ -4488,6 +4488,57 @@ p.empty {
 
 
 
+.dedupe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dedupe-pair {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--surface);
+}
+
+.dedupe-pair-head,
+.dedupe-side-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  color: var(--muted);
+}
+
+.dedupe-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.dedupe-side {
+  background: var(--surface-2);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.dedupe-side.is-suggested {
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.dedupe-text {
+  margin: 8px 0;
+  white-space: pre-wrap;
+  color: var(--ink);
+}
+
+@media (max-width: 800px) {
+  .dedupe-sides {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* 审核行的更新时间保持单行 */
 .review-table td:nth-child(2),
 .review-table th:nth-child(2) {

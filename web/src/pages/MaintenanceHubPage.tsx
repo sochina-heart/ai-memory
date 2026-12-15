@@ -1,11 +1,13 @@
 import { Tabs } from '../components/ui/Tabs.tsx'
 import { readEnum, useRoute } from '../route.tsx'
+import { RetentionPanel } from '../components/RetentionPanel.tsx'
 import { MaintenancePage } from './MaintenancePage.tsx'
 import { ProjectMaintenancePage } from './ProjectMaintenancePage.tsx'
 
 const TABS = [
   { value: 'data', label: '备份与恢复' },
   { value: 'project', label: '项目维护' },
+  { value: 'retention', label: '保留策略' },
 ] as const
 
 const VALUES = TABS.map((tab) => tab.value)
@@ -34,6 +36,11 @@ export function MaintenanceHubPage() {
       </div>
       {tab === 'data' ? <MaintenancePage /> : null}
       {tab === 'project' ? <ProjectMaintenancePage /> : null}
+      {tab === 'retention' ? (
+        <div className="page wide">
+          <RetentionPanel />
+        </div>
+      ) : null}
     </>
   )
 }
