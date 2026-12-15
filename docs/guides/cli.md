@@ -1,6 +1,6 @@
 # 客户端 CLI（`ai-memory`）
 
-服务端只提供 MCP（`/mcp`，Streamable HTTP + TLS）。仓库里的 [cli/ai_memory.py](../../cli/ai_memory.py)
+服务端只提供 MCP（`/mcp`，Streamable HTTP + TLS）。仓库里的 [cli/ai-memory.py](../../cli/ai-memory.py)
 是**客户端侧**的薄壳：把子命令翻译成一次 `tools/call`，再把结果渲染成模型/人好读的紧凑文本。
 纯标准库，不 import `app.*`，因此不需要虚拟环境、不拉 ai-memory/neo4j 依赖。启动器带 `-S` 跳过
 site 初始化，纯解释器冷启约 60–100ms；命令耗时主要花在到服务端的 TLS 往返上（`health` 约 1s）。
@@ -23,7 +23,7 @@ MCP 仍然保留，作为兼容层给只会 MCP 的客户端用。
 
 ```text
 cli/
-├── ai_memory.py                  # 共享核心：MCP over HTTPS + 渲染 + hook 召回，纯标准库
+├── ai-memory.py                  # 共享核心：MCP over HTTPS + 渲染 + hook 召回，纯标准库
 ├── windows/
 │   ├── ai-memory.cmd             # Windows 启动器（cmd / PowerShell / hook）
 │   └── hooks/               # hook 包装模板（.cmd）
@@ -33,7 +33,7 @@ cli/
         └── installed/       # 本机已安装 hook 的脱敏副本 + config.example.json
 ```
 
-两个启动器都从自身位置反推 `cli/ai_memory.py`，不硬编码仓库绝对路径；解释器优先取
+两个启动器都从自身位置反推 `cli/ai-memory.py`，不硬编码仓库绝对路径；解释器优先取
 `AI_MEMORY_PY`，其次本机固定 Python，最后回落 `python3` / `python`。
 
 ## 安装
@@ -84,7 +84,6 @@ ai-memory call    <任意工具> [--args '{…}']   # 没封装的后门，@file
 ai-memory hook    <client> [--event E]        # hook 总入口，读 stdin，按 hook_event_name 分流
 ai-memory install-hooks [clients…] [--dry-run] [--config PATH] [--events A,B]
                                           # 把 SessionStart/Stop 装到本机所有客户端，幂等
-ai-memory session-start [client]              # 旧名，等价于 `ai-memory hook <client>`
 ```
 
 任何子命令加 `--json` 出原始结构。退出码：`0` 成功、`2` 服务端拒绝或参数错、`3` 连不上 /
@@ -93,7 +92,7 @@ TLS 失败 / 鉴权失败。
 ## hook 入口（`ai-memory hook <client>`）
 
 所有客户端共用**一个**入口，包装脚本只负责转发，事件由 payload 里的 `hook_event_name` 决定。
-客户端差异（配置路径、事件名、payload 字段）集中在 `cli/ai_memory.py` 的 `CLIENTS` 注册表里。
+客户端差异（配置路径、事件名、payload 字段）集中在 `cli/ai-memory.py` 的 `CLIENTS` 注册表里。
 
 ```sh
 ai-memory install-hooks             # 装到全部已登记客户端，幂等，保留 rtk / orca 的 hook

@@ -68,9 +68,9 @@ uv run ai-memory-mcp         # 监听 127.0.0.1:8765，MCP 端点 /mcp
 接客户端（CLI 最快；Windows / Linux 启动器、hook 与逐客户端配置见 [docs/guides/cli.md](docs/guides/cli.md) 和 [docs/guides/client-integration.md](docs/guides/client-integration.md)）：
 
 ```bash
-python cli/ai_memory.py health
-python cli/ai_memory.py brief
-python cli/ai_memory.py add "项目决定用 git remote 做 scope" --project github.com/org/repo
+python cli/ai-memory.py health
+python cli/ai-memory.py brief
+python cli/ai-memory.py add "项目决定用 git remote 做 scope" --project github.com/org/repo
 ```
 
 直接挂 MCP 的客户端指向 `/mcp`，带 `Authorization: Bearer <token>`；改过工具签名后要完全重启客户端。

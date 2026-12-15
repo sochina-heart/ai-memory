@@ -18,7 +18,7 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 
 `Stop` / `SessionEnd` 从 payload 取 transcript 路径（兼容 `transcript_path` 等字段名），读尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`。正文不足 120 字符、没有 transcript、同一 session 已经抽过时静默跳过；hook 不向 stdout 写内容。连不上、超时或服务端拒绝时，原始参数写入 `~/.ai-memory-hook/outbox.jsonl`（`0600`，最多 20 条，保留 24 小时），下次 hook 连上后原样重放，成功才删除。
 
-包装脚本只转发：`exec ai-memory hook <client>`，事件由 payload 的 `hook_event_name` 决定。入口一般是 `~/.local/bin/ai-memory`，软链到仓库的 `cli/linux/ai-memory`，再执行 `cli/ai_memory.py`。
+包装脚本只转发：`exec ai-memory hook <client>`，事件由 payload 的 `hook_event_name` 决定。入口一般是 `~/bin/ai-memory`，软链到仓库的 `cli/linux/ai-memory`，再执行 `cli/ai-memory.py`；`~/.local/bin/ai-memory` 也可作为 PATH 入口。包装脚本优先用 `~/bin/ai-memory` 的绝对路径，避免客户端 hook 环境 PATH 里找不到命令。
 
 ## 客户端与事件
 
@@ -73,7 +73,7 @@ ai-memory install-hooks claude codex
 `install-hooks` 会：
 
 1. 写出 `~/.ai-memory-hook/ai-memory-brief-<client>.sh` 并 `chmod 755`；
-2. 按 `cli/ai_memory.py` 的 `CLIENTS` 把事件合进配置；已有 ai-memory hook 就改写命令，不叠第二条；
+2. 按 `cli/ai-memory.py` 的 `CLIENTS` 把事件合进配置；已有 ai-memory hook 就改写命令，不叠第二条；
 3. 把原配置备份为 `*.bak-ai-memoryhook-<时间戳>`；
 4. 摘掉该客户端不支持的事件上的 `ai-memory-brief-*` hook（只摘自己写的）。
 
@@ -94,7 +94,7 @@ tail -20 /tmp/ai-memory-hook-trace.log
 | `skip (already injected this session)` | 同一 session 重复触发 | 无 |
 | `skip (Stop: no transcript in payload)` | 收尾 payload 没给 transcript 路径 | 看 trace 的 `keys=[...]`，把字段名补进 `_TRANSCRIPT_KEYS` |
 | `skip (Stop: already absorbed)` | 这个 session 已经抽过 | 无 |
-| `fail (Stop: absorb 超时（8s）)` | 抽事实仍用 8 秒查询超时 | 确认 `cli/ai_memory.py` 已把 `Stop` 路径超时抬到 25 秒 |
+| `fail (Stop: absorb 超时（8s）)` | 抽事实仍用 8 秒查询超时 | 确认 `cli/ai-memory.py` 已把 `Stop` 路径超时抬到 25 秒 |
 
 ## 已知坑
 
@@ -102,7 +102,7 @@ tail -20 /tmp/ai-memory-hook-trace.log
 2. **Grok 不能照搬 Claude 的 SessionStart 输出**：字段不同，要单独适配或依赖 MCP instructions。
 3. **Cursor 的 hooks.json 不能和 Claude 分组混写**：需按 Cursor 扁平条目写，避免整份文件被拒绝。
 4. **`install-hooks` 会重写整份 JSON**：注释和手写排版会消失；写前有 `*.bak-ai-memoryhook-<时间戳>` 备份。
-5. **包装脚本依赖 PATH 里的 `ai-memory`**：客户端环境若没有 `~/.local/bin`，hook 找不到命令，`hook.log` 不会有新行。
+5. **包装脚本优先用 `~/bin/ai-memory` 的绝对路径**：入口软链若不在 `~/bin`，会回落 PATH 里的 `ai-memory`；两者都没有时 hook 找不到命令，`hook.log` 不会有新行。
 6. **服务端日志不在本机**：工具调用的 `ok=` 行在服务端的 `logs/service.out.log`；本机 `hook.log` 只记录注入和抽取。
 
 ## 排查手册
@@ -110,7 +110,7 @@ tail -20 /tmp/ai-memory-hook-trace.log
 | 现象 | 先查 | 常见原因 |
 |---|---|---|
 | 新会话没有核心槽 | `tail ~/.ai-memory-hook/hook.log` | 客户端没重启；Grok 的开场本来就不走这条 hook |
-| 有 `SessionStart` 但内容是旧版 12 条 brief | 包装脚本是否还在调旧的 `ai-memory session-start`，PATH 上的 `ai-memory` 是否指向本仓库 CLI | 旧包装脚本仍留在 `~/.ai-memory-hook/` |
+| 有 `SessionStart` 但不是 core 三槽 | 包装脚本是否调 `ai-memory hook <client>`，入口是否指向本仓库 CLI | 包装脚本残留旧调用或入口指向别处 |
 | 收尾没有 `facts=` | `hook.log` 中同一 session 的 Stop 行 | 没有 transcript、正文太短或会话结束 Stop 被掐断 |
 | `ai-memory health` 连不上 | `config.json` 的 url 和 pin | 地址不可达，或叶证书更换后指纹未更新 |
 

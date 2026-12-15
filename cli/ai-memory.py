@@ -518,7 +518,7 @@ def _read_stdin(timeout: float = 1.5) -> str:
     def read() -> None:
         try:
             buf.append(sys.stdin.read())
-        except OSError, ValueError:
+        except (OSError, ValueError):
             pass
 
     th = threading.Thread(target=read, daemon=True)
@@ -538,7 +538,7 @@ def _project_from_git(cwd: str) -> str | None:
             errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).stdout.strip()
-    except OSError, subprocess.SubprocessError:
+    except (OSError, subprocess.SubprocessError):
         return None
     if not out:
         return None
@@ -702,7 +702,7 @@ def _is_duplicate(prompt: str) -> bool:
     cache: dict = {}
     try:
         cache = json.loads(HOOK_CACHE.read_text(encoding="utf-8"))
-    except OSError, ValueError:
+    except (OSError, ValueError):
         pass
     return now - float(cache.get(key, 0)) < CACHE_TTL
 
@@ -713,7 +713,7 @@ def _cache_write(prompt: str) -> None:
     cache: dict = {}
     try:
         cache = json.loads(HOOK_CACHE.read_text(encoding="utf-8"))
-    except OSError, ValueError:
+    except (OSError, ValueError):
         pass
     cache = {k: v for k, v in cache.items() if now - float(v) < CACHE_TTL * 4}
     cache[key] = now
@@ -849,7 +849,7 @@ def _outbox_load(now: float) -> list[dict]:
             continue
         try:
             at = float(row.get("at") or 0)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             continue
         if at <= 0 or now - at >= OUTBOX_TTL:
             continue
@@ -890,7 +890,7 @@ def _outbox_enqueue(client: str, key: str, args: dict, hold: bool) -> None:
     now = time.time()
     try:
         snapshot = json.loads(json.dumps(args, ensure_ascii=False))
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         _log(client, "outbox skip (args not json)")
         return
     if not isinstance(snapshot, dict):
@@ -940,7 +940,7 @@ def _outbox_claim(now: float, skip: set[str] | None = None) -> dict | None:
                 continue
             try:
                 inflight = int(row.get("inflight") or 0)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 inflight = 0
             if inflight and now_ms - inflight < OUTBOX_INFLIGHT_MS:
                 continue
@@ -959,7 +959,7 @@ def _outbox_release(key: str, token: int, keep: bool) -> int:
         for row in rows:
             try:
                 inflight = int(row.get("inflight") or 0)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 inflight = 0
             if str(row.get("key") or "") == key and inflight == token:
                 if keep:
@@ -1446,7 +1446,7 @@ def _hook_stop(
 def _load_json(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8") or "{}")
-    except OSError, ValueError:
+    except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -1689,7 +1689,7 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
-        except AttributeError, ValueError:
+        except (AttributeError, ValueError):
             pass
     args = build_parser().parse_args(argv)
 

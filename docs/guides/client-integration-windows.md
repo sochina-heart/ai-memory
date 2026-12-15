@@ -80,7 +80,7 @@ ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart   # 
 
 ### 加一个新客户端
 
-改 `cli/ai_memory.py` 的 `CLIENTS` 注册表，加一条即可：
+改 `cli/ai-memory.py` 的 `CLIENTS` 注册表，加一条即可：
 
 ```python
 "cursor": {
