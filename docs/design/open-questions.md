@@ -1,0 +1,29 @@
+# 仍有效的结论（2026-12-04）
+
+2026-11-30 至 2026-12-01 的六轮代码审计都已落地。当时的逐条证据带着行号，和现在的文件对不上，这里不再收录。行为以代码和 [usage.md](../guides/usage.md)、[operations.md](../operations/operations.md) 为准。
+
+## 还开着
+
+| 编号 | 问题 | 处理 |
+|---|---|---|
+| N1 | 核心槽、日终 `summary`、distill 出来的 fact 互不查重。同一条稳定偏好会落在三处，表述分化后 `memory_brief` 会塞进两份近似文本 | 代码已在 2026-12-12 落地，2026-12-13 上线。覆盖在 `tests/test_cross_layer_o2.py`（24 条）。`tests/test_cross_layer_dedupe.py` 仍是中断草稿，不要当成覆盖。正式环境存量没回填，旧点未去重 |
+| G11-6 | 同主题的多条事实不压缩成一条 | 代码已在 2026-12-12 落地，2026-12-13 上线。同 scope + category 满 5 条才写卡，库还小，实际很少触发。覆盖在 `tests/test_topic_card.py` |
+
+## 已关
+
+- **G3，没有可对外比较的长期记忆评测。** `docs/testing/eval-history.md` 已有两行基线：2026-12-12 `recall@5 0.790 / top1 0.205`，2026-12-13 `0.960 / 0.760`，同一套 200 题 + 30 条库外弃答题，题面 seed 20261212。协议与脚本在 `scripts/eval-recall.py`，消融与弃答门槛取舍同文档。正式环境代理指标仍是 `GET /dashboard/feedback`。
+
+## 明确不做
+
+- **上下文窗口**（G2）。服务看不到客户端的 token 预算。滑动和挤出留在客户端。
+- **多租户 / owner 隔离**（G4）。一把 token、global 加 project。第二个人用之前再谈。
+- **会话记忆层**（G13）。MCP 没有会话边界。`session_id` 若要留，只作 `provenance.ref`，不建 scope、不参与检索。
+- **写入时同步抽事实**（G6）。原文立刻落库，模型只在后台 distill / evolve。
+- **端到端加密**。嵌入、检索和整理都要明文。远程备份是 AES-GCM；本地没有 `AI_MEMORY_BACKUP_KEY` 时仍是明文归档。
+- **换掉 Neo4j**（G9）。图是可选附加，Qdrant 仍是正文的真相源。超时、熔断和「已配置 / 已连通」已经分开。2026-12-13 起投影（`7687`）已退役并删除，图只走 Graphiti（`7688`）；`neo4j` 档案仍在库里标 `retired`，回滚要用，不要删。
+- **文档块不走版本链**。正文变化保留原来的 memory id，`source=document` 不蒸馏。删文档记忆时清掉图上因此变空的实体。不要改成 `supersedes` 版本链，也不要给派生 fact 标 `stale`。
+- **类型检查、CI 里的活 Qdrant**。集成测试用 `AI_MEMORY_INTEGRATION=1` 手动跑。
+
+## 已经落地、不要再按旧缺口排期
+
+写入余弦近重（`AI_MEMORY_DEDUPE_COSINE`，默认 0.92；旧句被新句严格包含时改为 `supersedes`）、检索 MMR、实体 `key`、核心记忆三块、`valid_from`、`memory_feedback`、编号步骤整段存成 `workflow`、冷藏按未使用天数、机密五档加 `secret_ref`、`sensitivity=private`。对照见 [memory-approaches.md](memory-approaches.md)。

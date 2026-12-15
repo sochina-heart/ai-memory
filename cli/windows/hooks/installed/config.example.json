@@ -1,0 +1,7 @@
+{
+  "url": "https://<memory-host>:8765/mcp",
+  "token": "<AI_MEMORY_ACCESS_TOKEN>",
+  "ca": "C:\\path\\to\\ai-memory-ca.crt",
+  "pin_sha256": "<叶证书 SHA-256，无冒号大写>",
+  "timeout": 8
+}

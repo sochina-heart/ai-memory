@@ -1,0 +1,129 @@
+# 客户端集成（Linux）
+
+Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的同一套长期记忆。本文说明通道分工、配置位置、安装与排障；Windows 见 [Windows 集成方案](client-integration-windows.md)。
+
+服务端地址示例：`https://<memory-host>:8765/mcp`。
+
+## 三条通道
+
+只挂 MCP 时工具 schema 约 7k tokens，且模型未必主动调用工具。读、写分成三条：
+
+| 通道 | 触发时机 | 内容 | 开销 | 依赖 |
+|---|---|---|---|---|
+| MCP `initialize.instructions` | 每次建立 MCP 连接 | playbook + core 三槽（who / where / task） | 约 2.5 KB，一次 | 客户端支持 MCP |
+| `SessionStart` hook | 每个新会话 | 只注入已填写的 core 槽 | 约 0.7 KB，一次 | 客户端支持 hook 且认 `hookSpecificOutput.additionalContext` |
+| `Stop` / `SessionEnd` hook | 会话收尾 | 把对话尾部交给 `memory_absorb` 抽事实 | 3–6 s，后台 | 客户端给出 transcript 路径 |
+
+`SessionStart` 调 `memory_core_get`，只渲染 who / where / task 里有正文的槽，按 `session_id` 24 小时去重，state 在 `~/.ai-memory-hook/state`。
+
+`Stop` / `SessionEnd` 从 payload 取 transcript 路径（兼容 `transcript_path` 等字段名），读尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`。正文不足 120 字符、没有 transcript、同一 session 已经抽过时静默跳过；hook 不向 stdout 写内容。连不上、超时或服务端拒绝时，原始参数写入 `~/.ai-memory-hook/outbox.jsonl`（`0600`，最多 20 条，保留 24 小时），下次 hook 连上后原样重放，成功才删除。
+
+包装脚本只转发：`exec ai-memory hook <client>`，事件由 payload 的 `hook_event_name` 决定。入口一般是 `~/.local/bin/ai-memory`，软链到仓库的 `cli/linux/ai-memory`，再执行 `cli/ai_memory.py`。
+
+## 客户端与事件
+
+`ai-memory install-hooks` 的注册表包含 Claude、CodeBuddy、WorkBuddy、Codex、Trae：
+
+| 客户端 | hooks 配置 | 事件 |
+|---|---|---|
+| Claude Code | `~/.claude/settings.json` | `SessionStart`、`Stop` |
+| CodeBuddy CLI | `~/.codebuddy/settings.json` | `SessionStart`、`Stop` |
+| WorkBuddy | `$WORKBUDDY_DATA/settings.json` 或 `$WORKBUDDY_HOME/settings.json`，默认 `~/.workbuddy/settings.json` | `SessionStart`、`SessionEnd` |
+| Codex CLI | `~/.codex/hooks.json` | `SessionStart`、`Stop` |
+| Trae / Trae CN | `~/.trae/hooks.json`、`~/.trae-cn/hooks.json` | `SessionStart`、`Stop` |
+
+注册表之外还有两类客户端：
+
+- **Grok**：MCP 端点写在 `~/.grok/config.toml` 的 `[mcp_servers.ai-memory]`；写入可挂 `~/.grok/hooks/ai-memory.json` 的 `Stop`，命令用专用包装脚本（超时 30 秒）。Grok 的 `SessionStart` 只读顶层 `systemMessage`，通用包装脚本输出的是 `hookSpecificOutput.additionalContext`，字段对不上，因此不要挂 `SessionStart`，开场读依赖 MCP instructions。
+- **Cursor**：只接 MCP（`~/.cursor/mcp.json` 的 `mcpServers.ai-memory`）。Cursor 的 `hooks.json` 使用扁平 `command` 条目，与 Claude 的 `hooks` 列表分组不能混写在同一文件，否则整份配置会被拒绝；不要直接对它跑 `install-hooks --config`。
+
+各客户端原有的其他 hook（如 rtk）保留。包装脚本默认生成在 `~/.ai-memory-hook/ai-memory-brief-<client>.sh`；仓库 `cli/linux/hooks/` 与 `cli/linux/hooks/installed/` 提供脱敏示例。超时：`SessionStart` 20 秒，`Stop` / `SessionEnd` 30 秒。
+
+## 连接层
+
+Hook 共用 `~/.ai-memory-hook/config.json`，模板在 `cli/linux/hooks/installed/config.example.json`：
+
+```json
+{
+  "url": "https://<memory-host>:8765/mcp",
+  "token": "<AI_MEMORY_ACCESS_TOKEN>",
+  "ca": "/path/to/ai-memory-ca.crt",
+  "pin_sha256": "<叶证书 SHA-256，无冒号大写>",
+  "timeout": 8
+}
+```
+
+优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT` > 配置文件 > 内置默认。
+
+TLS 两层：
+
+- `ca` 指向的文件存在 → 严格链校验（含 SAN 主机名校验）。
+- 文件不存在 → 跳过链校验，核对叶证书 `pin_sha256`，不匹配直接断开。
+
+直接挂 MCP 的客户端各自写端点（`~/.grok/config.toml` 的 `[mcp_servers.ai-memory]`、`~/.codex/config.toml` 的 `[mcp_servers.ai-memory]`、`~/.cursor/mcp.json` 或 `~/.config/Trae CN/User/mcp.json` 的 `mcpServers.ai-memory`）。token 只留在本机文件里，不写入仓库。
+
+## 安装
+
+```sh
+ai-memory install-hooks             # claude codebuddy workbuddy codex trae
+ai-memory install-hooks --dry-run
+ai-memory install-hooks claude codex
+```
+
+`install-hooks` 会：
+
+1. 写出 `~/.ai-memory-hook/ai-memory-brief-<client>.sh` 并 `chmod 755`；
+2. 按 `cli/ai_memory.py` 的 `CLIENTS` 把事件合进配置；已有 ai-memory hook 就改写命令，不叠第二条；
+3. 把原配置备份为 `*.bak-ai-memoryhook-<时间戳>`；
+4. 摘掉该客户端不支持的事件上的 `ai-memory-brief-*` hook（只摘自己写的）。
+
+装完或改完配置要重启客户端，`SessionStart` 只在新会话触发。
+
+## 验证
+
+```sh
+ai-memory health
+tail -20 ~/.ai-memory-hook/hook.log
+tail -20 /tmp/ai-memory-hook-trace.log
+```
+
+`hook.log` 中 `ok event=SessionStart project=... shown=1/1 chars=797 ms=441` 表示注入成功；`skip (...)` 是去重或跳过，`fail (...)` 才需处理：
+
+| 日志 | 含义 | 下一步 |
+|---|---|---|
+| `skip (already injected this session)` | 同一 session 重复触发 | 无 |
+| `skip (Stop: no transcript in payload)` | 收尾 payload 没给 transcript 路径 | 看 trace 的 `keys=[...]`，把字段名补进 `_TRANSCRIPT_KEYS` |
+| `skip (Stop: already absorbed)` | 这个 session 已经抽过 | 无 |
+| `fail (Stop: absorb 超时（8s）)` | 抽事实仍用 8 秒查询超时 | 确认 `cli/ai_memory.py` 已把 `Stop` 路径超时抬到 25 秒 |
+
+## 已知坑
+
+1. **CA 路径写了但文件不存在**：`config.json` 的 `ca` 目录不存在时会自动退到证书指纹；指纹与叶证书不一致时 `ai-memory health` 在 TLS 阶段断开。
+2. **Grok 不能照搬 Claude 的 SessionStart 输出**：字段不同，要单独适配或依赖 MCP instructions。
+3. **Cursor 的 hooks.json 不能和 Claude 分组混写**：需按 Cursor 扁平条目写，避免整份文件被拒绝。
+4. **`install-hooks` 会重写整份 JSON**：注释和手写排版会消失；写前有 `*.bak-ai-memoryhook-<时间戳>` 备份。
+5. **包装脚本依赖 PATH 里的 `ai-memory`**：客户端环境若没有 `~/.local/bin`，hook 找不到命令，`hook.log` 不会有新行。
+6. **服务端日志不在本机**：工具调用的 `ok=` 行在服务端的 `logs/service.out.log`；本机 `hook.log` 只记录注入和抽取。
+
+## 排查手册
+
+| 现象 | 先查 | 常见原因 |
+|---|---|---|
+| 新会话没有核心槽 | `tail ~/.ai-memory-hook/hook.log` | 客户端没重启；Grok 的开场本来就不走这条 hook |
+| 有 `SessionStart` 但内容是旧版 12 条 brief | 包装脚本是否还在调旧的 `ai-memory session-start`，PATH 上的 `ai-memory` 是否指向本仓库 CLI | 旧包装脚本仍留在 `~/.ai-memory-hook/` |
+| 收尾没有 `facts=` | `hook.log` 中同一 session 的 Stop 行 | 没有 transcript、正文太短或会话结束 Stop 被掐断 |
+| `ai-memory health` 连不上 | `config.json` 的 url 和 pin | 地址不可达，或叶证书更换后指纹未更新 |
+
+## 边界
+
+- 默认不注册 `UserPromptSubmit`；需要时 `ai-memory install-hooks <client> --events UserPromptSubmit`。
+- 原始 transcript 不入库，只入抽出来的事实。
+- Grok 的开场读走 MCP instructions；Cursor 目前只有 MCP。
+- hook 只负责搬运，抽取在服务端完成。
+
+## 相关文档
+
+- [Windows 集成方案](client-integration-windows.md)
+- [CLI 使用说明](cli.md)
+- [运维手册](../operations/operations.md)
+- [使用指南](usage.md)

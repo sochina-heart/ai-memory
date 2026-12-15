@@ -1,0 +1,75 @@
+.env
+.env.*
+!.env.example
+
+# local TLS material and secrets
+certs/
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+
+.venv/
+venv/
+.runtime/
+__pycache__/
+*.py[cod]
+
+logs/
+*.log
+data/
+backups/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.bin
+
+# local temp / backups
+.tmp*
+*.bak
+*.bak-*
+app.bak-*/
+*.pid
+*.orig
+*.rej
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+dist/
+build/
+*.egg-info/
+*.tar.gz
+*.sha256
+
+# editors
+.idea/
+.vscode/
+*.swp
+*~
+
+.DS_Store
+Thumbs.db
+
+# agent workspace metadata
+.workbuddy/
+
+# local-only evaluation reports (generated from production memory)
+docs/testing/eval-recall-*.json
+
+# frontend (web/) build output and dependencies
+node_modules/
+.vite/
+*.tsbuildinfo
+coverage/
+.nyc_output/
+
+# production-specific deployment notes stay local; the bundled web UI builds into the service image.
+web/deploy.md
+web/scripts/deploy-frontend.sh

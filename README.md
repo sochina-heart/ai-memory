@@ -1,0 +1,149 @@
+# 共享记忆服务
+
+给 Codex / Claude Code 等编码智能体用的**自托管长期记忆服务**：走 MCP，正文和向量落在自己的 Qdrant，事实抽取、反思和总结走 OpenAI 兼容端点。单实例、少项目、长期运行，不是多租户 SaaS。
+
+- Python 3.14（`uv.lock` 锁定依赖）；直接读写 Qdrant。
+- 服务端提供 MCP（`/mcp`，Streamable HTTP）和同源 `/dashboard/*` 管理接口。
+- 仓库里的 `ai-memory` 是**客户端 CLI**、薄封装 MCP；服务端代码在同仓库 `app/`。
+
+编码智能体跨会话要记住三件事：项目里做过的决定、环境和工具事实、用户稳定的偏好。写入落原文，检索挑当前有效的内容，旧决定留版本链而不是抹掉。和其他记忆方案的差别见 [docs/design/memory-approaches.md](docs/design/memory-approaches.md)。
+
+## 核心能力
+
+- **写入即入库**：`memory_add` 原样保存，不经 LLM 改写；后台再抽事实、补核心槽、写实体关系，路径和命令不交给模型。
+- **scope 与机器无关**：`project` 传 git remote 或稳定 slug，换机器、换系统都落同一份记忆；旧路径 scope 用 `memory_migrate_project` 迁走。
+- **混合检索**：dense + 进程内 BM25 + 可选 Graphiti 实体通道，加权 RRF + MMR 去近重；低分整页拒答（`no_relevant_match`），检索缺口记入 `GET /dashboard/search-gaps`。
+- **核心记忆三槽**：每个 scope 一块 `who` / `where` / `task`（合计默认 2000 字），`memory_brief` 每次带上；替换留旧版，可 `memory_core_restore` 回退。
+- **时间与版本**：`valid_from` / `invalid_at` / `as_of`、`expiration_date`、`supersedes`；`memory_get` 看过期和被取代条目，`memory_history` 展开版本链。
+- **衰减与冷藏**：命中改排序权重，长期未用的非核心记忆标 `cold`（默认检索跳过，命中回热），不物理删除。
+- **凭证脱敏**：正则 + 本地 ONNX 模型把密钥换成 `[REDACTED:种类]`，客户端用 `secret_ref` 保存真实值位置；缺指针明确标记。档位只能服务端设。
+- **审核与持续整理**：`staging` 默认不进检索，审核页可采纳 / 拒绝，待审超时归档；后台 distill / evolve / 日终 summary / 核心补写，嵌入锁外算、写锁内落库、图库锁外投影。
+- **运维与备份**：仪表盘管理运行时开关、配置档案、审核队列、检索缺口、图视图、活动趋势、备份与定时任务；每日本地归档，可选 FTP / S3 / WebDAV，`memory_export` / `memory_import` 换集合或换模型。
+
+完整工具表和字段约定见 [docs/guides/usage.md](docs/guides/usage.md)。
+
+## 架构
+
+```text
+Codex / Claude Code / 其他 MCP 客户端
+        │
+        ├── MCP  /mcp  ──┐
+        └── CLI  ai-memory  ──┤
+                         ▼
+                 共享记忆服务（Granian，单 worker）
+                         │
+        ┌────────────────┼─────────────────┐
+        ▼                ▼                 ▼
+     Qdrant          OpenAI 兼容        Graphiti（可选）
+   正文/向量/索引     embed / LLM         实体关系
+        │
+ Garnet / NATS / SQLite（可选缓存与异步队列）
+```
+
+客户端 CLI 把一次调用翻成 `tools/call`，省掉每个会话加载全部工具 schema 的开销，见 [docs/guides/cli.md](docs/guides/cli.md)。
+
+## 快速开始
+
+需要 Python 3.14、`uv`、一个 Qdrant 实例、OpenAI 兼容 LLM 与 embedding 端点；用默认脱敏档 `both` / `model` / `reject` 时还要本地 AstrLink Guard int8 模型目录（`model_int8.onnx`、`tokenizer.json`、`labels.json`）。
+
+**容器**（带本地 Qdrant，零密钥起服务，配置在页面填；见 [docs/guides/docker.md](docs/guides/docker.md)）：
+
+```bash
+docker compose up -d --build
+```
+
+**裸机**：
+
+```bash
+git clone <your-fork-url> ai-memory && cd ai-memory
+uv sync --frozen
+cp .env.example .env    # 至少填 LLM、embedding、Qdrant，变量说明见 .env.example
+uv run ai-memory-mcp         # 监听 127.0.0.1:8765，MCP 端点 /mcp
+```
+
+密钥可以留在 `.env`，也可以先 `uv run python -m app.migrate_secrets --dry-run` 核对，再去掉 `--dry-run` 迁到 `data/secrets.sqlite`，迁移后 `.env` 只留非敏感项。
+
+本机以外访问必须设置 `AI_MEMORY_ACCESS_TOKEN` 并配 TLS 证书，不要关掉 `AI_MEMORY_REQUIRE_AUTH_NON_LOOPBACK`。`memory_health` 可看模型、缓存、队列、备份和图库配置状态；调用失败会在日志记一行短码。
+
+接客户端（CLI 最快；Windows / Linux 启动器、hook 与逐客户端配置见 [docs/guides/cli.md](docs/guides/cli.md) 和 [docs/guides/client-integration.md](docs/guides/client-integration.md)）：
+
+```bash
+python cli/ai_memory.py health
+python cli/ai_memory.py brief
+python cli/ai_memory.py add "项目决定用 git remote 做 scope" --project github.com/org/repo
+```
+
+直接挂 MCP 的客户端指向 `/mcp`，带 `Authorization: Bearer <token>`；改过工具签名后要完全重启客户端。
+
+## 日常使用约定
+
+```text
+memory_brief（开场）
+  → 干活；缺上下文再 memory_search
+  → 用户给出可复用的偏好 / 决策 / 命令 / 坑 → memory_add
+  → 仅当任务失败或结果意外时，收尾再 memory_reflect
+```
+
+不要成功路径也 `reflect`，不要把同一句话同时 `add` 和 `reflect`。正文含凭证时必须同时传 `secret_ref`。项目记忆传 git remote 或 slug，全局偏好不传 `project`。
+
+## 管理界面
+
+浏览器通过同源 `/activity`、`/dashboard` 读写，不直接调 `/mcp`。React 19 + TypeScript + Vite，构建产物由后端在 `8765` 同端口托管，入口 `/`；没有 `web/dist` 时 MCP 和 API 照常，只是没有页面。
+
+侧边栏四组共 9 个入口：
+
+- **运行监控**：全局概览、请求记录（按日期 / 工具 / 结果筛选，分页看失败原因）。
+- **记忆与检索**：记忆管理（列表 / 核心记忆三槽 / 记忆健康）、审核（待审队列 / 已归档 / 技能草稿）、检索与图谱（智能检索 / 知识图谱）。
+- **历史与维护**：数据维护（备份与恢复 / 项目维护的迁移和清空）。
+- **服务配置**：模型与存储（模型、向量、Graphiti、对象存储、缓存、队列）、文档解析（配置 / 记录）、系统设置（加密、字典、定时任务、应用配置）。
+
+右上角「登录」填 `AI_MEMORY_ACCESS_TOKEN`，令牌只存 `sessionStorage`，不进 URL、不写 `.env`。私密记忆默认不列出，删除、迁移等写操作要二次确认。请求记录只从开启活动日志后的新调用开始，不补旧日志。
+
+开发（先让服务监听本机 `8765`；Vite 把 `/activity`、`/dashboard` 代理到 `VITE_API_PROXY`，默认 `http://127.0.0.1:8765`）：
+
+```bash
+cd web
+cp .env.example .env
+npm ci && npm run dev      # 另有 lint / build / preview
+```
+
+服务端默认放行 `http://localhost:5173` 和 `http://127.0.0.1:5173`。生产构建 `cd web && npm run build` 产出 `web/dist`（`VITE_API_BASE` 留空走同源），容器构建会自动执行；独立域名直连时把 `VITE_API_BASE` 设为服务源重新构建，并把页面来源加入 `AI_MEMORY_ACTIVITY_ORIGINS`，HTTPS 证书需被浏览器信任。
+
+## 部署
+
+systemd 单元、TLS、证书、缓存与队列后端、备份、迁移和排障见 [docs/operations/operations.md](docs/operations/operations.md)。
+
+生产默认用 Garnet 做嵌入缓存、NATS 做异步整理队列、Graphiti 单独跑图库；缺这些服务时缓存和队列退回进程内存，图能力关闭，Qdrant 读写照常。部署前备份 `app/`、`data/` 和配置；只同步代码与配置，不要上传 `docs/`、`tests/` 或虚拟环境。
+
+## 开发
+
+```bash
+uv sync --frozen --group dev
+uv run ruff check && uv run ruff format --check
+uv run pytest
+```
+
+集成测试默认跳过，打专用集合时设 `AI_MEMORY_INTEGRATION=1`。检索评测分两套：`tests/eval_set.py` 固定小语料做 CI 回归；`scripts/eval-recall.py` 跑现网自造题标尺，**题面由记忆正文反向生成，数字偏高，只用于前后对比，不是对外质量分**。记录见 [docs/testing/eval-history.md](docs/testing/eval-history.md)。
+
+## 边界与取舍
+
+- 没有多租户 / owner 隔离：一把 token，global + project 两层 scope。
+- 不管客户端上下文窗口（滑动和挤出留给客户端）；没有会话记忆层。
+- 不做端到端加密，远程备份可用 AES-GCM 加密。
+- 图是可选附加层，Qdrant 始终是正文的真相源。
+- 没有可对外比较的公开基准（见 [docs/design/open-questions.md](docs/design/open-questions.md)）；未实现项见 [docs/plans/remaining.md](docs/plans/remaining.md)。
+
+## 文档
+
+- [工具、scope、写入与检索](docs/guides/usage.md)
+- [客户端 CLI 与 hook](docs/guides/cli.md)
+- [Windows 客户端接入](docs/guides/client-integration-windows.md) / [Linux 客户端接入](docs/guides/client-integration-linux.md)
+- [容器运行](docs/guides/docker.md)
+- [部署与运维](docs/operations/operations.md)
+- [常见记忆做法对照](docs/design/memory-approaches.md)
+- [评测记录](docs/testing/eval-history.md)
+- [设计取舍与未决问题](docs/design/open-questions.md)
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。

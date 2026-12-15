@@ -1,0 +1,790 @@
+import { BODY_MAX } from './constants.ts'
+import type {
+  BackupDetailView,
+  BackupHistory,
+  DocIngestDetailView,
+  DocIngestHistory,
+  ReviewArchiveList,
+  ReviewBatchDecision,
+  ReviewDecision,
+  ReviewForget,
+  ReviewList,
+  ReviewRestore,
+  CoreView,
+  DayReport,
+  DictionaryItemView,
+  DictionaryView,
+  MemoryDetail,
+  MemoryList,
+  ProjectsView,
+  SearchResponse,
+  Summary,
+} from './types.ts'
+
+const TOKEN_KEY = 'ai-memory-activity-token'
+
+export class ApiError extends Error {
+  readonly status: number
+  readonly payload: Record<string, unknown> | null
+  readonly timedOut: boolean
+
+  constructor(
+    message: string,
+    status: number,
+    payload: Record<string, unknown> | null = null,
+    timedOut = false,
+  ) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.payload = payload
+    this.timedOut = timedOut
+  }
+}
+
+export function isAbort(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError'
+}
+
+export function errorText(error: unknown): string {
+  if (error instanceof ApiError) return error.message
+  return '读取失败。'
+}
+
+export function readToken(): string {
+  return sessionStorage.getItem(TOKEN_KEY) ?? ''
+}
+
+export function writeToken(value: string) {
+  sessionStorage.setItem(TOKEN_KEY, value)
+}
+
+export type ActivityQuery = {
+  page?: number
+  pageSize?: number
+  tool?: string
+  outcome?: 'all' | 'ok' | 'failed'
+}
+
+export type ConnectionInfo = {
+  mode: 'direct' | 'proxy'
+  base: string
+  proxy: string
+}
+
+export function connectionInfo(): ConnectionInfo {
+  const base = typeof import.meta.env.VITE_API_BASE === 'string' ? import.meta.env.VITE_API_BASE.trim() : ''
+  const proxyValue =
+    typeof import.meta.env.VITE_API_PROXY === 'string' ? import.meta.env.VITE_API_PROXY.trim() : ''
+  const proxy = proxyValue || 'http://127.0.0.1:8765'
+  if (base) return { mode: 'direct', base, proxy }
+  return { mode: 'proxy', base: '', proxy }
+}
+
+function apiUrl(path: string): string {
+  const base = connectionInfo().base.replace(/\/$/, '')
+  return `${base}${path}`
+}
+
+export function activityUrl(day: string, query: ActivityQuery = {}): string {
+  const params = new URLSearchParams({ day })
+  if (query.page) params.set('page', String(query.page))
+  if (query.pageSize) params.set('page_size', String(query.pageSize))
+  if (query.tool && query.tool !== 'all') params.set('tool', query.tool)
+  if (query.outcome && query.outcome !== 'all') params.set('outcome', query.outcome)
+  return apiUrl(`/activity/api?${params}`)
+}
+
+export type WriteTool =
+  | 'memory_add'
+  | 'memory_update'
+  | 'memory_delete'
+  | 'memory_feedback'
+  | 'memory_core_set'
+  | 'memory_core_restore'
+  | 'memory_backup'
+  | 'memory_restore'
+  | 'memory_export'
+  | 'memory_import'
+  | 'memory_migrate_project'
+  | 'memory_delete_scope'
+  | 'memory_skill_drafts'
+
+type SendOptions = {
+  token: string
+  signal?: AbortSignal
+  method?: 'GET' | 'POST'
+  body?: Record<string, unknown>
+  timeoutMs?: number
+}
+
+type HttpResult = {
+  status: number
+  payload: Record<string, unknown> | null
+  retryAfter: string | null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function errorMessage(status: number, payload: Record<string, unknown> | null, retryAfter: string | null): string {
+  const raw = payload && typeof payload.error === 'string' ? payload.error : ''
+  if (status === 401) {
+    return '令牌不正确，或服务要求填写 AI_MEMORY_ACCESS_TOKEN。请到连接设置填写，令牌不会写进地址栏。'
+  }
+  if (status === 413) return raw || '请求体超过 64 KiB。'
+  if (status === 429) {
+    const reason = raw || '请求过于频繁，服务已限流。'
+    const wait = retryAfter ? `建议至少等待 ${retryAfter} 秒。` : '请稍后再试。'
+    return `${reason} ${wait}页面不会自动重试。`
+  }
+  if (status === 503 || /busy/i.test(raw)) return raw || '记忆库正忙，请稍后再试。'
+  if (status === 400) return raw || '参数不正确。'
+  if (status === 404) return raw || '没有找到。'
+  if (status >= 500) return raw || '服务内部错误。'
+  if (status === 0) return '连不上记忆服务，或请求超时。确认它在运行，并且代理或 VITE_API_BASE 指向它。页面不会自动重试。'
+  return raw || `服务返回 ${status}。`
+}
+
+function assertBody(body: Record<string, unknown>) {
+  const size = new TextEncoder().encode(JSON.stringify(body)).byteLength
+  if (size > BODY_MAX) {
+    throw new ApiError('请求体超过 64 KiB，请缩短内容后再提交。', 413)
+  }
+}
+
+async function send(path: string, options: SendOptions): Promise<HttpResult> {
+  const timeoutMs = options.timeoutMs ?? 20_000
+  const controller = new AbortController()
+  const timer = window.setTimeout(
+    () => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')),
+    timeoutMs,
+  )
+  const onAbort = () => controller.abort(options.signal?.reason)
+  if (options.signal) {
+    if (options.signal.aborted) controller.abort(options.signal.reason)
+    else options.signal.addEventListener('abort', onAbort, { once: true })
+  }
+  const headers = new Headers({ accept: 'application/json' })
+  if (options.token) headers.set('authorization', `Bearer ${options.token}`)
+  if (options.body) headers.set('content-type', 'application/json')
+  try {
+    const response = await fetch(apiUrl(path), {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      signal: controller.signal,
+    })
+    const retryAfter = response.headers.get('retry-after')
+    const text = await response.text()
+    let payload: Record<string, unknown> | null = null
+    if (text) {
+      try {
+        const parsed: unknown = JSON.parse(text)
+        if (isRecord(parsed)) payload = parsed
+      } catch {
+        payload = null
+      }
+    }
+    return { status: response.status, payload, retryAfter }
+  } catch (error) {
+    const reason = controller.signal.reason
+    if (reason instanceof DOMException && reason.name === 'TimeoutError') {
+      throw new ApiError(errorMessage(0, null, null), 0, null, true)
+    }
+    if (options.signal?.aborted || isAbort(error) || isAbort(reason)) {
+      throw error instanceof DOMException ? error : new DOMException('Aborted', 'AbortError')
+    }
+    throw new ApiError(errorMessage(0, null, null), 0, null, true)
+  } finally {
+    window.clearTimeout(timer)
+    options.signal?.removeEventListener('abort', onAbort)
+  }
+}
+
+async function expectOk<T>(pending: Promise<HttpResult>): Promise<T> {
+  const result = await pending
+  if (result.status >= 400 || result.payload?.ok === false || !result.payload) {
+    const message = result.payload
+      ? errorMessage(result.status, result.payload, result.retryAfter)
+      : result.status === 200
+        ? '返回的不是 JSON。'
+        : errorMessage(result.status, null, result.retryAfter)
+    throw new ApiError(message, result.status, result.payload)
+  }
+  return result.payload as T
+}
+
+export async function loadDay(
+  day: string,
+  token: string,
+  signal: AbortSignal,
+  query: ActivityQuery = {},
+): Promise<DayReport> {
+  const fetched = await send(pathFromUrl(activityUrl(day, query)), { token, signal, timeoutMs: 20_000 })
+  if (fetched.status === 200 && fetched.payload && 'events' in fetched.payload && 'summary' in fetched.payload) {
+    return fetched.payload as DayReport
+  }
+  if (fetched.status === 200) {
+    throw new ApiError('返回的不是每日请求数据。', fetched.status, fetched.payload)
+  }
+  throw new ApiError(errorMessage(fetched.status, fetched.payload, fetched.retryAfter), fetched.status, fetched.payload)
+}
+
+function pathFromUrl(url: string): string {
+  const base = connectionInfo().base.replace(/\/$/, '')
+  if (base && url.startsWith(base)) return url.slice(base.length)
+  return url
+}
+
+export async function loadSummary(day: string | null, token: string, signal: AbortSignal): Promise<Summary> {
+  const params = new URLSearchParams()
+  if (day) params.set('day', day)
+  const query = params.toString()
+  const result = await send(query ? `/dashboard/summary?${query}` : '/dashboard/summary', {
+    token,
+    signal,
+    timeoutMs: 20_000,
+  })
+  if (result.status === 401 || result.status === 429 || result.status === 413) {
+    throw new ApiError(errorMessage(result.status, result.payload, result.retryAfter), result.status, result.payload)
+  }
+  if (!result.payload || (result.payload.health == null && result.payload.activity == null)) {
+    throw new ApiError(errorMessage(result.status, result.payload, result.retryAfter), result.status, result.payload)
+  }
+  return result.payload as Summary
+}
+
+export type MemoryListQuery = {
+  project?: string
+  includeGlobal: boolean
+  includeCold: boolean
+  includePrivate: boolean
+  category?: string
+  asOf?: string
+  limit: number
+  offset: number
+}
+
+export function listMemories(query: MemoryListQuery, token: string, signal: AbortSignal): Promise<MemoryList> {
+  const params = new URLSearchParams()
+  params.set('limit', String(query.limit))
+  params.set('offset', String(query.offset))
+  if (query.project) params.set('project', query.project)
+  if (!query.includeGlobal) params.set('include_global', 'false')
+  if (query.includeCold) params.set('include_cold', 'true')
+  if (query.includePrivate) params.set('include_private', 'true')
+  if (query.category) params.set('category', query.category)
+  if (query.asOf) params.set('as_of', query.asOf)
+  return expectOk(send(`/dashboard/memories?${params}`, { token, signal, timeoutMs: 30_000 }))
+}
+
+export function getMemory(id: string, token: string, signal: AbortSignal): Promise<MemoryDetail> {
+  return expectOk(
+    send(`/dashboard/memories/${encodeURIComponent(id)}`, { token, signal, timeoutMs: 20_000 }),
+  )
+}
+
+export function loadProjects(token: string, signal: AbortSignal): Promise<ProjectsView> {
+  return expectOk(send('/dashboard/projects', { token, signal, timeoutMs: 20_000 }))
+}
+
+export type GraphView = {
+  rows: (string | null)[][]
+  nodes: number
+  rels: number
+}
+
+/** 图谱页：后端固定查询 Entity-[:RELATES_TO]->Entity，凭据留在服务端。 */
+export function loadGraphView(limit: number, token: string, signal: AbortSignal): Promise<GraphView> {
+  return expectOk(send(`/dashboard/graph/view?limit=${limit}`, { token, signal, timeoutMs: 40_000 }))
+}
+
+export type BackupHistoryFilters = {
+  keyword?: string
+  ok?: boolean
+  reason?: string
+  target?: string
+  startedAfter?: string
+  startedBefore?: string
+}
+
+export function loadBackupHistory(
+  page: number,
+  pageSize: number,
+  filters: BackupHistoryFilters,
+  token: string,
+  signal: AbortSignal,
+): Promise<BackupHistory> {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  })
+  const keyword = filters.keyword?.trim()
+  if (keyword) params.set('keyword', keyword)
+  if (filters.ok !== undefined) params.set('ok', String(filters.ok))
+  if (filters.reason) params.set('reason', filters.reason)
+  if (filters.target) params.set('target', filters.target)
+  if (filters.startedAfter) params.set('started_after', filters.startedAfter)
+  if (filters.startedBefore) params.set('started_before', filters.startedBefore)
+  return expectOk(
+    send(`/dashboard/backups?${params}`, { token, signal, timeoutMs: 20_000 }),
+  )
+}
+
+export function loadBackupRecord(
+  id: number,
+  token: string,
+  signal: AbortSignal,
+): Promise<BackupDetailView> {
+  return expectOk(
+    send(`/dashboard/backups/${id}`, { token, signal, timeoutMs: 20_000 }),
+  )
+}
+
+export type DocIngestFilters = {
+  keyword?: string
+  ok?: boolean
+  status?: 'open' | 'queued' | 'running' | 'done' | 'failed'
+  strategy?: string
+  startedAfter?: string
+  startedBefore?: string
+}
+
+export function loadDocIngests(
+  page: number,
+  pageSize: number,
+  filters: DocIngestFilters,
+  token: string,
+  signal: AbortSignal,
+): Promise<DocIngestHistory> {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  })
+  const keyword = filters.keyword?.trim()
+  if (keyword) params.set('keyword', keyword)
+  if (filters.ok !== undefined) params.set('ok', String(filters.ok))
+  if (filters.status) params.set('status', filters.status)
+  if (filters.strategy) params.set('strategy', filters.strategy)
+  if (filters.startedAfter) params.set('started_after', filters.startedAfter)
+  if (filters.startedBefore) params.set('started_before', filters.startedBefore)
+  return expectOk(
+    send(`/dashboard/doc-ingests?${params}`, { token, signal, timeoutMs: 20_000 }),
+  )
+}
+
+export function loadDocIngest(
+  id: number,
+  token: string,
+  signal: AbortSignal,
+): Promise<DocIngestDetailView> {
+  return expectOk(
+    send(`/dashboard/doc-ingests/${id}`, { token, signal, timeoutMs: 20_000 }),
+  )
+}
+
+export type ReviewFilters = {
+  tool?: string
+  status?: string
+  project?: string
+  userId?: string
+}
+
+export function loadReviewQueue(
+  page: number,
+  pageSize: number,
+  filters: ReviewFilters,
+  token: string,
+  signal: AbortSignal,
+): Promise<ReviewList> {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  })
+  if (filters.tool) params.set('tool', filters.tool)
+  if (filters.status) params.set('status', filters.status)
+  const project = filters.project?.trim()
+  if (project) params.set('project', project)
+  const userId = filters.userId?.trim()
+  if (userId) params.set('user_id', userId)
+  return expectOk(
+    send(`/dashboard/review-queue?${params}`, { token, signal, timeoutMs: 20_000 }),
+  )
+}
+
+export function decideReview(
+  memoryId: string,
+  decision: 'accept' | 'reject',
+  token: string,
+): Promise<ReviewDecision> {
+  const body = { memory_id: memoryId, decision }
+  assertBody(body)
+  return expectOk(
+    send('/dashboard/review-queue', { method: 'POST', body, token, timeoutMs: 30_000 }),
+  )
+}
+
+export const REVIEW_BATCH_MAX = 200
+
+/** 一次提交多条审核决定，服务端逐条处理并带回部分成功结果。 */
+export function decideReviews(
+  memoryIds: string[],
+  decision: 'accept' | 'reject',
+  token: string,
+): Promise<ReviewBatchDecision> {
+  const body = { memory_ids: memoryIds, decision }
+  assertBody(body)
+  return expectOk(
+    send('/dashboard/review-queue/batch', { method: 'POST', body, token, timeoutMs: 60_000 }),
+  )
+}
+
+export function loadReviewArchive(
+  page: number,
+  pageSize: number,
+  filters: ReviewFilters,
+  token: string,
+  signal: AbortSignal,
+): Promise<ReviewArchiveList> {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  })
+  if (filters.tool) params.set('tool', filters.tool)
+  const project = filters.project?.trim()
+  if (project) params.set('project', project)
+  const userId = filters.userId?.trim()
+  if (userId) params.set('user_id', userId)
+  return expectOk(
+    send(`/dashboard/review-archive?${params}`, { token, signal, timeoutMs: 20_000 }),
+  )
+}
+
+export function restoreReview(archiveId: number, token: string): Promise<ReviewRestore> {
+  const body = { archive_id: archiveId }
+  assertBody(body)
+  return expectOk(
+    send('/dashboard/review-archive/restore', {
+      method: 'POST',
+      body,
+      token,
+      timeoutMs: 30_000,
+    }),
+  )
+}
+
+export function forgetReview(archiveId: number, token: string): Promise<ReviewForget> {
+  const body = { archive_id: archiveId }
+  assertBody(body)
+  return expectOk(
+    send('/dashboard/review-archive/forget', {
+      method: 'POST',
+      body,
+      token,
+      timeoutMs: 30_000,
+    }),
+  )
+}
+
+export function loadDictionaries(token: string, signal: AbortSignal): Promise<DictionaryView> {
+  return expectOk(send('/dashboard/dicts', { token, signal, timeoutMs: 20_000 }))
+}
+
+export function saveDictionaryItem(
+  body: Record<string, unknown>,
+  token: string,
+): Promise<DictionaryItemView> {
+  assertBody(body)
+  return expectOk(
+    send('/dashboard/dicts/item', { method: 'POST', body, token, timeoutMs: 20_000 }),
+  )
+}
+
+export function searchDashboard(
+  body: Record<string, unknown>,
+  token: string,
+  signal: AbortSignal,
+): Promise<SearchResponse> {
+  assertBody(body)
+  return expectOk(send('/dashboard/search', { method: 'POST', body, token, signal, timeoutMs: 30_000 }))
+}
+
+export type ConfigField = {
+  name: string
+  label: string
+  input?: 'text' | 'bool' | 'int' | 'float' | 'time'
+  providers?: string[]
+  optional?: boolean
+  choices?: string[]
+  choice_labels?: Record<string, string>
+  choice_disabled?: string[]
+  /** 数值字段的上下限，后端校验与前端提示共用。 */
+  low?: number
+  high?: number
+  /** 配置弹窗里的分组标题，没有就平铺。 */
+  group?: string
+}
+
+export type ConfigProfile = {
+  id?: number
+  name: string
+  selected: boolean
+  public: Record<string, string | number | boolean>
+  /** 密钥字段的脱敏预览，目前只有地址（url），密码不会下发。 */
+  masked?: Record<string, string>
+}
+
+export type ConfigProvider = { id: string; label: string }
+
+export type ConfigKind = {
+  kind: string
+  label: string
+  multiple: boolean
+  required: boolean
+  public_fields: ConfigField[]
+  secret_fields: ConfigField[]
+  profiles: ConfigProfile[]
+  providers?: ConfigProvider[]
+  deprecated?: boolean
+  retired?: boolean
+}
+
+export type CryptoSuite = { id: string; label: string; detail: string }
+
+export type CryptoPolicy = {
+  suite: string
+  suites: CryptoSuite[]
+  rotate_days: number
+  rotated_at: string
+  next_rotate_at: string | null
+  public_key: string
+  key_in_environment: boolean
+  due: boolean
+}
+
+export type ConfigView = {
+  ok: boolean
+  available: boolean
+  missing: string[]
+  key_ready: boolean
+  restart_required?: boolean
+  parser_note?: string
+  crypto: CryptoPolicy | null
+  kinds: ConfigKind[]
+}
+
+export function loadConfig(token: string, signal?: AbortSignal): Promise<ConfigView> {
+  return expectOk(send('/dashboard/config', { token, signal, timeoutMs: 20_000 }))
+}
+
+/** 一次运行留下的记录，text 是后端拼好的单行结果。 */
+export type ScheduleRun = {
+  at: string
+  ok: boolean
+  text: string
+  stats: Record<string, unknown>
+}
+
+export type ScheduleJob = {
+  key: string
+  label: string
+  group: string
+  /** 这一项是否可开关；补蒸馏常驻，没有开关。 */
+  switch: string | null
+  enabled: boolean
+  cadence: string
+  /** 下一次预计运行时间，空字符串表示不按时钟跑。 */
+  next_at: string
+  values: Record<string, string | number | boolean>
+  fields: ConfigField[]
+  last: ScheduleRun | null
+  history: ScheduleRun[]
+}
+
+export type SchedulesView = {
+  ok: boolean
+  now: string
+  jobs: ScheduleJob[]
+  restart_required?: boolean
+  apply_error?: string
+  ran?: { key: string; ok: boolean; text: string }
+}
+
+export function loadSchedules(token: string, signal?: AbortSignal): Promise<SchedulesView> {
+  return expectOk(send('/dashboard/schedules', { token, signal, timeoutMs: 20_000 }))
+}
+
+export function saveSchedule(
+  key: string,
+  values: Record<string, string | number | boolean>,
+  token: string,
+): Promise<SchedulesView> {
+  const body = { key, values }
+  assertBody(body)
+  return expectOk(send('/dashboard/schedules', { method: 'POST', body, token, timeoutMs: 20_000 }))
+}
+
+export function runSchedule(key: string, token: string): Promise<SchedulesView> {
+  return expectOk(
+    send('/dashboard/schedules/run', {
+      method: 'POST',
+      body: { key },
+      token,
+      timeoutMs: 180_000,
+    }),
+  )
+}
+
+export type ParserLastRun = {
+  id: number
+  status: string
+  ok: boolean
+  started_at: string
+  finished_at: string
+  duration_ms: number | null
+  added: number
+  updated: number
+  skipped: number
+  deleted: number
+  rejected: number
+  error: string
+  trigger: string
+}
+
+export type ParserSchedule = {
+  name: string
+  run_mode?: string
+  run_at: string
+  next_run_at: string | null
+  last: ParserLastRun | null
+}
+
+export function loadParserSchedules(
+  token: string,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; profiles: ParserSchedule[] }> {
+  return expectOk(send('/dashboard/parser-schedules', { token, signal, timeoutMs: 20_000 }))
+}
+
+export function runParser(name: string, token: string): Promise<{ ok: boolean; status: string }> {
+  return expectOk(
+    send('/dashboard/parser-runs', {
+      method: 'POST',
+      body: { name },
+      token,
+      timeoutMs: 120_000,
+    }),
+  )
+}
+
+export function saveConfig(body: Record<string, unknown>, token: string): Promise<ConfigView> {
+  assertBody(body)
+  return expectOk(send('/dashboard/config', { method: 'POST', body, token, timeoutMs: 20_000 }))
+}
+
+export function saveCrypto(body: Record<string, unknown>, token: string): Promise<ConfigView> {
+  assertBody(body)
+  return expectOk(
+    send('/dashboard/config/crypto', { method: 'POST', body, token, timeoutMs: 20_000 }),
+  )
+}
+
+export function selectConfig(kind: string, name: string, token: string): Promise<ConfigView> {
+  return expectOk(
+    send('/dashboard/config/select', {
+      method: 'POST',
+      body: { kind, name },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export function deleteConfig(kind: string, name: string, token: string): Promise<ConfigView> {
+  return expectOk(
+    send('/dashboard/config/delete', {
+      method: 'POST',
+      body: { kind, name },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export type ConfigTestResult = {
+  ok: boolean
+  message: string
+  ms?: number
+}
+
+export async function testConfig(
+  body: Record<string, unknown>,
+  token: string,
+): Promise<ConfigTestResult> {
+  assertBody(body)
+  const result = await send('/dashboard/config/test', {
+    method: 'POST',
+    body,
+    token,
+    timeoutMs: 15_000,
+  })
+  if (!result.payload) {
+    throw new ApiError(errorMessage(result.status, null, result.retryAfter), result.status)
+  }
+  if (typeof result.payload.message !== 'string') {
+    throw new ApiError(
+      errorMessage(result.status, result.payload, result.retryAfter),
+      result.status,
+      result.payload,
+    )
+  }
+  return result.payload as ConfigTestResult
+}
+
+export type MemoryBoard = {
+  ok: boolean
+  never_accessed: number
+  staging: { total: number; by_reason: Record<string, number> }
+  expired: number
+  orphans: { enabled: boolean; count?: number }
+  conflicts: number
+}
+
+export function loadMemoryBoard(token: string, signal: AbortSignal): Promise<MemoryBoard> {
+  return expectOk(send('/dashboard/memory-health', { token, signal, timeoutMs: 120_000 }))
+}
+
+export function loadCore(project: string, token: string, signal: AbortSignal): Promise<CoreView> {
+  const params = new URLSearchParams()
+  params.set('limit', '50')
+  if (project) params.set('project', project)
+  return expectOk(send(`/dashboard/core?${params}`, { token, signal, timeoutMs: 20_000 }))
+}
+
+export function postTool(
+  tool: WriteTool,
+  body: Record<string, unknown>,
+  token: string,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  assertBody(body)
+  const slow =
+    tool === 'memory_backup' ||
+    tool === 'memory_restore' ||
+    tool === 'memory_export' ||
+    tool === 'memory_import' ||
+    tool === 'memory_migrate_project' ||
+    tool === 'memory_delete_scope' ||
+    tool === 'memory_skill_drafts'
+  return expectOk(
+    send(`/dashboard/tools/${tool}`, {
+      method: 'POST',
+      body,
+      token,
+      signal,
+      timeoutMs: slow ? 300_000 : 60_000,
+    }),
+  )
+}

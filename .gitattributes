@@ -1,0 +1,6 @@
+# Windows launchers and hook wrappers must stay CRLF for cmd.exe.
+*.cmd text eol=crlf
+
+# POSIX launchers and hook wrappers must stay LF.
+*.sh text eol=lf
+cli/linux/** text eol=lf

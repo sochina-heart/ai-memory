@@ -1,0 +1,245 @@
+# 部署、配置与排障
+
+工具语义和项目标识见 [usage.md](../guides/usage.md)。本文以正式环境部署为例；主机名、地址、路径和端口按实际环境替换。
+
+## 组件
+
+| 项 | 说明 |
+|---|---|
+| 服务 | `ai-memory-mcp.service`（systemd，`Restart=always`，`enabled`） |
+| 代码 | `<app-dir>/app/`，运行目录 `<app-dir>` |
+| Python | 3.14（推荐装在 `<app-dir>/.runtime/venv`，见 [pyproject.toml](../../pyproject.toml)） |
+| LLM / Embedding | OpenAI 兼容端点，推荐 `text-embedding-v4`，2048 维；正式环境集合 `ai-memory-v4` |
+| 向量库 | Qdrant，REST `6333` / gRPC `6334`，TLS，collection `ai-memory-v4` |
+| 监听 | 默认 `127.0.0.1:8765`；对外监听由 `AI_MEMORY_BIND` / `AI_MEMORY_HOST` 与反代决定 |
+| TLS | 服务端证书与 CA，路径见 `AI_MEMORY_TLS_CERT` / `AI_MEMORY_TLS_KEY` / `AI_MEMORY_TLS_CA` |
+| 日志 | `<app-dir>/logs/service.out.log`、`logs/ai-memory-mcp.log`（按日轮转，gzip，默认保留 30 天） |
+
+### Qdrant 访问地址
+
+代码默认 `127.0.0.1:6333/6334`，适合 Qdrant 与记忆服务同机部署。远程 Qdrant 只改 IP / 主机名和端口，协议保持 HTTPS + CA。
+
+```env
+AI_MEMORY_QDRANT_HTTPS=true
+AI_MEMORY_QDRANT_CA=/path/to/certs/qdrant-ca.pem
+AI_MEMORY_QDRANT_TLS_VERIFY_HOSTNAME=false
+```
+
+`6333/6334` 使用 TLS。当前集合 `ai-memory-v4`（2048 维）。混合检索在服务层做，不依赖 Qdrant 稀疏向量槽。向量宽度和 `AI_MEMORY_EMBED_DIMS` 不一致时拒绝启动，需换 `AI_MEMORY_COLLECTION` 并重灌。
+
+启动时会读取 `AI_MEMORY_EMBED_MODEL`、`AI_MEMORY_EMBED_DIMS`，与 `data/embed.json` 记录的模型、维度比对。一致就直接监听；不一致或文件不存在且集合已有点时，先按正文重算向量，成功后把模型和维度写入 `.env` 与 `data/embed.json`。进度在 `data/reembed.json`，中断后再次启动从剩余点继续；嵌入按 32 条一批请求，落库逐点写。新向量长度和 `AI_MEMORY_EMBED_DIMS` 不一致会停下并报错。也可单独执行 `python -m app.ai_memory_mcp --reembed`。
+
+### 图库（可选）
+
+`app/graphiti_memory.py` 通过 `AI_MEMORY_GRAPHITI_URI` 写入独立图库；Graphiti 地址、用户和密码保存在 `data/secrets.sqlite` 的 `graphiti` profile（密文），启动时 overlay 为 `AI_MEMORY_GRAPHITI_URI` / `_USER` / `_PASSWORD` / `_DATABASE`。URI 留空则关闭图通道，Qdrant 读写不受影响。
+
+旧的 Neo4j 投影通道已退役：`secret_store` 的 `neo4j` 种类 `retired=True`，`export_environ()` 不再导出 `AI_MEMORY_NEO4J_*`，`graph_store` 的投影策略恒假；档案和密文仍留在 `data/secrets.sqlite`，不要删除，回滚可能用到。图只走 Graphiti。
+
+已经落库的原文仍可用同一套配置重建实体边（不改 Qdrant 正文）：
+
+```text
+python -m app.relink
+python -m app.ai_memory_mcp --relink
+python -m app.relink --dead-letter
+```
+
+`--dead-letter` 只重放 `data/graphiti-dead-letter*.jsonl` 里抽取重试用尽的条目。集合名 `ai-memory-v4` 与非本机 Neo4j 目标默认拒绝写入；补给正式环境旧原文需在受控环境显式放行目标后再运行同一条命令。
+
+还在用绝对路径 scope 的记忆，用 `memory_migrate_project` 迁到 remote 或 slug，见 [usage.md](../guides/usage.md)。
+
+## 缓存、队列和图
+
+新环境默认用进程内 `memory`；正式环境可在 `data/secrets.sqlite` 中选中 `garnet`（缓存）和 `nats`（队列），或在配置页切换。缓存和队列都是 `memory` 时最快：上限 256 条，命中不走网络和磁盘。
+
+| 用途 | 可选值 | 说明 |
+|---|---|---|
+| 查询向量缓存 | `memory`（默认）、`redis`、`garnet`、`sqlite` | 需要跨重启保留向量时改。Garnet 必须带密码，安装见 [garnet 安装](garnet-install.md)。SQLite 用 `AI_MEMORY_SQLITE_PATH`，默认 `data/ai-memory.sqlite`，权限 `600` |
+| 整理队列 | `memory`（默认）、`redis`、`nats`、`sqlite` | `nats` 是 JetStream 持久工作队列，取走即确认，重启不丢已入队 id，安装见 [NATS 安装](nats-install.md)。Redis 也可选，但单条 id 比 NATS 慢。SQLite 与缓存共用同一个文件 |
+
+Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选服务时退回内存，已落库的 `memory_add` 不会失败。图使用 Graphiti；Qdrant 始终是正文和向量的来源。
+
+## 配置
+
+必填项与变量默认值见仓库根目录 [.env.example](../../.env.example)。
+
+**正式环境的运行配置由 `data/secrets.sqlite` 里选中的档案导出**：`llm` / `embedding` / `qdrant` / `neo4j` / `cache` / `queue` / `storage` / `app` / `runtime` 等 profile 覆盖之后，`.env` 只作本地开发兜底，正式环境可以为空。`secret_store.export_environ()` 能导出的键不必再写进 `.env`，写了也会被库里的选中行覆盖。
+
+缓存和队列的备选档案（`memory` / `redis` / `sqlite`）可用 `scripts/seed_cache_queue_profiles.py` 补齐：幂等，只插入非默认行。缓存、队列和模型的选中行保存后立即生效：缓存直接切换；队列让新任务先进新队列，旧队列排空后再切消费端；模型只热切接口地址、密钥和 LLM 模型名，嵌入模型或维度变化仍需重启并重建向量。Qdrant、Neo4j、存储、备份等配置需要重启。
+
+运行时开关（脱敏策略、审核队列、检索调参、定时任务、请求与日志等）可在页面「服务配置」修改，多数保存即生效；脱敏策略、备份间隔和跨域来源仍需重启。`AI_MEMORY_BACKUP_AT` / `AI_MEMORY_BACKUP_INTERVAL` 改动后页面会提示需要重启备份线程。字段分组与校验以配置页为准。
+
+## 请求记录与审核队列
+
+前端在 `web/`（Vite + React）。开发时在 `web/` 执行 `npm run dev`，Vite 把 `/activity`、`/dashboard` 代理到后端；构建产物落 `web/dist`，由后端同端口托管。接口是 `GET /activity/api?day=YYYY-MM-DD`，配置了 `AI_MEMORY_ACCESS_TOKEN` 时需带同一个 Bearer；浏览器从其他来源打开时，该来源必须写在 `AI_MEMORY_ACTIVITY_ORIGINS`。记录从开启之后的新调用开始，不回放旧日志，不保存记忆正文、查询和轨迹。凭证被替换时该行带 `redacted: true`、`redactions` 计数，当天 `summary.redacted` 是次数合计。
+
+`GET /dashboard/feedback` 按 scope 汇总 `memory_feedback` 的 `cite_count`（`useful`）和 `reject_count`（`wrong`），只返回计数，不返回正文和 id；扫描失败返回 503 `feedback scan failed`。
+
+`GET /dashboard/search-gaps` 读取 `data/ai-memory.sqlite` 的 `retrieval_gap`：成功的 `memory_search` 返回空、或该模式最高分低于阈值时写一行（semantic 看 `AI_MEMORY_GAP_COSINE_MIN`；hybrid / keyword 看 `AI_MEMORY_GAP_RRF_MIN`，未设时只记空结果）。字段含查询、scope、时间、`kind`（`empty` / `low_score`）、`mode`、`top_score`；查询先脱敏，整段被拒时留空并标 `redacted`。整段被拒行带形状 `query_state`（`stored` / `redacted` / `rejected`）、`query_len`、`query_flags`（`cjk` / `url` / `path` / `code` / `digits`），不含原文。可选过滤 `tool`、`kind`、`mode`、`project`、`user_id`、`state`。
+
+`review_item` 与 `review_archive` 也在同一个库里。distill、evolve、日终摘要、absorb 按「审核范围」决定是否入队（`AI_MEMORY_REVIEW_SCOPE`，默认 `low_trust`）；行里不存正文。`GET /dashboard/review-queue` 按 `updated_at` 倒序，支持 `tool`、`status`、`project`、`user_id` 过滤；`POST /dashboard/review-queue` 提交 `memory_id` 与 `decision`（`accept` 调 `memory_feedback(useful)`，`reject` 调 `memory_feedback(wrong)`）。待审超过 `AI_MEMORY_REVIEW_TTL_HOURS`（默认 24）自动移入 `review_archive`，可用 `GET /dashboard/review-archive`、`POST /dashboard/review-archive/restore`、`POST /dashboard/review-archive/forget` 管理。`AI_MEMORY_REVIEW_GATE` 打开时 `pending` 和 `rejected` 不参与默认检索。
+
+`memory_import_transcripts` 读取本机 Claude Code / Codex transcript，原始对话不入库，抽出的事实走 `memory_absorb`（`kind=fact`，`provenance_writer=import`，来源 `import:transcript`），默认属低信誉并进 staging。`dry_run=true` 仍调抽取模型但不写入；每个文件先读尾部 512 KiB，再保留最后 20000 字；短于 120 字跳过；一次最多 100 个文件；返回与日志不含对话正文。
+
+## 服务日志里有什么
+
+每次工具调用一行 info：`<tool> ok=True count=N elapsed_ms=X`；失败时行尾多 `error=<短码>`，例如 `memory store is busy, retry shortly`。错误串由服务端生成，不含正文，超长截到 200 字。
+
+- `write lock slow scope=<函数名> waited=<秒>`：有人排队等待写锁，阈值 `AI_MEMORY_WRITE_LOCK_WARN_S`；拿不到锁输出 `write lock timeout`。
+- `auth rejected code=401|403|429 ip=<ip> path=<path> reason=missing_bearer|bad_token|previous_token_expired|rate_limited|ip_denied|ip_not_allowed suppressed=<n>`：同一秒内只写一行，`suppressed` 是被折叠的条数。
+- `AI_MEMORY_LOG_LEVEL=DEBUG` 才输出兜底异常栈：`ftp quit failed`、`ftp cwd / failed`、`core block unavailable`、`nats close failed`。这些失败不影响主流程，平时不要开。
+
+## 文档解析入库
+
+`data/secrets.sqlite` 的 `parser` profile 决定 Markdown 切块方式：
+
+| 字段 | 值 |
+|---|---|
+| `strategy` | `heading`（默认，按标题）、`fixed`（定长）、`code-aware`（避开代码块） |
+| `doc_dir` | 已存在的绝对路径，须为服务用户可读；符号链接越界的文件会跳过 |
+
+没配 `doc_dir` 只影响文档入库，不影响服务启动；`bootstrap()` 会注册内置策略并选中 `heading`。配置页保存后立即调用 `_reload_parser()`，目录无效则保留旧配置。也可运行 `scripts/seed_doc_parser_profile.py <绝对目录>` 写入选中档案（幂等，目录必须存在）。
+
+解析依赖 `markdown-it-py`、`mdit-py-plugins`、`mdurl`，已进 `uv.lock`。写入的记忆带 `document_path` 来源，切块按 `路径#标题#序号` 生成 `provenance_ref`；历史从 `GET /dashboard/doc-ingests` 查，单条为 `GET /dashboard/doc-ingests/{id}`，沿用 `AI_MEMORY_ACCESS_TOKEN`。
+
+## 本地开发
+
+只用 `uv`：
+
+```bash
+uv python install 3.14.10
+uv sync
+uv run pytest -q
+uv run ruff check .
+uv run ruff format --check .
+```
+
+单元测试不连 Qdrant、不调 LLM。集成测试打专用集合（默认 `ai-memory-v4-test`，必须 `*_test` 后缀），不动正式集合；向量用确定性假嵌入，不消耗额度。默认 `pytest` 忽略 `tests/integration/`，显式打开：
+
+```bash
+# 需能连上 .env 里的 Qdrant，且 CA 路径有效
+AI_MEMORY_INTEGRATION=1 uv run pytest -q tests/integration
+# 可选：AI_MEMORY_INTEGRATION_COLLECTION=ai-memory-v4-test  AI_MEMORY_INTEGRATION_DIMS=2048
+```
+
+相关运维开关（默认值见 `.env.example`）：`AI_MEMORY_RATE_LIMIT*` 入口令牌桶；`AI_MEMORY_PURGE*` 物理删除已被取代或过期过久的点；`AI_MEMORY_COLD_SCROLL_PAGES` 限制每轮冷藏扫描页数；`AI_MEMORY_BRIEF_CACHE_TTL` 给 `memory_brief` 做短缓存。
+
+## 部署与回滚
+
+正式环境解释器使用 `<app-dir>/.runtime/venv`（Python 3.14）。systemd drop-in 示例：
+
+```ini
+# /etc/systemd/system/ai-memory-mcp.service.d/runtime314.conf
+[Service]
+WorkingDirectory=<app-dir>
+ExecStart=
+ExecStart=<app-dir>/.runtime/venv/bin/python -m app.ai_memory_mcp
+```
+
+运行时必须是 3.14：`pyproject.toml` 限定 `>=3.14,<3.15`，代码里用到了 3.11+ 的 `datetime.UTC`。
+
+### 日常部署
+
+正式环境 `.env` 通常为空（重嵌时可能写回 `AI_MEMORY_EMBED_MODEL` / `AI_MEMORY_EMBED_DIMS` 两行），其余配置由 `data/secrets.sqlite` 的选中 profile 导出。部署动作不强制跑测试，以服务状态、健康接口和日志为准；`scripts/deploy-backend.sh` 默认跳过测试，只有显式 `--with-test` 才跑本地 pytest。
+
+上传范围只带运行需要的 `app/`（脚本有变更时再带 `scripts/`），以及另存的 `.env`、`data/secrets.sqlite` / `data/secrets.key`。**不要上传 `docs/` 和 `tests/`**，也不要带 `.pytest_cache/`、`.ruff_cache/`、`__pycache__/`、`*.pyc`、`.venv/` 等开发产物。手动 rsync 同样只同步 `app/`，需要时再同步 `scripts/`，不要整目录拷贝。
+
+1. 记录当前状态：`systemctl is-active ai-memory-mcp`；健康检查里 `embed_cache`、`distill_queue` 应为期望实现。
+2. 备份到应用目录内的新目录：
+   ```bash
+   APP=<app-dir>
+   BAK="$APP/.deploy-bak-$(date +%Y%m%d%H%M%S)"
+   mkdir -p "$BAK"
+   cp -a "$APP/.env" "$APP/app" "$APP/data/secrets.sqlite" "$APP/data/secrets.key" "$BAK/"
+   ```
+3. 依赖变化先准备 wheel：本地 `python -m pip download --no-deps -d <目录> <包>==<版本>`，传到正式环境后用 `.runtime/venv/bin/python -m pip install --no-index --find-links <目录> <包列表>`。例：文档解析需要 `markdown-it-py`、`mdit-py-plugins`、`mdurl`。离线环境不要在正式环境上在线 `uv sync`。
+4. 同步代码：用 `rsync -av app/ <target>:$APP/app/`，脚本有变更再同步 `scripts/`；逐个写文件后用 `sha256sum` 核对。`scripts/deploy-backend.sh` 会备份、上传、重启并验证，部署目标等参数通过环境变量提供。
+5. 迁移空跑再正式：`.runtime/venv/bin/python -m app.migrate_secrets --dry-run`，输出「密钥已经在库里」即可；`.env` 里出现新密钥时去掉 `--dry-run`。
+6. 需要补齐缓存 / 队列备选时运行 `python scripts/seed_cache_queue_profiles.py`（幂等，只插入非默认行）；预设文档目录用 `python scripts/seed_doc_parser_profile.py <绝对目录>`。
+7. 重启并确认：`sudo systemctl restart ai-memory-mcp`，`systemctl is-active ai-memory-mcp`，再跑一次 `memory_health` 和 `/dashboard/` 路由（401 表示鉴权生效）。
+8. 回滚：把 `$BAK/app` 覆盖回 `$APP/app` 并重启；配置库有改动时一并恢复 `secrets.sqlite` / `secrets.key`。脚本部署的回滚点是 `app.bak-<时间戳>` / `data.bak-<时间戳>`。
+
+健康检查（自签证书加 `-k`；设置了 token 就带上）：
+
+```bash
+AUTH=()
+[[ -n "${AI_MEMORY_ACCESS_TOKEN:-}" ]] && AUTH=(-H "Authorization: Bearer $AI_MEMORY_ACCESS_TOKEN")
+curl -sk -X POST https://<memory-host>:8765/mcp \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  "${AUTH[@]}" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_health","arguments":{}}}'
+```
+
+解释器回滚：删掉 `runtime314.conf` 这个 drop-in，`systemctl daemon-reload` 后重启。
+
+## 离线安装
+
+离线包包含 Python 3.14、uv 和 wheel；`./install.sh <目标目录>` 会把旧 `app/` 备份成 `app.bak-*`，不动 `.env` 和旧 `venv/`。`app.bak-*` 只含 `app/`，`.env` 和 `data/` 要在部署前按第 2 步另存。运行时落在 `<目标目录>/.runtime/`。wheel 必须是 cp314 + manylinux，最高标签不超过 `manylinux_2_34`。
+
+## 数据与备份
+
+- 向量在 Qdrant 里。`memory_backup` 导出各点的 payload 和图的 `graph.json`，不含向量、`.env` 和 `data/secrets.sqlite`；要连向量一起备，按 Qdrant 自己的方式做。`.env`、`app/` 和 `data/` 按日常部署第 2 步另存。旧版遗留的 `data/history.db` 可以删，服务已不读写。
+- 换集合或换模型前用 `memory_export`。文件名只能落在 `data/exports/` 下，绝对路径和 `..` 会被拒绝；gzip 压缩后和展开后都不得超过 32 MiB。`memory_import` 先按 32 条一批重算向量，再在写锁里 upsert；锁忙返回 busy。
+- 每次调用在 `AI_MEMORY_BACKUP_DIR`（默认 `data/backups`）留下 `ai-memory-<时间>.tar.gz`，本地与远端默认保留 `AI_MEMORY_BACKUP_KEEP`（7）份。`AI_MEMORY_BACKUP_TARGET` 可上传到 FTP、S3 兼容的 OSS 或 WebDAV，`oss` 与 `s3` 相同，`webdev` 与 `webdav` 相同；目标留空只留本地。远程目标必须设置 `AI_MEMORY_BACKUP_KEY`，上传的是 AES-GCM 密文，密钥留空只允许本地明文；恢复时密钥不对直接失败。
+- `AI_MEMORY_BACKUP_TLS` 默认 `true`：S3 和 WebDAV 用 `https`，FTP 用显式 TLS。大于 `AI_MEMORY_BACKUP_CHUNK_BYTES`（默认 8 MiB）的归档按片上传：S3 分片上传、FTP `REST` 续传、WebDAV `Content-Range`；进度在 `{name}.upload.json` 并带归档 `sha256`。压缩包上限 32 MiB，每个已知成员解压上限 64 MiB，只读取 `memories.json`、`history.db`、`graph.json`。备份之间用 `BACKUP_LOCK` 串行；滚动 Qdrant 不占写锁。
+- `memory_restore` 按归档回退：记忆按正文重算向量，图节点和关系用 `graph.json` 回放；本地没有归档时从远端分片下载，`.partial` 下次续传；不传名字用最新一份。正文相同的点不动，缺的和改过的写回。
+- S3 用 SigV4，默认 path-style，填 `AI_MEMORY_S3_ENDPOINT`、`AI_MEMORY_S3_BUCKET`、`AI_MEMORY_S3_ACCESS_KEY`、`AI_MEMORY_S3_SECRET_KEY`，区域默认 `us-east-1`。FTP 填 `AI_MEMORY_FTP_HOST`、`AI_MEMORY_FTP_USER`、`AI_MEMORY_FTP_PASSWORD`、`AI_MEMORY_FTP_DIR`，默认被动模式端口 21。WebDAV 填 `AI_MEMORY_WEBDAV_URL`、`AI_MEMORY_WEBDAV_USER`、`AI_MEMORY_WEBDAV_PASSWORD`，上传前对目录发 MKCOL。
+- `AI_MEMORY_BACKUP_INTERVAL` 大于 0 时按秒数后台重复，0 表示只在调用 `memory_backup` 时跑；`AI_MEMORY_BACKUP_AT=01:00` 按本地时刻每天跑一次，优先于间隔。距上次成功满 24 小时且 CPU / 内存低于 `AI_MEMORY_BACKUP_MAX_CPU` / `AI_MEMORY_BACKUP_MAX_MEM`（默认各 50%）时提前补跑；满 48 小时不再看负载立刻备份。成功才更新 `data/backup-state.json` 的 `last_ok`，上传失败只留本地归档，15 分钟后重试。
+- 只支持 `AI_MEMORY_VECTOR_STORE=qdrant`，核心记忆版本回退也依赖 Qdrant。
+
+## 安全
+
+- 日志记工具名、状态、条数和耗时，不记记忆正文或密钥。
+- 非 loopback 监听必须有 `AI_MEMORY_ACCESS_TOKEN`，否则拒绝启动；校验用 `hmac.compare_digest`，鉴权在体积限制外层，未授权先 401。
+- 令牌轮换用 `AI_MEMORY_PREVIOUS_TOKEN` 加宽限期（默认 24 小时，可用 `AI_MEMORY_PREVIOUS_TOKEN_UNTIL` 指定 ISO-8601 截止时刻，无时区按 UTC）；新令牌写入前先把旧值放进 `AI_MEMORY_PREVIOUS_TOKEN`，客户端迁完再删掉并重启。
+- `AI_MEMORY_IP_ALLOWLIST` / `AI_MEMORY_IP_DENYLIST` 在最外层拦 HTTP（MCP、`/dashboard/*`、`/activity/api`），黑名单优先，非法 CIDR 拒绝启动；只看 TCP 对端地址，反代场景在反代上做来源限制。
+- 请求记录可外送 webhook（`AI_MEMORY_AUDIT_WEBHOOK_URL`），载荷与本地 JSONL 同形、不含正文；设 `AI_MEMORY_AUDIT_WEBHOOK_SECRET` 时带 `X-AI-Memory-Signature: sha256=<HMAC-SHA256>`。后台单线程有界队列（256），超时 5 秒，5xx/408/429 最多试 3 次，其他 4xx 不重试；`AI_MEMORY_ACTIVITY=false` 只关本地 JSONL，webhook 仍发。反代 Basic Auth 与 TLS 配置见 [docker.md](../guides/docker.md)。
+- MCP Host / Origin 白名单：未设 `AI_MEMORY_ALLOWED_HOSTS` 时默认只有 `HOST`、`HOST:PORT` 与本机 hostname，不含外部映射地址；对外入口须显式配置 `AI_MEMORY_ALLOWED_HOSTS`。未设 `AI_MEMORY_ALLOWED_ORIGINS` 时按 hosts 生成 `http://…` 与 `https://…`。
+- 请求体默认上限 64 KiB，超限 413；伪造 `Content-Length` 也拦得住。
+- 一把 token 可以读、改、删任意 id，按单人使用来管。
+- 不把密钥、token、密码、私钥写进记忆：URL 里的 `user:pass@host`、`eyJ` 开头的 JWT，以及「密码 / 口令 / 密钥 / 秘钥 / 私钥」后紧跟分隔符的值会被拒绝。
+- `memory_export` / `memory_import` 只接受 `data/exports/` 下的相对文件名；归档和导出 gzip 有体积上限，避免压缩炸弹。
+
+## AstrLink Guard 隐私检测服务
+
+独立的 HTTP 服务，跑 AstrLink Guard INT8 模型做敏感信息识别 / 脱敏，纯 CPU 本地推理。与 `ai-memory-mcp` 无关，端口、token、venv 都独立。
+
+| 项 | 说明 |
+|---|---|
+| 服务 | `astrlink-guard.service`（systemd，`Restart=always`，`enabled`） |
+| 目录 | `<app-dir>/astrlink-guard/` |
+| 代码 | `guard_service.py`；venv 在 `.venv/`（Python 3.14，onnxruntime、tokenizers、numpy） |
+| 模型 | `model-int8/`（QuantumNous/astrlink-guard v0.1.3，INT8，约 36 MiB external data + 324 KiB graph） |
+| 监听 | 默认 `127.0.0.1:8390`，由 `GUARD_HOST` / `GUARD_PORT` 覆盖；只在内网提供 |
+| 鉴权 | `.env` 里 `GUARD_ACCESS_TOKEN`（chmod 600），`Authorization: Bearer`；`/health` 不鉴权 |
+| 日志 | 同目录 `guard.log`（stdout/stderr append） |
+
+接口（JSON）：
+
+- `GET /health`：返回模型名、默认阈值、标签列表。
+- `POST /v1/detect`：`{"text":"…","min_score":0.8}` → `{"spans":[{"label","text","start","end","score"}],"count","elapsed_ms"}`，`start`/`end` 是 Unicode 字符偏移。
+- `POST /v1/redact`：同上 → `{"text":"脱敏后文本","map":{"‹EMAIL_1›":"原值"},"spans":[…]}`，占位符形如 `‹PERSON_1›`、`‹SECRET_1›`。
+- `POST /v1/restore`：`{"text":"脱敏后文本","map":{…}}` → `{"text":"还原后文本"}`。
+
+```bash
+BASE=http://<guard-host>:8390
+TOKEN=<GUARD_ACCESS_TOKEN>
+curl -sS "$BASE/health"
+curl -sS -X POST "$BASE/v1/detect" \
+  -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
+  -d '{"text":"请联系示例用户，邮箱 user@example.com"}'
+```
+
+推理按官方 quick start：512 token 窗口、128 token 重叠、BIO 解码 + 偏移一致性、默认最低分 0.8，长文本跨窗口去重合并。10 类实体：`private_person`、`private_address`、`email`、`phone`、`account`、`payment_card`、`ip_address`、`url`、`common_secret`、`private_date`。`min_score` 调高可减少误报；低于 0.8 明显增加假阳性。
+
+- **启动预热**：监听前用三段合成样本（短中文、英文含密钥、长文本触发滑窗）跑完整推理路径，约 1 秒，把首请求从约 230 ms 降到 6–10 ms。预热失败只记 warning，不阻断启动；`GET /health` 的 `warmed` / `warmup_ms` 可确认。关闭预热设 `GUARD_WARMUP=false`（不推荐）。
+- **CPU 线程**：`GUARD_INTRA_THREADS`（默认 2）、`GUARD_INTER_THREADS`（默认 1），并设 `session.intra_op.allow_spinning=0`。ONNX 会话用 `ORT_ENABLE_ALL`，推理用进程内锁串行。
+- **请求上限**：`GUARD_MAX_BODY`（默认 2 MiB）、`GUARD_MAX_TEXT`（默认 10 万字符），长文本按 128 token 重叠滑窗。
+
+```bash
+sudo systemctl status astrlink-guard
+sudo systemctl restart astrlink-guard
+tail -f <app-dir>/astrlink-guard/guard.log
+```
+
+模型文件来自 `QuantumNous/astrlink-guard`（`int8/`），下载时校验 `CHECKSUMS.json`。依赖装在服务自己的 venv，不要用系统 Python。

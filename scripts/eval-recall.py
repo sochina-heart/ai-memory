@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+"""现网召回标尺：从 ai-memory-v4 取样造题，跑 hybrid 检索，算 recall@5 / top1。
+
+不是 CI 用例，所以放在 scripts/ 而不是 tests/：它会连真 Qdrant、调嵌入网关和
+对话模型。题面固定落盘，换题就是新实验，不能和旧结果比。
+
+两步（题面 JSON 由生产记忆反向生成，含内部数据，只留本地、不进仓库；路径自行指定）：
+
+    .runtime/venv/bin/python scripts/eval-recall.py generate --limit 200 \\
+        --out <本地目录>/questions.json
+    .runtime/venv/bin/python scripts/eval-recall.py run \\
+        --questions <本地目录>/questions.json \\
+        --report data/eval-recall-report.json
+
+题面由记忆正文反向生成，所以召回天然偏高：这是回归标尺，不是绝对质量分。
+报告里同时记集合条数、模型名和 git 版本，跨版本比较前先看这三项是否一致。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import subprocess
+import sys
+import time
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+# Run from anywhere: the script lives in scripts/, the package one level up.
+_ROOT = Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from app import ai_memory_runtime as rt  # noqa: E402
+
+_MIN_CHARS = 30
+_MAX_CHARS = 600
+_OVERLAP_LIMIT = 10
+_LLM_WORKERS = 6
+
+_PROMPT = """你在帮一个人写检索测试题。下面是他之前存下的一条记忆。
+
+记忆：
+{text}
+
+要求：
+1. 写一句他会自然问出口的问题，只靠这条记忆就能回答。
+2. 换一种说法，不要照抄原文的连续片段，尤其是路径、编号、命令。
+3. 不要提“记忆”“条目”“记录”这类词，也不要复述答案本身。
+4. 只输出问题，不要解释，不要引号。
+
+问题："""
+
+_PROMPT_STRICT = """下面是一条记忆和一个不合格的问题，问题把原文抄得太像了。改写它。
+
+记忆：
+{text}
+
+要改的问题：{question}
+
+要求：换用完全不同的措辞，避免出现原文里连续 8 个字以上的片段。只输出改写后的问题。"""
+
+
+# 库里不存在的主题。用固定后缀，保证任何一次运行都不会撞上真实记忆。
+def _abstain_questions() -> list[str]:
+    found: list[str] = []
+    for index in range(30):
+        letter = chr(97 + index % 26)
+        upper = chr(65 + index % 26)
+        if index % 4 == 0:
+            found.append(f"kx{index:02d}zk 模块的构建失败是怎么修好的？")
+        elif index % 4 == 1:
+            found.append(f"我记得记过 {letter}{index:02d}zq 这个参数，它默认值是多少？")
+        elif index % 4 == 2:
+            found.append(f"上次那个 {upper}{index:02d}vv 服务的端口冲突怎么解决的？")
+        else:
+            found.append(f"文档里写的 {letter}{index:02d}yy 校验和是多少？")
+    return found
+
+
+_ABSTAIN = _abstain_questions()
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _git_rev() -> str:
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=Path(__file__).resolve().parent.parent,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        return out.stdout.strip() or "unknown"
+    except OSError:
+        return "unknown"
+
+
+def _text_of(payload: dict[str, Any]) -> str:
+    for key in ("data", "memory", "text"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _scroll_all() -> list[dict[str, Any]]:
+    """Every point with its text. Read-only; vectors are not fetched."""
+    rows: list[dict[str, Any]] = []
+    offset: Any = None
+    while True:
+        points, offset = rt.QDRANT_CLIENT.scroll(
+            collection_name=rt.COLLECTION,
+            limit=256,
+            offset=offset,
+            with_payload=True,
+            with_vectors=False,
+        )
+        for point in points:
+            payload = dict(point.payload or {})
+            text = _text_of(payload)
+            if not text:
+                continue
+            rows.append(
+                {
+                    "id": str(point.id),
+                    "text": text,
+                    "kind": payload.get("kind"),
+                    "category": payload.get("category"),
+                    "project": payload.get("project"),
+                    "scope": "global" if payload.get("user_id") == "global" else "project",
+                }
+            )
+        if offset is None:
+            break
+    return rows
+
+
+def _candidates(rows: list[dict[str, Any]]) -> dict[str | None, list[dict[str, Any]]]:
+    """Usable rows grouped by project label; `None` is the global scope."""
+    groups: dict[str | None, list[dict[str, Any]]] = defaultdict(list)
+    seen: set[str] = set()
+    for row in rows:
+        if row["kind"] != "fact":
+            continue
+        if not _MIN_CHARS <= len(row["text"]) <= _MAX_CHARS:
+            continue
+        if row["text"] in seen:
+            continue
+        seen.add(row["text"])
+        groups[row["project"]].append(row)
+    return dict(groups)
+
+
+def _stratified(groups: dict[str | None, list[dict[str, Any]]], limit: int, seed: int) -> list:
+    """Proportional draw with a global floor, so one big project cannot fill it."""
+    rng = random.Random(seed)
+    for bucket in groups.values():
+        rng.shuffle(bucket)
+    total = sum(len(bucket) for bucket in groups.values())
+    picked: list[dict[str, Any]] = []
+    quota = {
+        label: min(len(bucket), max(1, round(limit * len(bucket) / total)))
+        for label, bucket in groups.items()
+    }
+    for label, bucket in groups.items():
+        picked.extend(bucket[: quota[label]])
+    leftover = [row for label, bucket in groups.items() for row in bucket[quota[label] :]]
+    rng.shuffle(leftover)
+    for row in leftover:
+        if len(picked) >= limit:
+            break
+        picked.append(row)
+    rng.shuffle(picked)
+    return picked[:limit]
+
+
+def _overlap(question: str, text: str) -> int:
+    """Length of the longest common substring, capped at _OVERLAP_LIMIT + 1."""
+    for size in range(_OVERLAP_LIMIT, 2, -1):
+        for start in range(len(question) - size + 1):
+            if question[start : start + size] in text:
+                return size
+    return 0
+
+
+def _ask(llm: Any, prompt: str) -> str:
+    answer = llm.generate_response([{"role": "user", "content": prompt}])
+    return (answer or "").strip().strip('"“”').splitlines()[0].strip()
+
+
+def _question_for(llm: Any, row: dict[str, Any]) -> tuple[str, int]:
+    question = _ask(llm, _PROMPT.format(text=row["text"]))
+    overlap = _overlap(question, row["text"])
+    if overlap >= _OVERLAP_LIMIT:
+        question = _ask(llm, _PROMPT_STRICT.format(text=row["text"], question=question))
+        overlap = _overlap(question, row["text"])
+    return question, overlap
+
+
+def _write(path: Path, body: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def generate(limit: int, seed: int, out: Path) -> int:
+    rt._connect_memory()
+    store = rt.memory._ensure()
+    rows = _scroll_all()
+    groups = _candidates(rows)
+    picked = _stratified(groups, limit, seed)
+    if not picked:
+        print("没有可用样本：check kind=fact 与长度区间", file=sys.stderr)
+        return 1
+    usable = sum(len(bucket) for bucket in groups.values())
+    print(f"集合 {len(rows)} 条，可用样本 {usable} 条，取样 {len(picked)} 条")
+
+    started = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=_LLM_WORKERS) as pool:
+        results = list(pool.map(lambda row: _question_for(store.llm, row), picked))
+    elapsed = time.perf_counter() - started
+
+    items: list[dict[str, Any]] = []
+    for row, (question, overlap) in zip(picked, results, strict=True):
+        if not question:
+            continue
+        items.append(
+            {
+                "id": row["id"],
+                "question": question,
+                "project": row["project"],
+                "scope": row["scope"],
+                "category": row["category"],
+                "chars": len(row["text"]),
+                "overlap": overlap,
+            }
+        )
+    printed = Counter(item["overlap"] >= _OVERLAP_LIMIT for item in items)
+    body = {
+        "generated_at": _now(),
+        "git": _git_rev(),
+        "collection": rt.COLLECTION,
+        "points": len(rows),
+        "seed": seed,
+        "limit": limit,
+        "embed_model": rt.EMBED_MODEL,
+        "llm_model": rt.LLM_MODEL,
+        "overlap_violations": printed.get(True, 0),
+        "items": items,
+        "abstain": _ABSTAIN,
+    }
+    _write(out, body)
+    print(
+        f"生成 {len(items)} 题，用时 {elapsed:.0f}s，抄原文超限 {printed.get(True, 0)} 条"
+        f"（阈值 {_OVERLAP_LIMIT} 字）"
+    )
+    print(f"题面已写入 {out}")
+    return 0
+
+
+def _search(
+    question: str, project: str | None, limit: int, mode: str
+) -> tuple[dict[str, Any], float]:
+    from app.ai_memory_search import memory_search
+
+    started = time.perf_counter()
+    try:
+        payload = memory_search(question, project=project, limit=limit, mode=mode)
+    except Exception as exc:  # noqa: BLE001 - a broken query must not stop the run
+        rt.logger.warning("eval recall search failed: %s", exc)
+        payload = {"ok": False, "results": []}
+    elapsed = (time.perf_counter() - started) * 1000
+    return payload if isinstance(payload, dict) else {"ok": False}, elapsed
+
+
+def _ids(payload: dict[str, Any]) -> list[str]:
+    results = payload.get("results")
+    if not isinstance(results, list):
+        return []
+    return [str(item.get("id")) for item in results if isinstance(item, dict)]
+
+
+def _percentile(values: list[float], share: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    rank = max(0, min(len(ordered) - 1, int(round(share * len(ordered))) - 1))
+    return round(ordered[rank], 1)
+
+
+def run(questions: Path, report: Path, limit: int, mode: str) -> int:
+    body = json.loads(questions.read_text(encoding="utf-8"))
+    items = [item for item in body.get("items") or [] if item.get("question")]
+    abstain = [str(text) for text in body.get("abstain") or [] if str(text).strip()]
+    if not items:
+        print("题面文件里没有可用问题", file=sys.stderr)
+        return 1
+
+    rt._connect_memory()
+    live = rt.QDRANT_CLIENT.count(collection_name=rt.COLLECTION).count
+
+    # Two warm-up calls: the first hybrid search pays embedder and store setup.
+    for warmup in ("warmup one", "warmup two"):
+        _search(warmup, None, limit, mode)
+
+    token = rt.QUIET_READ.set(True)
+    latencies: list[float] = []
+    hits: list[dict[str, Any]] = []
+    try:
+        for item in items:
+            payload, elapsed = _search(item["question"], item.get("project"), limit, mode)
+            latencies.append(elapsed)
+            found = _ids(payload)
+            gold = str(item["id"])
+            hits.append(
+                {
+                    "id": gold,
+                    "question": item["question"],
+                    "project": item.get("project"),
+                    "ok": payload.get("ok") is True,
+                    "rank": found.index(gold) + 1 if gold in found else 0,
+                    "found": len(found),
+                }
+            )
+        empty = 0
+        no_hit = 0
+        for question in abstain:
+            payload, elapsed = _search(question, None, limit, mode)
+            latencies.append(elapsed)
+            found = _ids(payload)
+            if not found:
+                empty += 1
+            elif payload.get("ok") is not True:
+                no_hit += 1
+    finally:
+        rt.QUIET_READ.reset(token)
+
+    answered = [hit for hit in hits if hit["ok"]]
+    recall = sum(1 for hit in answered if hit["rank"]) / len(answered) if answered else 0.0
+    top1 = sum(1 for hit in answered if hit["rank"] == 1) / len(answered) if answered else 0.0
+    summary = {
+        "ran_at": _now(),
+        "git": _git_rev(),
+        "questions_file": str(questions),
+        "collection": rt.COLLECTION,
+        "points_recorded": body.get("points"),
+        "points_live": live,
+        "embed_model": body.get("embed_model"),
+        "llm_model": body.get("llm_model"),
+        "mode": mode,
+        "limit": limit,
+        "queries": len(items),
+        "answered": len(answered),
+        "recall_at_5": round(recall, 4),
+        "top1": round(top1, 4),
+        "misses": len(answered) - sum(1 for hit in answered if hit["rank"]),
+        "median_ms": _percentile(latencies, 0.5),
+        "p99_ms": _percentile(latencies, 0.99),
+        "abstain_queries": len(abstain),
+        "abstain_empty": empty,
+        "abstain_failed": no_hit,
+        "overlap_violations": body.get("overlap_violations"),
+        "results": hits,
+    }
+    _write(report, summary)
+
+    print(f"题数 {len(items)}，模式 {mode}，成功 {len(answered)}，集合 {live} 条")
+    print(f"recall@5 = {recall:.3f}   top1 = {top1:.3f}   未命中 {summary['misses']}")
+    print(
+        f"弃答集 {len(abstain)} 题：返回空 {empty}，检索失败 {no_hit}（近似指标，不是模型弃答率）"
+    )
+    print(f"延迟 p50 {summary['median_ms']}ms / p99 {summary['p99_ms']}ms")
+    print(f"报告已写入 {report}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="现网召回标尺")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    gen = sub.add_parser("generate", help="取样并生成题面")
+    gen.add_argument("--limit", type=int, default=200)
+    gen.add_argument("--seed", type=int, default=20261212)
+    gen.add_argument("--out", type=Path, default=Path("docs/testing/eval-recall.json"))
+
+    go = sub.add_parser("run", help="跑题面并出报告")
+    go.add_argument("--questions", type=Path, required=True)
+    go.add_argument("--report", type=Path, default=Path("data/eval-recall-report.json"))
+    go.add_argument("--limit", type=int, default=5)
+    go.add_argument("--mode", default="hybrid", choices=("hybrid", "semantic", "keyword"))
+
+    args = parser.parse_args(argv)
+    if args.command == "generate":
+        return generate(args.limit, args.seed, args.out)
+    return run(args.questions, args.report, args.limit, args.mode)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

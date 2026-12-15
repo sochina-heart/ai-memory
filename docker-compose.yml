@@ -1,0 +1,55 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.15.4
+    restart: unless-stopped
+    volumes:
+      - qdrant-storage:/qdrant/storage
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-local-dev-key}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "--header", "api-key: ${QDRANT_API_KEY:-local-dev-key}", "http://127.0.0.1:6333/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    networks:
+      - ai-memory
+
+  ai-memory:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    ports:
+      - "${AI_MEMORY_BIND:-127.0.0.1}:${AI_MEMORY_PORT:-8765}:8765"
+    environment:
+      AI_MEMORY_HOST: 0.0.0.0
+      AI_MEMORY_PORT: 8765
+      AI_MEMORY_QDRANT_HOST: qdrant
+      AI_MEMORY_QDRANT_PORT: 6333
+      AI_MEMORY_QDRANT_GRPC_PORT: 6334
+      AI_MEMORY_QDRANT_HTTPS: "false"
+      AI_MEMORY_QDRANT_PREFER_GRPC: "true"
+      AI_MEMORY_QDRANT_API_KEY: ${QDRANT_API_KEY:-local-dev-key}
+      AI_MEMORY_ACCESS_TOKEN: ${AI_MEMORY_ACCESS_TOKEN:-}
+      AI_MEMORY_PREVIOUS_TOKEN: ${AI_MEMORY_PREVIOUS_TOKEN:-}
+      AI_MEMORY_PREVIOUS_TOKEN_UNTIL: ${AI_MEMORY_PREVIOUS_TOKEN_UNTIL:-}
+      AI_MEMORY_IP_ALLOWLIST: ${AI_MEMORY_IP_ALLOWLIST:-}
+      AI_MEMORY_IP_DENYLIST: ${AI_MEMORY_IP_DENYLIST:-}
+      AI_MEMORY_AUDIT_WEBHOOK_URL: ${AI_MEMORY_AUDIT_WEBHOOK_URL:-}
+      AI_MEMORY_AUDIT_WEBHOOK_SECRET: ${AI_MEMORY_AUDIT_WEBHOOK_SECRET:-}
+      AI_MEMORY_REQUIRE_AUTH_NON_LOOPBACK: "false"
+      AI_MEMORY_SECRET_POLICY: ${AI_MEMORY_SECRET_POLICY:-regex}
+    volumes:
+      - ai-memory-data:/app/data
+      - ai-memory-logs:/app/logs
+    networks:
+      - ai-memory
+
+volumes:
+  qdrant-storage:
+  ai-memory-data:
+  ai-memory-logs:
+
+networks:
+  ai-memory:

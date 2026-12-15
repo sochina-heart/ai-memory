@@ -1,0 +1,12 @@
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!app
+!app/**
+!scripts
+!scripts/container-entrypoint.py
+!web
+!web/**
+web/node_modules
+web/dist

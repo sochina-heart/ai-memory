@@ -1,0 +1,238 @@
+"""Dashboard routes for the review queue and its archive.
+
+Kept out of `app.dashboard` on purpose: the queue has its own vocabulary (four
+tools, three statuses, page filters) plus a second table nobody else reads. The
+dashboard file stays the routing table; the rules live here.
+
+`app.review_queue` owns live rows, `app.review_archive` owns cold ones, and this
+module is the only place both are reachable over HTTP.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from typing import Any
+
+from app import ai_memory_runtime as rt
+from app import api_params, policy, review_archive, review_queue
+from app.ai_memory_reflect import memory_feedback
+
+logger = logging.getLogger("ai-memory-mcp")
+
+_TOOL_CHARS = 16
+_STATUS_CHARS = 16
+_SCOPE_CHARS = 256
+_ID_CHARS = 128
+_BATCH_MAX = 200
+
+
+def queue_listing(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    """List live rows. The body stays in Qdrant; this response has ids only."""
+    page, error = api_params.integer(query.get("page"), 1, 1, 100_000, "page")
+    if error:
+        return 400, {"ok": False, "error": error}
+    size, error = api_params.integer(query.get("page_size"), 10, 1, 200, "page_size")
+    if error:
+        return 400, {"ok": False, "error": error}
+    filters, error = _filters(query, with_status=True)
+    if error:
+        return 400, {"ok": False, "error": error}
+    view = review_queue.listing(
+        rt.BACKUP_HISTORY_DB,
+        page=page,
+        page_size=size,
+        tool=filters["tool"],
+        status=filters["status"],
+        project=filters["project"],
+        user_id=filters["user_id"],
+    )
+    return 200, {"ok": True, **view}
+
+
+def archive_listing(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    """List archived rows. Every one of them was pending when it left."""
+    page, error = api_params.integer(query.get("page"), 1, 1, 100_000, "page")
+    if error:
+        return 400, {"ok": False, "error": error}
+    size, error = api_params.integer(query.get("page_size"), 10, 1, 200, "page_size")
+    if error:
+        return 400, {"ok": False, "error": error}
+    filters, error = _filters(query, with_status=False)
+    if error:
+        return 400, {"ok": False, "error": error}
+    view = review_archive.listing(
+        rt.BACKUP_HISTORY_DB,
+        page=page,
+        page_size=size,
+        tool=filters["tool"],
+        project=filters["project"],
+        user_id=filters["user_id"],
+    )
+    return 200, {"ok": True, **view}
+
+
+def decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Accept clears staging via useful. Reject records one wrong and keeps the point.
+
+    Neither path deletes the point or writes invalid_at. A repeated decision does
+    not call memory_feedback again.
+    """
+    memory_id = str(body.get("memory_id") or "").strip()
+    if not memory_id or len(memory_id) > _ID_CHARS:
+        return 400, {"ok": False, "error": "memory_id is required"}
+    decision = str(body.get("decision") or "").strip().lower()
+    if decision not in {"accept", "reject"}:
+        return 400, {"ok": False, "error": "decision must be accept or reject"}
+    return decide_one(memory_id, decision)
+
+
+def decide_one(memory_id: str, decision: str) -> tuple[int, dict[str, Any]]:
+    """Apply one decision. Shared verbatim by the single and batch endpoints so
+    feedback counts, the `gone` path and repeated-decision behaviour never drift.
+
+    Returns the same (status, payload) shape as `decide`; callers decide how a
+    per-item failure is presented.
+    """
+    row = review_queue.get(rt.BACKUP_HISTORY_DB, memory_id)
+    if row is None:
+        return 404, {"ok": False, "error": "review item not found"}
+    target = "accepted" if decision == "accept" else "rejected"
+    if row["status"] == target:
+        return 200, {"ok": True, "memory_id": memory_id, "status": target, "unchanged": True}
+    project = row["project"] or None
+    verdict = "useful" if decision == "accept" else "wrong"
+    result = memory_feedback(memory_id, verdict=verdict, project=project)
+    if not result.get("ok"):
+        error = str(result.get("error") or "review failed")
+        if error == "memory not found" and decision == "reject":
+            # 点已经不在了（被清理，或写入时就没落库）。驳回本来就不改 Qdrant，
+            # 照旧把行标成 rejected，否则这种残留行在页面上永远点不动，
+            # 只能等 TTL 归档。
+            if not review_queue.set_status(rt.BACKUP_HISTORY_DB, memory_id, target):
+                return 503, {"ok": False, "error": "review status was not saved"}
+            return 200, {
+                "ok": True,
+                "memory_id": memory_id,
+                "status": target,
+                "verdict": verdict,
+                "gone": True,
+            }
+        code = 404 if error == "memory not found" else 400
+        return code, {"ok": False, "error": error}
+    if not review_queue.set_status(rt.BACKUP_HISTORY_DB, memory_id, target):
+        return 503, {"ok": False, "error": "review status was not saved"}
+    payload = {
+        "ok": True,
+        "memory_id": memory_id,
+        "status": target,
+        "verdict": verdict,
+        "cite_count": result.get("cite_count"),
+        "reject_count": result.get("reject_count"),
+    }
+    return 200, payload
+
+
+def decide_batch(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Decide many rows in one request. Partial success: the HTTP status reports
+    only request-level problems; per-row outcomes live in `results`.
+
+    The browser stays under the 64 KiB body cap by chunking to `_BATCH_MAX`; this
+    endpoint processes rows sequentially (no cross-row transaction) so one bad
+    row never aborts the rest.
+    """
+    raw_ids = body.get("memory_ids")
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return 400, {"ok": False, "error": "memory_ids must be a non-empty list"}
+    if len(raw_ids) > _BATCH_MAX:
+        return 400, {"ok": False, "error": f"memory_ids must be at most {_BATCH_MAX} entries"}
+    ids: list[str] = []
+    for value in raw_ids:
+        memory_id = str(value or "").strip()
+        if not memory_id or len(memory_id) > _ID_CHARS:
+            return 400, {"ok": False, "error": "memory_ids contains an invalid id"}
+        if memory_id not in ids:
+            ids.append(memory_id)
+    decision = str(body.get("decision") or "").strip().lower()
+    if decision not in {"accept", "reject"}:
+        return 400, {"ok": False, "error": "decision must be accept or reject"}
+
+    results: list[dict[str, Any]] = []
+    succeeded = skipped = failed = 0
+    for memory_id in ids:
+        status, payload = decide_one(memory_id, decision)
+        if status == 200:
+            changed = not payload.get("unchanged", False)
+            if changed:
+                succeeded += 1
+            else:
+                skipped += 1
+            item = {"memory_id": memory_id, "ok": True, "changed": changed}
+            item.update({key: value for key, value in payload.items() if key != "ok"})
+        else:
+            failed += 1
+            item = {
+                "memory_id": memory_id,
+                "ok": False,
+                "error": str(payload.get("error") or "review failed"),
+            }
+        results.append(item)
+    return 200, {
+        "ok": True,
+        "total": len(ids),
+        "succeeded": succeeded,
+        "skipped": skipped,
+        "failed": failed,
+        "results": results,
+    }
+
+
+def restore(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Put one archived row back in the queue as pending, restarting its clock."""
+    archive_id, error = _archive_id(body)
+    if error:
+        return 400, {"ok": False, "error": error}
+    ok, reason = review_archive.restore(rt.BACKUP_HISTORY_DB, archive_id)
+    if ok:
+        return 200, {"ok": True, "archive_id": archive_id, "status": "pending"}
+    if reason == "archive row not found":
+        return 404, {"ok": False, "error": reason}
+    if reason == "memory already in the review queue":
+        return 409, {"ok": False, "error": reason}
+    return 503, {"ok": False, "error": reason or "restore failed"}
+
+
+def forget(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Drop one archive row. The memory it pointed at stays where it is."""
+    archive_id, error = _archive_id(body)
+    if error:
+        return 400, {"ok": False, "error": error}
+    if not review_archive.forget(rt.BACKUP_HISTORY_DB, archive_id):
+        return 404, {"ok": False, "error": "archive row not found"}
+    return 200, {"ok": True, "archive_id": archive_id}
+
+
+def _filters(query: Mapping[str, str], *, with_status: bool) -> tuple[dict[str, str], str | None]:
+    """Trim the shared filters and reject a tool or status outside the vocabulary."""
+    found: dict[str, str] = {}
+    limits = {"tool": _TOOL_CHARS, "project": _SCOPE_CHARS, "user_id": _SCOPE_CHARS}
+    if with_status:
+        limits["status"] = _STATUS_CHARS
+    for name, limit in limits.items():
+        value = api_params.blank(query.get(name)) or ""
+        if len(value) > limit:
+            return found, f"{name} must be at most {limit} characters"
+        found[name] = value
+    found.setdefault("status", "")
+    if found["tool"] and found["tool"] not in policy.REVIEW_TOOLS:
+        return found, "tool must be distill, evolve, summary, or absorb"
+    if found["status"] and found["status"] not in policy.REVIEW_STATUSES:
+        return found, "status must be pending, accepted, or rejected"
+    return found, None
+
+
+def _archive_id(body: Mapping[str, Any]) -> tuple[int, str | None]:
+    value = body.get("archive_id")
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return 0, "archive_id must be a positive integer"
+    return value, None

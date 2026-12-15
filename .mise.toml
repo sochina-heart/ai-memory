@@ -1,0 +1,4 @@
+# Neo4j 2026.10.2 on this project needs JDK 21+.
+# Leave the global ~/.config/mise/config.toml (java 8) untouched for other projects.
+[tools]
+java = "temurin-21.0.10+7.0.LTS"

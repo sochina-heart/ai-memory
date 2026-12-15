@@ -1,0 +1,1836 @@
+"""JSON API for the memory dashboard.
+
+Browsers call these routes instead of MCP. Read routes return the tool payload.
+Write routes accept only the tools the dashboard is allowed to expose, and the
+response keeps counts and ids rather than memory text.
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+import re
+import threading
+import time
+from collections import Counter
+from collections.abc import Callable, Mapping
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from app import api_params, backup_history, dictionaries, policy, secret_store
+from app.activity import ActivityLog
+from app.ai_memory_background import (
+    apply_live_config,
+    memory_backup,
+    memory_export,
+    memory_health,
+    memory_import,
+    memory_restore,
+    run_schedule_now,
+)
+from app.ai_memory_reflect import memory_feedback
+from app.ai_memory_runtime import MAX_HTTP_CONTENT_LENGTH
+from app.ai_memory_search import (
+    memory_brief,
+    memory_get,
+    memory_graph,
+    memory_graph_overview,
+    memory_history,
+    memory_list,
+    memory_search,
+)
+from app.ai_memory_write import (
+    memory_add,
+    memory_core_get,
+    memory_core_history,
+    memory_core_restore,
+    memory_core_set,
+    memory_delete,
+    memory_delete_scope,
+    memory_migrate_project,
+    memory_update,
+)
+from app.config_test import probe
+from app.secret_store import (
+    SecretError,
+    apply_crypto,
+    catalog,
+    choose_profile,
+    delete_profile,
+    open_default,
+    write_profile,
+)
+from app.skill_drafts import memory_skill_drafts
+
+MAX_BODY = MAX_HTTP_CONTENT_LENGTH
+logger = logging.getLogger("ai-memory-mcp")
+
+# Public config metadata only. Secret values must never enter this cache.
+_CONFIG_CACHE_TTL = 5.0
+_CONFIG_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_CONFIG_LOCK = threading.Lock()
+_CONFIG_GENERATION = 0
+
+
+def _config_cache_key() -> str:
+    from app import ai_memory_runtime as rt
+
+    with _CONFIG_LOCK:
+        generation = _CONFIG_GENERATION
+    return (
+        f"{secret_store.secrets_path()}|{rt.DICTIONARY_DB}|{generation}|{dictionaries.revision()}"
+    )
+
+
+def _config_cached(key: str) -> dict[str, Any] | None:
+    with _CONFIG_LOCK:
+        found = _CONFIG_CACHE.get(key)
+        if found is None:
+            return None
+        expires, payload = found
+        if expires <= time.monotonic():
+            _CONFIG_CACHE.pop(key, None)
+            return None
+        return payload
+
+
+def _config_remember(key: str, payload: dict[str, Any]) -> None:
+    with _CONFIG_LOCK:
+        _CONFIG_CACHE[key] = (time.monotonic() + _CONFIG_CACHE_TTL, payload)
+
+
+def _config_invalidate() -> None:
+    global _CONFIG_GENERATION
+    with _CONFIG_LOCK:
+        _CONFIG_GENERATION += 1
+        _CONFIG_CACHE.clear()
+
+
+_GET = "GET, OPTIONS"
+_POST = "POST, OPTIONS"
+_ID_BREAKS = frozenset("/\\\n\r\t ")
+_SEARCH_MODES = frozenset({"hybrid", "semantic", "keyword"})
+_HEALTH_KEYS = (
+    "ok",
+    "error",
+    "elapsed_ms",
+    "collection",
+    "embed_model",
+    "embed_dims",
+    "embed_cache",
+    "vector_store",
+    "qdrant_host",
+    "qdrant_port",
+    "hybrid_enabled",
+    "neo4j",
+    "neo4j_connected",
+    "distill_queue",
+    "distill_queued",
+    "available",
+    "missing",
+    "qdrant_points",
+    "qdrant_indexed",
+    "backup",
+    "backup_at",
+    "backup_last_ok",
+)
+_WRITE_KEYS = frozenset(
+    {
+        "ok",
+        "error",
+        "elapsed_ms",
+        "id",
+        "ids",
+        "scope",
+        "project",
+        "project_kind",
+        "category",
+        "count",
+        "expiration_date",
+        "sensitivity",
+        "supersedes",
+        "superseded",
+        "supersede_error",
+        "secret_policy",
+        "redacted",
+        "redactions",
+        "pointer",
+        "pointer_required",
+        "slot",
+        "limit",
+        "chars",
+        "action",
+        "cleared",
+        "retired_id",
+        "cite_count",
+        "reject_count",
+        "used_count",
+        "success_count",
+        "fail_count",
+        "workflow_review",
+        "verdict",
+        "target",
+        "name",
+        "bytes",
+        "collection",
+        "imported",
+        "skipped",
+        "failed",
+        "added",
+        "deduped",
+        "updated",
+        "moved",
+        "folded",
+        "note",
+        "source_kind",
+        "target_kind",
+        "graph_nodes",
+        "graph_relationships",
+    }
+)
+
+Field = tuple[type, bool]
+_ADD: dict[str, Field] = {
+    "text": (str, True),
+    "project": (str, False),
+    "category": (str, False),
+    "source": (str, False),
+    "split": (bool, False),
+    "dedupe": (bool, False),
+    "expiration_date": (str, False),
+    "supersedes": (str, False),
+    "valid_from": (str, False),
+    "sensitivity": (str, False),
+    "provenance_writer": (str, False),
+    "provenance_method": (str, False),
+    "provenance_confidence": (float, False),
+    "provenance_ref": (str, False),
+    "secret_ref": (str, False),
+}
+_UPDATE: dict[str, Field] = {
+    "memory_id": (str, True),
+    "text": (str, False),
+    "category": (str, False),
+    "expiration_date": (str, False),
+    "clear_expiration": (bool, False),
+    "secret_ref": (str, False),
+}
+_DELETE: dict[str, Field] = {"memory_id": (str, True)}
+_FEEDBACK: dict[str, Field] = {
+    "memory_id": (str, True),
+    "verdict": (str, False),
+    "project": (str, False),
+}
+_CORE_SET: dict[str, Field] = {
+    "text": (str, True),
+    "project": (str, False),
+    "category": (str, False),
+    "slot": (str, False),
+    "secret_ref": (str, False),
+}
+_CORE_RESTORE: dict[str, Field] = {"memory_id": (str, True), "project": (str, False)}
+_RESTORE: dict[str, Field] = {"name": (str, False)}
+_EXPORT: dict[str, Field] = {"path": (str, False)}
+_IMPORT: dict[str, Field] = {"path": (str, True)}
+_MIGRATE: dict[str, Field] = {"source": (str, True), "target": (str, True)}
+_DELETE_SCOPE: dict[str, Field] = {"project": (str, True)}
+
+Tool = Callable[..., dict[str, Any]]
+_TOOLS: dict[str, tuple[Tool, dict[str, Field]]] = {
+    "memory_add": (memory_add, _ADD),
+    "memory_update": (memory_update, _UPDATE),
+    "memory_delete": (memory_delete, _DELETE),
+    "memory_delete_scope": (memory_delete_scope, _DELETE_SCOPE),
+    "memory_feedback": (memory_feedback, _FEEDBACK),
+    "memory_core_set": (memory_core_set, _CORE_SET),
+    "memory_core_restore": (memory_core_restore, _CORE_RESTORE),
+    "memory_backup": (memory_backup, {}),
+    "memory_restore": (memory_restore, _RESTORE),
+    "memory_export": (memory_export, _EXPORT),
+    "memory_import": (memory_import, _IMPORT),
+    "memory_migrate_project": (memory_migrate_project, _MIGRATE),
+    "memory_skill_drafts": (memory_skill_drafts, {}),
+}
+
+
+def methods_for(path: str) -> str | None:
+    """CORS methods for a dashboard path, or None when the path is not served."""
+    if path in {
+        "/dashboard/summary",
+        "/dashboard/memories",
+        "/dashboard/core",
+        "/dashboard/graph",
+        "/dashboard/graph/view",
+        "/dashboard/projects",
+        "/dashboard/feedback",
+        "/dashboard/workflows",
+        "/dashboard/memory-health",
+        "/dashboard/search-gaps",
+        "/dashboard/activity/trend",
+    }:
+        return _GET
+    if path == "/dashboard/review-queue":
+        return "GET, POST, OPTIONS"
+    if path == "/dashboard/review-queue/batch":
+        return _POST
+    if path == "/dashboard/review-archive":
+        return _GET
+    if path in {"/dashboard/review-archive/restore", "/dashboard/review-archive/forget"}:
+        return _POST
+    if path.startswith("/dashboard/memories/"):
+        memory_id = path.removeprefix("/dashboard/memories/")
+        if memory_id and "/" not in memory_id:
+            return _GET
+        return None
+    if path == "/dashboard/search":
+        return _POST
+    if path == "/dashboard/dicts":
+        return _GET
+    if path == "/dashboard/dicts/item":
+        return _POST
+    if path == "/dashboard/backups":
+        return _GET
+    if path.startswith("/dashboard/backups/"):
+        record_id = path.removeprefix("/dashboard/backups/")
+        if record_id.isdigit() and len(record_id) <= 18:
+            return _GET
+        return None
+    if path == "/dashboard/doc-ingests":
+        return _GET
+    if path == "/dashboard/parser-schedules":
+        return _GET
+    if path == "/dashboard/parser-runs":
+        return _POST
+    if path.startswith("/dashboard/doc-ingests/"):
+        record_id = path.removeprefix("/dashboard/doc-ingests/")
+        if record_id.isdigit() and len(record_id) <= 18:
+            return _GET
+        return None
+    if path == "/dashboard/config":
+        return "GET, POST, OPTIONS"
+    if path == "/dashboard/config/select":
+        return _POST
+    if path == "/dashboard/config/delete":
+        return _POST
+    if path == "/dashboard/config/crypto":
+        return _POST
+    if path == "/dashboard/config/test":
+        return _POST
+    if path == "/dashboard/schedules":
+        return "GET, POST, OPTIONS"
+    if path == "/dashboard/schedules/run":
+        return _POST
+    if path.startswith("/dashboard/tools/"):
+        name = path.removeprefix("/dashboard/tools/")
+        if name in _TOOLS and "/" not in name:
+            return _POST
+        return None
+    return None
+
+
+def handle(
+    _method: str,
+    path: str,
+    query: Mapping[str, str],
+    body: Mapping[str, Any] | None,
+    *,
+    journal: ActivityLog,
+) -> tuple[int, dict[str, Any]]:
+    """Run one dashboard call. The HTTP method is already known to be allowed."""
+    if path == "/dashboard/summary":
+        return _summary(query, journal)
+    if path == "/dashboard/activity/trend":
+        return _activity_trend(query, journal)
+    if path == "/dashboard/memories":
+        return _memories(query)
+    if path.startswith("/dashboard/memories/"):
+        return _memory(path.removeprefix("/dashboard/memories/"))
+    if path == "/dashboard/search":
+        return _search(body or {})
+    if path == "/dashboard/dicts":
+        return _dicts()
+    if path == "/dashboard/dicts/item":
+        return _dict_write(body or {})
+    if path == "/dashboard/backups":
+        return _backups(query)
+    if path.startswith("/dashboard/backups/"):
+        return _backup(path.removeprefix("/dashboard/backups/"))
+    if path == "/dashboard/doc-ingests":
+        return _doc_ingests(query)
+    if path == "/dashboard/parser-schedules":
+        return _parser_schedules()
+    if path == "/dashboard/parser-runs":
+        return _parser_run(body or {})
+    if path.startswith("/dashboard/doc-ingests/"):
+        return _doc_ingest(path.removeprefix("/dashboard/doc-ingests/"))
+    if path == "/dashboard/config":
+        if _method == "POST":
+            return _config_write(body or {})
+        return _config_read()
+    if path == "/dashboard/config/select":
+        return _config_select(body or {})
+    if path == "/dashboard/config/delete":
+        return _config_delete(body or {})
+    if path == "/dashboard/config/crypto":
+        return _config_crypto(body or {})
+    if path == "/dashboard/config/test":
+        return _config_test(body or {})
+    if path == "/dashboard/schedules":
+        if _method == "POST":
+            return _schedules_config(body or {})
+        return _schedules_read()
+    if path == "/dashboard/schedules/run":
+        return _schedules_run(body or {})
+    if path == "/dashboard/graph":
+        return _graph(query)
+    if path == "/dashboard/graph/view":
+        return _graph_view(query)
+    if path == "/dashboard/core":
+        return _core(query)
+    if path == "/dashboard/projects":
+        return _projects()
+    if path == "/dashboard/feedback":
+        return _feedback()
+    if path == "/dashboard/search-gaps":
+        return _search_gaps(query)
+    if path == "/dashboard/review-queue":
+        from app import review_api
+
+        if _method == "POST":
+            return review_api.decide(body or {})
+        return review_api.queue_listing(query)
+    if path == "/dashboard/review-queue/batch":
+        from app import review_api
+
+        return review_api.decide_batch(body or {})
+    if path.startswith("/dashboard/review-archive"):
+        from app import review_api
+
+        if path == "/dashboard/review-archive":
+            return review_api.archive_listing(query)
+        if path == "/dashboard/review-archive/restore":
+            return review_api.restore(body or {})
+        if path == "/dashboard/review-archive/forget":
+            return review_api.forget(body or {})
+    if path == "/dashboard/workflows":
+        return _workflows()
+    if path == "/dashboard/memory-health":
+        return _memory_board()
+    if path.startswith("/dashboard/tools/"):
+        return _write(path.removeprefix("/dashboard/tools/"), body or {})
+    return 404, {"ok": False, "error": "not found"}
+
+
+def _config_read() -> tuple[int, dict[str, Any]]:
+    from app import ai_memory_runtime as rt
+
+    key = _config_cache_key()
+    cached = _config_cached(key)
+    if cached is not None:
+        return 200, copy.deepcopy(cached)
+    view = catalog()
+    _apply_dictionary_labels(view, dictionaries.entries(rt.DICTIONARY_DB))
+    missing = rt.missing_service_config()
+    payload = {
+        "ok": True,
+        "available": not missing,
+        "missing": missing,
+        "key_ready": view["key_ready"],
+        "kinds": view["kinds"],
+        "crypto": view.get("crypto"),
+    }
+    _config_remember(key, payload)
+    return 200, copy.deepcopy(payload)
+
+
+_SORT_MAX = 10**9
+
+
+def _apply_dictionary_labels(
+    view: dict[str, Any],
+    entries: Mapping[str, Mapping[str, Mapping[str, Any]]],
+) -> None:
+    """Overlay labels/order/enabled flags without touching code-defined values."""
+    kind_meta = entries.get("config_kind", {})
+    provider_meta = entries.get("storage_provider", {})
+    for kind in view.get("kinds", []):
+        code = str(kind.get("kind") or "")
+        meta = kind_meta.get(code)
+        if meta and meta.get("active"):
+            kind["label"] = meta["label"]
+        for provider in kind.get("providers", []):
+            meta = provider_meta.get(str(provider.get("id") or ""))
+            if meta and meta.get("active"):
+                provider["label"] = meta["label"]
+        for field in kind.get("public_fields", []):
+            namespace = dictionaries.CHOICE_TYPES.get((code, str(field.get("name") or "")))
+            choices = field.get("choices")
+            if not namespace or not isinstance(choices, list):
+                continue
+            items = entries.get(namespace, {})
+            if not items:
+                continue
+            original = {str(value): index for index, value in enumerate(choices)}
+            kept = [
+                str(value)
+                for value in choices
+                if str(value) not in items or items[str(value)]["active"]
+            ]
+            kept.sort(
+                key=lambda value: (
+                    items[value]["sort_order"] if value in items else _SORT_MAX,
+                    original[value],
+                )
+            )
+            field["choices"] = kept
+            field["choice_labels"] = {
+                value: items[value]["label"] for value in kept if value in items
+            }
+            disabled = [value for value in kept if value in items and not items[value]["enabled"]]
+            if disabled:
+                field["choice_disabled"] = disabled
+
+
+def _dicts() -> tuple[int, dict[str, Any]]:
+    from app import ai_memory_runtime as rt
+
+    dictionaries.ensure_synced(rt.DICTIONARY_DB)
+    _config_invalidate()
+    return 200, {"ok": True, "types": dictionaries.catalog(rt.DICTIONARY_DB)}
+
+
+def _dict_write(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import ai_memory_runtime as rt
+
+    unknown = set(body) - {"type", "value", "label", "sort_order", "enabled"}
+    if unknown:
+        return 400, {"ok": False, "error": f"unknown parameter: {sorted(unknown)[0]}"}
+    type_code = body.get("type")
+    value = body.get("value")
+    if not isinstance(type_code, str) or not type_code.strip():
+        return 400, {"ok": False, "error": "字典类型要填写"}
+    if not isinstance(value, str) or not value.strip():
+        return 400, {"ok": False, "error": "码值要填写"}
+    label = body.get("label")
+    if label is not None and not isinstance(label, str):
+        return 400, {"ok": False, "error": "显示名必须是字符串"}
+    sort_order = body.get("sort_order")
+    if sort_order is not None and (isinstance(sort_order, bool) or not isinstance(sort_order, int)):
+        return 400, {"ok": False, "error": "排序要是整数"}
+    enabled = body.get("enabled")
+    if enabled is not None and not isinstance(enabled, bool):
+        return 400, {"ok": False, "error": "启用状态无效"}
+    try:
+        item = dictionaries.update_item(
+            rt.DICTIONARY_DB,
+            type_code.strip(),
+            value.strip(),
+            label=label,
+            sort_order=sort_order,
+            enabled=enabled,
+        )
+    except dictionaries.DictionaryError as exc:
+        status = 404 if "没有这条字典项" in str(exc) else 400
+        return status, {"ok": False, "error": str(exc)}
+    _config_invalidate()
+    return 200, {"ok": True, "item": item}
+
+
+def _config_status(exc: SecretError) -> tuple[int, dict[str, Any]]:
+    text = str(exc)
+    status = 503 if "解密密钥" in text or "打不开" in text else 400
+    return status, {"ok": False, "error": text}
+
+
+def _apply_live(kind: Any) -> tuple[bool, str | None]:
+    """Apply a saved kind in this process, or say a restart is still needed."""
+    if not isinstance(kind, str):
+        return False, None
+    try:
+        return apply_live_config(kind)
+    except Exception:
+        logger.exception("live config apply failed for %s", kind)
+        return False, "配置已保存，但热切换失败，需要重启"
+
+
+def _config_write(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    try:
+        write_profile(body)
+    except SecretError as exc:
+        return _config_status(exc)
+    _config_invalidate()
+    if body.get("kind") == "parser" and isinstance(body.get("name"), str):
+        from app import parser_schedule
+
+        parser_schedule.arm_saved(body["name"])
+        note = parser_schedule.start_now(body["name"])
+    else:
+        note = ""
+    applied, error = _apply_live(body.get("kind"))
+    status, view = _config_read()
+    view["restart_required"] = not applied
+    if error:
+        view["apply_error"] = error
+    if note:
+        view["parser_note"] = note
+    return status, view
+
+
+def _config_select(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    kind = body.get("kind")
+    name = body.get("name")
+    if not isinstance(kind, str) or not isinstance(name, str):
+        return 400, {"ok": False, "error": "种类和名字都要填写"}
+    try:
+        choose_profile(kind, name)
+    except SecretError as exc:
+        return _config_status(exc)
+    _config_invalidate()
+    applied, error = _apply_live(kind)
+    status, view = _config_read()
+    view["restart_required"] = not applied
+    if error:
+        view["apply_error"] = error
+    return status, view
+
+
+def _config_delete(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    kind = body.get("kind")
+    name = body.get("name")
+    if not isinstance(kind, str) or not isinstance(name, str):
+        return 400, {"ok": False, "error": "种类和名字都要填写"}
+    try:
+        delete_profile(kind, name)
+    except SecretError as exc:
+        return _config_status(exc)
+    _config_invalidate()
+    if kind == "parser" and isinstance(name, str):
+        from app import parser_schedule
+
+        parser_schedule.drop(name)
+        _release_parser_if_idle()
+        applied, error = _apply_live("parser")
+        status, view = _config_read()
+        view["restart_required"] = not applied
+        if error:
+            view["apply_error"] = error
+        return status, view
+    status, view = _config_read()
+    view["restart_required"] = True
+    return status, view
+
+
+def _release_parser_if_idle() -> None:
+    """Drop the live directory when the last parser profile is gone."""
+    import os
+
+    from app import document_parser
+
+    try:
+        store = secret_store.open_default()
+        try:
+            selected = store.get_selected("parser")
+        finally:
+            store.close()
+    except SecretError:
+        return
+    if selected is not None:
+        return
+    os.environ.pop("AI_MEMORY_DOC_PARSER", None)
+    os.environ.pop("AI_MEMORY_DOC_DIR", None)
+    os.environ.pop("AI_MEMORY_DOC_SUFFIXES", None)
+    document_parser.clear_doc_dir()
+    document_parser.set_suffixes("")
+
+
+def _parser_schedules() -> tuple[int, dict[str, Any]]:
+    from app import parser_schedule
+
+    return 200, {"ok": True, "profiles": parser_schedule.describe()}
+
+
+def _parser_run(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Scan one saved parser profile now. Changed files are reparsed."""
+    from app import ai_memory_runtime as rt
+    from app import doc_ingest_history, document_ingest
+
+    name = body.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return 400, {"ok": False, "error": "名字要填写"}
+    cleaned = name.strip()
+    try:
+        store = secret_store.open_default()
+        try:
+            opened = store.get_profile("parser", cleaned)
+        finally:
+            store.close()
+    except SecretError as exc:
+        return _config_status(exc)
+    if opened is None:
+        return 404, {"ok": False, "error": "没有这条配置"}
+    if doc_ingest_history.open_profile(rt.BACKUP_HISTORY_DB, cleaned):
+        return 409, {"ok": False, "error": "这一条还在解析，等它结束再试"}
+    public, _secret = opened
+    result = document_ingest.ingest_documents(
+        strategy=str(public.get("strategy") or ""),
+        doc_dir=str(public.get("doc_dir") or ""),
+        suffixes=str(public.get("suffixes") or ""),
+        profile=cleaned,
+        trigger="manual",
+    )
+    if not result.get("ingest_id"):
+        return 400, {"ok": False, "error": str(result.get("error") or "解析没有开始")}
+    status = str(result.get("status") or ("done" if result.get("ok") else "failed"))
+    payload: dict[str, Any] = {
+        "ok": True,
+        "ingest_id": result.get("ingest_id"),
+        "status": status,
+        "error": str(result.get("error") or ""),
+    }
+    return 200, payload
+
+
+def _config_crypto(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    suite = body.get("suite")
+    days = body.get("rotate_days")
+    rotate_now = body.get("rotate_now", False)
+    if suite is not None and not isinstance(suite, str):
+        return 400, {"ok": False, "error": "加密策略无效"}
+    if days is not None and (isinstance(days, bool) or not isinstance(days, int)):
+        return 400, {"ok": False, "error": "轮换天数无效"}
+    if not isinstance(rotate_now, bool):
+        return 400, {"ok": False, "error": "rotate_now 无效"}
+    try:
+        apply_crypto(suite=suite, rotate_days=days, rotate_now=rotate_now)
+    except SecretError as exc:
+        return _config_status(exc)
+    _config_invalidate()
+    status, view = _config_read()
+    view["restart_required"] = False
+    return status, view
+
+
+def _config_test(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Probe one saved row or a draft drawn from the form. Only a verdict returns."""
+    kind = body.get("kind")
+    name = body.get("name")
+    public = body.get("public", {})
+    secret = body.get("secret", {})
+    if not isinstance(kind, str) or not kind.strip():
+        return 400, {"ok": False, "message": "种类要填写"}
+    if not isinstance(public, Mapping) or not isinstance(secret, Mapping):
+        return 400, {"ok": False, "message": "配置格式无效"}
+    public_values: dict[str, Any] = {str(key): value for key, value in public.items()}
+    secret_values = {
+        str(key): str(value) for key, value in secret.items() if isinstance(value, str) and value
+    }
+    if isinstance(name, str) and name.strip():
+        try:
+            store = open_default()
+            try:
+                saved = store.get_profile(kind.strip(), name.strip())
+            finally:
+                store.close()
+        except SecretError as exc:
+            return _config_status(exc)
+        if saved is None:
+            return 404, {"ok": False, "message": "这条配置不存在"}
+        saved_public, saved_secret = saved
+        public_values = {**saved_public, **public_values}
+        secret_values = {**saved_secret, **secret_values}
+        for key, value in list(secret_values.items()):
+            if key != "url" or secret_store.URL_MASK not in value:
+                continue
+            # 表单交回脱敏地址时，用库里存的密码还原后再探测
+            restored = secret_store.unmask_url(value, saved_secret.get(key, ""))
+            if secret_store.URL_MASK in restored:
+                return 400, {"ok": False, "message": "地址里的密码还是 ***，请填写真实密码"}
+            secret_values[key] = restored
+    return 200, probe(kind.strip(), public_values, secret_values)
+
+
+_SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
+    {
+        "key": "backfill",
+        "label": "补蒸馏",
+        "group": "维护",
+        "switch": None,
+        "fields": ("backfill_interval",),
+    },
+    {
+        "key": "evolve",
+        "label": "自动复查",
+        "group": "维护",
+        "switch": "evolve",
+        "fields": ("evolve_interval",),
+    },
+    {
+        "key": "cold",
+        "label": "冷存储",
+        "group": "维护",
+        "switch": "cold",
+        "fields": ("cold_interval",),
+    },
+    {
+        "key": "purge",
+        "label": "自动清理",
+        "group": "维护",
+        "switch": "purge",
+        "fields": ("purge_interval", "scan_page", "scan_pages", "scan_gap"),
+    },
+    {
+        "key": "workflow_review",
+        "label": "工作流复查清理",
+        "group": "维护",
+        "switch": "workflow_review_sweep",
+        "fields": (
+            "workflow_review_sweep_interval",
+            "workflow_review_ttl_days",
+            "workflow_review_batch",
+            "scan_page",
+            "scan_pages",
+            "scan_gap",
+        ),
+    },
+    {
+        "key": "tally",
+        "label": "库盘点",
+        "group": "维护",
+        "switch": "tally",
+        "fields": ("tally_interval", "scan_page", "scan_pages", "scan_gap"),
+    },
+    {
+        "key": "review",
+        "label": "审核归档",
+        "group": "审核",
+        "switch": None,
+        "fields": ("review_ttl_hours",),
+    },
+    {
+        "key": "triage",
+        "label": "自动分类",
+        "group": "审核",
+        "switch": "triage",
+        "fields": ("triage_at", "triage_buckets", "triage_limit"),
+    },
+    {
+        "key": "summary",
+        "label": "日终总结",
+        "group": "生成",
+        "switch": "daily_summary",
+        "fields": ("summary_at", "scan_page", "scan_pages", "scan_gap"),
+    },
+    {
+        "key": "backup",
+        "label": "每日备份",
+        "group": "备份",
+        "switch": None,
+        "fields": ("backup_at", "backup_interval"),
+    },
+)
+_SCHEDULE_BY_KEY = {job["key"]: job for job in _SCHEDULE_JOBS}
+
+
+def _clock_text(value: tuple[int, int] | None) -> str:
+    return f"{value[0]:02d}:{value[1]:02d}" if value else ""
+
+
+def _duration(seconds: float) -> str:
+    """Eyeballed units for a cadence: minutes below an hour, then hours, then days."""
+    seconds = float(seconds)
+    if seconds < 3600:
+        return f"{max(1, round(seconds / 60))} 分钟"
+    if seconds < 86400:
+        hours = seconds / 3600
+        return f"{hours:g} 小时"
+    return f"{seconds / 86400:g} 天"
+
+
+def _next_clock(now: datetime, hour: int, minute: int) -> datetime:
+    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return target if target > now else target + timedelta(days=1)
+
+
+def _scan_values() -> dict[str, int]:
+    from app import ai_memory_runtime as rt
+
+    return {"scan_page": rt.SCAN_PAGE, "scan_pages": rt.SCAN_PAGES, "scan_gap": rt.SCAN_GAP}
+
+
+def _schedule_values(key: str) -> dict[str, Any]:
+    """Current live values, read off the runtime globals the loops use."""
+    from app import ai_memory_runtime as rt
+
+    if key == "backfill":
+        return {"backfill_interval": rt.BACKFILL_INTERVAL}
+    if key == "evolve":
+        return {"evolve_interval": rt.EVOLVE_INTERVAL}
+    if key == "cold":
+        return {"cold_interval": rt.COLD_INTERVAL}
+    if key == "purge":
+        return {"purge_interval": rt.PURGE_INTERVAL, **_scan_values()}
+    if key == "workflow_review":
+        return {
+            "workflow_review_sweep_interval": rt.WORKFLOW_REVIEW_SWEEP_INTERVAL,
+            "workflow_review_ttl_days": rt.WORKFLOW_REVIEW_TTL_DAYS,
+            "workflow_review_batch": rt.WORKFLOW_REVIEW_BATCH,
+            **_scan_values(),
+        }
+    if key == "tally":
+        return {"tally_interval": rt.TALLY_INTERVAL, **_scan_values()}
+    if key == "review":
+        return {"review_ttl_hours": rt.REVIEW_TTL_HOURS}
+    if key == "triage":
+        return {
+            "triage_at": _clock_text(rt.TRIAGE_CLOCK),
+            "triage_buckets": ",".join(rt.TRIAGE_BUCKETS),
+            "triage_limit": rt.TRIAGE_LIMIT,
+        }
+    if key == "summary":
+        return {"summary_at": _clock_text(rt.SUMMARY_AT), **_scan_values()}
+    if key == "backup":
+        interval = getattr(rt.BACKUP, "interval", 0)
+        return {"backup_at": _clock_text(rt.BACKUP_AT), "backup_interval": interval}
+    return {}
+
+
+def _schedule_enabled(key: str) -> bool:
+    from app import ai_memory_runtime as rt
+
+    if key == "backfill":
+        return True
+    if key == "evolve":
+        return bool(rt.EVOLVE)
+    if key == "cold":
+        return bool(rt.COLD)
+    if key == "purge":
+        return bool(rt.PURGE)
+    if key == "workflow_review":
+        return bool(rt.WORKFLOW_REVIEW_SWEEP)
+    if key == "tally":
+        return bool(rt.TALLY)
+    if key == "review":
+        return rt.REVIEW_TTL_HOURS > 0
+    if key == "triage":
+        return bool(rt.TRIAGE)
+    if key == "summary":
+        return bool(rt.DAILY_SUMMARY)
+    if key == "backup":
+        return rt.BACKUP_AT is not None or getattr(rt.BACKUP, "interval", 0) > 0
+    return False
+
+
+def _schedule_cadence(key: str) -> str:
+    from app import ai_memory_runtime as rt
+
+    if key == "backfill":
+        return f"每 {_duration(rt.BACKFILL_INTERVAL)}"
+    if key == "evolve":
+        return f"每 {_duration(rt.EVOLVE_INTERVAL)} · 每批 {rt.EVOLVE_BATCH} 条"
+    if key == "cold":
+        return f"每 {_duration(rt.COLD_INTERVAL)}"
+    budget = f"每轮 {rt.SCAN_PAGES}×{rt.SCAN_PAGE}"
+    if key == "purge":
+        return f"每 {_duration(rt.PURGE_INTERVAL)} · 删 {rt.PURGE_AFTER_DAYS} 天前 · {budget}"
+    if key == "workflow_review":
+        return (
+            f"每 {_duration(rt.WORKFLOW_REVIEW_SWEEP_INTERVAL)}"
+            f" · 超过 {rt.WORKFLOW_REVIEW_TTL_DAYS} 天 · {budget}"
+        )
+    if key == "tally":
+        return f"每 {_duration(rt.TALLY_INTERVAL)} · {budget}"
+    if key == "review":
+        if rt.REVIEW_TTL_HOURS <= 0:
+            return "已关闭"
+        return f"超 {_duration(rt.REVIEW_TTL_HOURS * 3600)} · 每 5 分钟扫"
+    if key == "triage":
+        return f"每天 {_clock_text(rt.TRIAGE_CLOCK)} · {','.join(rt.TRIAGE_BUCKETS)}"
+    if key == "summary":
+        return f"每天 {_clock_text(rt.SUMMARY_AT)} · 每轮 {rt.SCAN_PAGES}×{rt.SCAN_PAGE}"
+    if key == "backup":
+        if rt.BACKUP_AT is not None:
+            return f"每天 {_clock_text(rt.BACKUP_AT)} · 24h 追赶"
+        interval = getattr(rt.BACKUP, "interval", 0)
+        return f"每 {_duration(interval)}" if interval > 0 else "已关闭"
+    return ""
+
+
+def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
+    """Next expected run. Interval jobs count from the last recorded pass."""
+    from app import ai_memory_runtime as rt
+
+    if not _schedule_enabled(key):
+        return ""
+    if key in {"triage", "summary"}:
+        clock = rt.TRIAGE_CLOCK if key == "triage" else rt.SUMMARY_AT
+        return _next_clock(now, clock[0], clock[1]).isoformat(timespec="minutes")
+    if key == "backup" and rt.BACKUP_AT is not None:
+        return _next_clock(now, rt.BACKUP_AT[0], rt.BACKUP_AT[1]).isoformat(timespec="minutes")
+    if key == "review":
+        return ""
+    interval = {
+        "backfill": rt.BACKFILL_INTERVAL,
+        "evolve": rt.EVOLVE_INTERVAL,
+        "cold": rt.COLD_INTERVAL,
+        "purge": rt.PURGE_INTERVAL,
+        "workflow_review": rt.WORKFLOW_REVIEW_SWEEP_INTERVAL,
+        "tally": rt.TALLY_INTERVAL,
+        "backup": getattr(rt.BACKUP, "interval", 0),
+    }.get(key, 0)
+    if interval <= 0:
+        return ""
+    base = now
+    if last_at:
+        try:
+            base = datetime.fromisoformat(last_at).astimezone()
+        except ValueError:
+            base = now
+    candidate = base + timedelta(seconds=interval)
+    if candidate <= now:
+        candidate = now + timedelta(seconds=interval)
+    return candidate.isoformat(timespec="minutes")
+
+
+def _schedules_payload() -> dict[str, Any]:
+    """One row per periodic job: switch, knobs, cadence, next run, last runs."""
+    from app import schedule_state
+
+    now = datetime.now().astimezone()
+    history = schedule_state.snapshot()
+    jobs: list[dict[str, Any]] = []
+    for job in _SCHEDULE_JOBS:
+        key = str(job["key"])
+        runs = history.get(key, [])
+        last = schedule_state.latest(history, key)
+        jobs.append(
+            {
+                "key": key,
+                "label": job["label"],
+                "group": job["group"],
+                "switch": job["switch"],
+                "enabled": _schedule_enabled(key),
+                "cadence": _schedule_cadence(key),
+                "next_at": _schedule_next(key, last["at"] if last else None, now),
+                "values": _schedule_values(key),
+                "fields": secret_store.field_views("runtime", job["fields"]),
+                "last": last,
+                "history": runs,
+            }
+        )
+    return {"ok": True, "now": now.isoformat(timespec="seconds"), "jobs": jobs}
+
+
+def _schedules_read() -> tuple[int, dict[str, Any]]:
+    return 200, _schedules_payload()
+
+
+def _schedules_config(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Save one job's knobs through the runtime profile, then apply live."""
+    key = body.get("key")
+    values = body.get("values")
+    if not isinstance(key, str) or key not in _SCHEDULE_BY_KEY:
+        return 400, {"ok": False, "error": "未知任务"}
+    if not isinstance(values, Mapping) or not values:
+        return 400, {"ok": False, "error": "没有要保存的值"}
+    allowed = set(_SCHEDULE_BY_KEY[key]["fields"])
+    switch = _SCHEDULE_BY_KEY[key]["switch"]
+    if isinstance(switch, str):
+        allowed.add(switch)
+    unknown = [name for name in values if str(name) not in allowed]
+    if unknown:
+        return 400, {"ok": False, "error": f"这个任务没有 {unknown[0]}"}
+    try:
+        store = open_default()
+        try:
+            current = store.get_selected("runtime")
+            if current is None:
+                return 404, {"ok": False, "error": "运行时开关还没有保存过"}
+            public = {**current[0], **{str(k): v for k, v in values.items()}}
+            store.update_public("runtime", "default", public)
+        finally:
+            store.close()
+    except SecretError as exc:
+        return _config_status(exc)
+    _config_invalidate()
+    applied, error = _apply_live("runtime")
+    payload = _schedules_payload()
+    payload["restart_required"] = not applied
+    if error:
+        payload["apply_error"] = error
+    return 200, payload
+
+
+def _schedules_run(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Run one job now, then return the refreshed table."""
+    key = body.get("key")
+    if not isinstance(key, str) or key not in _SCHEDULE_BY_KEY:
+        return 400, {"ok": False, "error": "未知任务"}
+    result = run_schedule_now(key)
+    payload = _schedules_payload()
+    payload["ran"] = {"key": key, **result}
+    payload["ok"] = bool(result.get("ok"))
+    return 200, payload
+
+
+def _activity_trend(query: Mapping[str, str], journal: ActivityLog) -> tuple[int, dict[str, Any]]:
+    """Cross-day activity counts. DuckDB when installed, JSONL otherwise."""
+    days, error = _int(query.get("days"), 7, 1, 90, "days")
+    if error:
+        return 400, {"ok": False, "error": error}
+    end_text = (query.get("end") or "").strip()
+    if end_text:
+        try:
+            end = date.fromisoformat(end_text)
+        except ValueError:
+            return 400, {"ok": False, "error": "end must be YYYY-MM-DD"}
+        if end.isoformat() != end_text:
+            return 400, {"ok": False, "error": "end must be YYYY-MM-DD"}
+    else:
+        end = datetime.now().astimezone().date()
+    tool = (query.get("tool") or "all").strip()
+    if len(tool) > 64:
+        return 400, {"ok": False, "error": "tool is too long"}
+
+    from app.activity_analytics import (
+        ActivityAnalytics,
+        ActivityAnalyticsUnavailable,
+        available,
+    )
+
+    if available():
+        try:
+            payload = ActivityAnalytics(journal.directory).trend(days, end=end, tool=tool)
+            return 200, {"ok": True, **payload}
+        except ActivityAnalyticsUnavailable, ValueError:
+            logger.debug("duckdb trend unavailable, falling back to jsonl", exc_info=True)
+    payload = _activity_trend_jsonl(journal, days, end, tool)
+    return 200, {"ok": True, **payload}
+
+
+def _activity_trend_jsonl(journal: ActivityLog, days: int, end: date, tool: str) -> dict[str, Any]:
+    data: list[dict[str, Any]] = []
+    for offset in range(days - 1, -1, -1):
+        day = end - timedelta(days=offset)
+        events = journal.read_day(day)
+        if tool != "all":
+            events = [event for event in events if event.get("tool") == tool]
+        data.append(
+            {
+                "day": day.isoformat(),
+                "total": len(events),
+                "ok": sum(event.get("ok") is True for event in events),
+                "failed": sum(event.get("ok") is not True for event in events),
+            }
+        )
+    return {
+        "engine": "jsonl",
+        "days": days,
+        "from": data[0]["day"],
+        "to": data[-1]["day"],
+        "data": data,
+    }
+
+
+def _summary(query: Mapping[str, str], journal: ActivityLog) -> tuple[int, dict[str, Any]]:
+    day_text = query.get("day")
+    if day_text:
+        try:
+            day = date.fromisoformat(day_text)
+        except ValueError:
+            return 400, {"ok": False, "error": "day must be YYYY-MM-DD"}
+        if day.isoformat() != day_text:
+            return 400, {"ok": False, "error": "day must be YYYY-MM-DD"}
+    else:
+        day = datetime.now().astimezone().date()
+    health = memory_health()
+    report = journal.report(day)
+    view = {key: health[key] for key in _HEALTH_KEYS if key in health}
+    view.setdefault("backup_last_ok", None)
+    return _status(health), {
+        "ok": health.get("ok") is True,
+        "health": view,
+        "activity": {
+            "day": report["day"],
+            "summary": report["summary"],
+            "truncated": report["truncated"],
+        },
+    }
+
+
+def _count_field(value: Any) -> int:
+    try:
+        number = int(value or 0)
+    except TypeError, ValueError:
+        return 0
+    return number if number > 0 else 0
+
+
+_GAP_TOKEN = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
+
+
+def _search_gaps(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    """List retrieval gaps. Query text is the point of this log; memory bodies are not."""
+    from app import ai_memory_runtime as rt
+    from app import gap_log
+
+    page, error = _int(query.get("page"), 1, 1, 100_000, "page")
+    if error:
+        return 400, {"ok": False, "error": error}
+    page_size, error = _int(query.get("page_size"), 10, 1, 200, "page_size")
+    if error:
+        return 400, {"ok": False, "error": error}
+    filters: dict[str, str] = {}
+    for name, limit in (
+        ("tool", 41),
+        ("kind", 32),
+        ("mode", 16),
+        ("project", 256),
+        ("user_id", 256),
+        ("state", 16),
+    ):
+        value = _blank(query.get(name)) or ""
+        if len(value) > limit:
+            return 400, {"ok": False, "error": f"{name} must be at most {limit} characters"}
+        if (
+            value
+            and name in {"tool", "kind", "mode", "state"}
+            and _GAP_TOKEN.fullmatch(value) is None
+        ):
+            return 400, {"ok": False, "error": f"{name} must be a short token"}
+        filters[name] = value
+    view = gap_log.listing(
+        rt.BACKUP_HISTORY_DB,
+        page=page,
+        page_size=page_size,
+        tool=filters["tool"],
+        kind=filters["kind"],
+        mode=filters["mode"],
+        project=filters["project"],
+        user_id=filters["user_id"],
+        query_state=filters["state"],
+    )
+    return 200, {"ok": True, **view}
+
+
+def _feedback() -> tuple[int, dict[str, Any]]:
+    """Sum `useful` (`cite_count`) and `wrong` (`reject_count`) by scope.
+
+    The payload is counts only. Memory text and ids stay out of the response.
+    """
+    from app import ai_memory_runtime as rt
+
+    cached = _published("feedback")
+    if cached is not None:
+        return 200, cached
+    if rt.QDRANT_CLIENT is None:
+        return 200, {"ok": True, "useful": 0, "wrong": 0, "scopes": []}
+    buckets: dict[str, list[int]] = {}
+    try:
+        offset = None
+        while True:
+            points, offset = rt.QDRANT_CLIENT.scroll(
+                collection_name=rt.COLLECTION,
+                limit=256,
+                offset=offset,
+                with_payload=["user_id", "cite_count", "reject_count"],
+                with_vectors=False,
+            )
+            if not points:
+                break
+            for point in points:
+                payload = point.payload or {}
+                useful = _count_field(payload.get("cite_count"))
+                wrong = _count_field(payload.get("reject_count"))
+                if useful == 0 and wrong == 0:
+                    continue
+                scope = str(payload.get("user_id") or "").strip() or "global"
+                bucket = buckets.get(scope)
+                if bucket is None:
+                    bucket = [0, 0, 0]
+                    buckets[scope] = bucket
+                bucket[0] += useful
+                bucket[1] += wrong
+                bucket[2] += 1
+            if offset is None:
+                break
+    except Exception:
+        logger.exception("feedback scope scan failed")
+        return 503, {"ok": False, "error": "feedback scan failed"}
+    rows = [
+        {"scope": scope, "useful": useful, "wrong": wrong, "memories": memories}
+        for scope, (useful, wrong, memories) in buckets.items()
+    ]
+    rows.sort(key=lambda row: (-row["wrong"], -row["useful"], row["scope"]))
+    return 200, {
+        "ok": True,
+        "useful": sum(row["useful"] for row in rows),
+        "wrong": sum(row["wrong"] for row in rows),
+        "scopes": rows,
+    }
+
+
+_WORKFLOW_FIELDS = [
+    "user_id",
+    "category",
+    "used_count",
+    "success_count",
+    "fail_count",
+    "workflow_review",
+    "expiration_date",
+    "valid_from",
+    "valid_to",
+    "invalid_at",
+    "superseded_by",
+    "created_at",
+    "updated_at",
+]
+_WORKFLOW_REVIEWS = frozenset({"recheck", "promote_pending"})
+
+
+def _published(section: str) -> dict[str, Any] | None:
+    """Last finished library tally, when that section is already filled in."""
+    from app import collection_scan
+
+    snap = collection_scan.published()
+    if snap is None:
+        return None
+    view = snap.get(section)
+    return view if isinstance(view, dict) else None
+
+
+def _memory_board() -> tuple[int, dict[str, Any]]:
+    """Counts only. A failed scan does not return memory text."""
+    from app.memory_health import scan
+
+    cached = _published("health")
+    if cached is not None:
+        return 200, cached
+    try:
+        return 200, scan()
+    except Exception:
+        logger.exception("memory health scan failed")
+        return 503, {"ok": False, "error": "memory health scan failed"}
+
+
+def _workflows() -> tuple[int, dict[str, Any]]:
+    """List workflow counters. The response has no step text."""
+    from app import ai_memory_runtime as rt
+
+    cached = _published("workflows")
+    if cached is not None:
+        return 200, cached
+    if rt.QDRANT_CLIENT is None:
+        return 200, {"ok": True, "workflows": []}
+    rows: list[dict[str, Any]] = []
+    try:
+        offset = None
+        while True:
+            points, offset = rt.QDRANT_CLIENT.scroll(
+                collection_name=rt.COLLECTION,
+                limit=256,
+                offset=offset,
+                with_payload=_WORKFLOW_FIELDS,
+                with_vectors=False,
+            )
+            if not points:
+                break
+            for point in points:
+                payload = point.payload or {}
+                if not policy.is_workflow(payload) or policy.is_hidden(payload):
+                    continue
+                review = payload.get("workflow_review")
+                if review not in _WORKFLOW_REVIEWS:
+                    review = None
+                scope = str(payload.get("user_id") or "").strip() or "global"
+                rows.append(
+                    {
+                        "id": str(point.id),
+                        "scope": scope,
+                        "used_count": _count_field(payload.get("used_count")),
+                        "success_count": _count_field(payload.get("success_count")),
+                        "fail_count": _count_field(payload.get("fail_count")),
+                        "workflow_review": review,
+                    }
+                )
+            if offset is None:
+                break
+    except Exception:
+        logger.exception("workflow scan failed")
+        return 503, {"ok": False, "error": "workflow scan failed"}
+    rows.sort(key=lambda row: (-row["fail_count"], -row["used_count"], row["id"]))
+    return 200, {"ok": True, "workflows": rows}
+
+
+def _projects() -> tuple[int, dict[str, Any]]:
+    from app import ai_memory_background as bg
+
+    cached = _published("projects")
+    if cached is not None:
+        return 200, cached
+    counts: Counter[str] = Counter()
+    for point in bg._iter_collection_points():
+        payload = point.payload or {}
+        project = payload.get("project")
+        if isinstance(project, str) and project.strip():
+            counts[project.strip()] += 1
+    found = [
+        {"project": name, "count": count}
+        for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    ]
+    return 200, {"ok": True, "projects": found}
+
+
+def _backups(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    from app import ai_memory_runtime as rt
+
+    page, error = _int(query.get("page"), 1, 1, 100_000, "page")
+    if error:
+        return 400, {"ok": False, "error": error}
+    page_size, error = _int(query.get("page_size"), 10, 1, 200, "page_size")
+    if error:
+        return 400, {"ok": False, "error": error}
+    text = _blank(query.get("q")) or ""
+    if len(text) > 100:
+        return 400, {"ok": False, "error": "q must be at most 100 characters"}
+    keyword = _blank(query.get("keyword")) or ""
+    if len(keyword) > 100:
+        return 400, {"ok": False, "error": "keyword must be at most 100 characters"}
+    reason = _blank(query.get("reason")) or ""
+    target = _blank(query.get("target")) or ""
+    for name, value in (("reason", reason), ("target", target)):
+        if len(value) > 100:
+            return 400, {"ok": False, "error": f"{name} must be at most 100 characters"}
+    ok_filter: bool | None = None
+    ok_text = _blank(query.get("ok"))
+    if ok_text is not None:
+        ok_filter, error = _bool(ok_text, False, "ok")
+        if error:
+            return 400, {"ok": False, "error": error}
+    started_after, error = _stamp_filter(query.get("started_after"), "started_after")
+    if error:
+        return 400, {"ok": False, "error": error}
+    started_before, error = _stamp_filter(query.get("started_before"), "started_before")
+    if error:
+        return 400, {"ok": False, "error": error}
+    if started_after and started_before and started_after >= started_before:
+        return 400, {"ok": False, "error": "started_after must precede started_before"}
+    matches: list[tuple[str, str]] = []
+    if text:
+        needle = text.casefold()
+        labels = dictionaries.entries(rt.DICTIONARY_DB)
+        for namespace, column in (("backup_reason", "reason"), ("backup_target", "target")):
+            for value, item in labels.get(namespace, {}).items():
+                if needle in str(item.get("label", "")).casefold():
+                    matches.append((column, value))
+    view = backup_history.listing(
+        rt.BACKUP_HISTORY_DB,
+        page=page,
+        page_size=page_size,
+        query=text,
+        matches=matches,
+        keyword=keyword,
+        ok=ok_filter,
+        reason=reason,
+        target=target,
+        started_after=started_after,
+        started_before=started_before,
+    )
+    return 200, {"ok": True, **view}
+
+
+def _doc_ingests(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    from app import ai_memory_runtime as rt
+    from app import doc_ingest_history
+
+    page, error = _int(query.get("page"), 1, 1, 100_000, "page")
+    if error:
+        return 400, {"ok": False, "error": error}
+    page_size, error = _int(query.get("page_size"), 10, 1, 200, "page_size")
+    if error:
+        return 400, {"ok": False, "error": error}
+    keyword = _blank(query.get("keyword")) or ""
+    strategy = _blank(query.get("strategy")) or ""
+    for name, value in (("keyword", keyword), ("strategy", strategy)):
+        if len(value) > 100:
+            return 400, {"ok": False, "error": f"{name} must be at most 100 characters"}
+    ok_filter: bool | None = None
+    ok_text = _blank(query.get("ok"))
+    if ok_text is not None:
+        ok_filter, error = _bool(ok_text, False, "ok")
+        if error:
+            return 400, {"ok": False, "error": error}
+    status = _blank(query.get("status")) or ""
+    if status and status not in doc_ingest_history._STATUSES:
+        return 400, {"ok": False, "error": "status must be queued, running, done, failed, or open"}
+    started_after, error = _stamp_filter(query.get("started_after"), "started_after")
+    if error:
+        return 400, {"ok": False, "error": error}
+    started_before, error = _stamp_filter(query.get("started_before"), "started_before")
+    if error:
+        return 400, {"ok": False, "error": error}
+    if started_after and started_before and started_after >= started_before:
+        return 400, {"ok": False, "error": "started_after must precede started_before"}
+    view = doc_ingest_history.listing(
+        rt.BACKUP_HISTORY_DB,
+        page=page,
+        page_size=page_size,
+        keyword=keyword,
+        ok=ok_filter,
+        status=status,
+        strategy=strategy,
+        started_after=started_after,
+        started_before=started_before,
+    )
+    return 200, {"ok": True, **view}
+
+
+def _doc_ingest(record_id: str) -> tuple[int, dict[str, Any]]:
+    from app import ai_memory_runtime as rt
+    from app import doc_ingest_history
+
+    if not record_id.isdigit() or len(record_id) > 18:
+        return 400, {"ok": False, "error": "id must be a positive integer"}
+    found = doc_ingest_history.detail(rt.BACKUP_HISTORY_DB, int(record_id))
+    if found is None:
+        return 404, {"ok": False, "error": "not found"}
+    return 200, {"ok": True, "record": found}
+
+
+def _backup(record_id: str) -> tuple[int, dict[str, Any]]:
+    from app import ai_memory_runtime as rt
+
+    if not record_id.isdigit() or len(record_id) > 18:
+        return 400, {"ok": False, "error": "id must be a positive integer"}
+    found = backup_history.detail(rt.BACKUP_HISTORY_DB, int(record_id))
+    if found is None:
+        return 404, {"ok": False, "error": "not found"}
+    return 200, {"ok": True, "record": found}
+
+
+def _memories(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    include_global, error = _bool(query.get("include_global"), True, "include_global")
+    if error:
+        return 400, {"ok": False, "error": error}
+    include_cold, error = _bool(query.get("include_cold"), False, "include_cold")
+    if error:
+        return 400, {"ok": False, "error": error}
+    include_private, error = _bool(query.get("include_private"), False, "include_private")
+    if error:
+        return 400, {"ok": False, "error": error}
+    limit, error = _int(query.get("limit"), 20, 1, 100, "limit")
+    if error:
+        return 400, {"ok": False, "error": error}
+    offset, error = _int(query.get("offset"), 0, 0, 100_000, "offset")
+    if error:
+        return 400, {"ok": False, "error": error}
+    result = memory_list(
+        project=_blank(query.get("project")),
+        limit=limit,
+        offset=offset,
+        category=_blank(query.get("category")),
+        include_global=include_global,
+        as_of=_blank(query.get("as_of")),
+        include_cold=include_cold,
+        include_private=include_private,
+    )
+    return _status(result), result
+
+
+def _memory(memory_id: str) -> tuple[int, dict[str, Any]]:
+    wanted = _clean_id(memory_id)
+    if wanted is None:
+        return 400, {"ok": False, "error": "memory_id is invalid"}
+    from app import ai_memory_runtime as rt
+
+    if not rt.usable_point_id(wanted):
+        # Qdrant 只认无符号整数和 UUID。队列里残留的脏 id（例如测试留下的
+        # `srv1`）会让 retrieve 整个 400，这里当它不存在，不抛栈。
+        return 404, {"ok": False, "error": "memory not found"}
+    current = memory_get(wanted)
+    if current.get("ok") is not True:
+        return _status(current), current
+    history = memory_history(wanted)
+    if history.get("ok") is not True:
+        return _status(history), history
+    payload: dict[str, Any] = {
+        "ok": True,
+        "elapsed_ms": _elapsed(current, history),
+        "found": current.get("found", True),
+        "active": current.get("active"),
+        "memory": current.get("memory"),
+        "versions": history.get("versions") or [],
+        "active_id": history.get("active_id"),
+    }
+    for key in ("version_prev", "version_next"):
+        if current.get(key):
+            payload[key] = current[key]
+    return 200, payload
+
+
+def _search(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    view = body.get("view", "search")
+    if view not in {"search", "brief", "graph"}:
+        return 400, {"ok": False, "error": "view must be search, brief, or graph"}
+    budget: int | None = None
+    if view in {"search", "brief"}:
+        budget, error = _json_int(body, "max_tokens", 1000, 1, 1200)
+        if error:
+            return 400, {"ok": False, "error": error}
+    include_global, error = _json_bool(body, "include_global", True)
+    if error:
+        return 400, {"ok": False, "error": error}
+    project = body.get("project")
+    if project is not None and not isinstance(project, str):
+        return 400, {"ok": False, "error": "project has the wrong type"}
+    category = body.get("category")
+    if category is not None and not isinstance(category, str):
+        return 400, {"ok": False, "error": "category has the wrong type"}
+    as_of = body.get("as_of")
+    if as_of is not None and not isinstance(as_of, str):
+        return 400, {"ok": False, "error": "as_of has the wrong type"}
+    if view == "brief":
+        rejected = [
+            key for key in ("include_private", "include_cold", "mode", "query") if key in body
+        ]
+        if rejected:
+            return 400, {"ok": False, "error": f"brief does not accept {rejected[0]}"}
+        limit, error = _json_int(body, "limit", 12, 1, 30)
+        if error:
+            return 400, {"ok": False, "error": error}
+        offset, error = _json_int(body, "offset", 0, 0, 100_000)
+        if error:
+            return 400, {"ok": False, "error": error}
+        result = memory_brief(
+            project=project,
+            limit=limit,
+            include_global=include_global,
+            as_of=as_of,
+            offset=offset,
+            max_tokens=budget if budget is not None else 1000,
+        )
+        payload = dict(result)
+        payload["view"] = "brief"
+        return _status(result), payload
+    if view == "graph":
+        rejected = [
+            key
+            for key in ("query", "mode", "category", "include_private", "include_cold")
+            if key in body
+        ]
+        if rejected:
+            return 400, {"ok": False, "error": f"graph does not accept {rejected[0]}"}
+        limit, error = _json_int(body, "limit", 8, 1, 20)
+        if error:
+            return 400, {"ok": False, "error": error}
+        result = memory_graph(
+            project=project,
+            limit=limit,
+            include_global=include_global,
+            as_of=as_of,
+        )
+        payload = dict(result)
+        payload["view"] = "graph"
+        return _status(result), payload
+    limit, error = _json_int(body, "limit", 8, 1, 20)
+    if error:
+        return 400, {"ok": False, "error": error}
+    include_cold, error = _json_bool(body, "include_cold", False)
+    if error:
+        return 400, {"ok": False, "error": error}
+    include_private, error = _json_bool(body, "include_private", False)
+    if error:
+        return 400, {"ok": False, "error": error}
+    mode = body.get("mode", "hybrid")
+    if not isinstance(mode, str) or mode not in _SEARCH_MODES:
+        return 400, {"ok": False, "error": "mode must be hybrid, semantic, or keyword"}
+    query = body.get("query")
+    if not isinstance(query, str):
+        return 400, {"ok": False, "error": "query is required"}
+    result = memory_search(
+        query=query,
+        project=project,
+        limit=limit,
+        include_global=include_global,
+        mode=mode,
+        category=category,
+        as_of=as_of,
+        include_cold=include_cold,
+        include_private=include_private,
+        max_tokens=budget if budget is not None else 1000,
+    )
+    payload = dict(result)
+    payload["view"] = "search"
+    return _status(result), payload
+
+
+def _graph(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    include_global, error = _bool(query.get("include_global"), True, "include_global")
+    if error:
+        return 400, {"ok": False, "error": error}
+    limit, error = _int(query.get("limit"), 8, 1, 50, "limit")
+    if error:
+        return 400, {"ok": False, "error": error}
+    offset, error = _int(query.get("offset"), 0, 0, 100_000, "offset")
+    if error:
+        return 400, {"ok": False, "error": error}
+    result = memory_graph_overview(
+        project=_blank(query.get("project")),
+        limit=limit,
+        offset=offset,
+        include_global=include_global,
+        as_of=_blank(query.get("as_of")),
+    )
+    return _status(result), result
+
+
+def _graph_view(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    """Entity pairs for the graph page. Fixed Cypher, credentials stay in the service."""
+    limit, error = _int(query.get("limit"), 200, 10, 2000, "limit")
+    if error:
+        return 400, {"ok": False, "error": error}
+    from app.graph_view import graph_view
+
+    result = graph_view(limit)
+    return (200 if result.get("ok") is True else 502), result
+
+
+def _core(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    limit, error = _int(query.get("limit"), 20, 1, 50, "limit")
+    if error:
+        return 400, {"ok": False, "error": error}
+    project = _blank(query.get("project"))
+    current = memory_core_get(project)
+    if current.get("ok") is not True:
+        return _status(current), current
+    history = memory_core_history(project, limit)
+    if history.get("ok") is not True:
+        return _status(history), history
+    return 200, {
+        "ok": True,
+        "elapsed_ms": _elapsed(current, history),
+        "scope": current.get("scope"),
+        "project": current.get("project"),
+        "core": current.get("core"),
+        "slots": current.get("slots"),
+        "limits": current.get("limits"),
+        "history": history.get("results") or [],
+    }
+
+
+def _write(name: str, body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    tool, fields = _TOOLS[name]
+    kwargs, error = _bind(fields, body)
+    if error:
+        return 400, {"ok": False, "error": error}
+    result = tool(**kwargs)
+    memory_id = kwargs.get("memory_id")
+    return _status(result), _public_write(
+        result,
+        memory_id=memory_id if isinstance(memory_id, str) else None,
+        filename=name != "memory_migrate_project",
+    )
+
+
+def _bind(
+    fields: Mapping[str, Field], body: Mapping[str, Any]
+) -> tuple[dict[str, Any], str | None]:
+    unknown = [key for key in body if key not in fields]
+    if unknown:
+        return {}, f"unknown parameter: {unknown[0]}"
+    kwargs: dict[str, Any] = {}
+    for key, (kind, required) in fields.items():
+        if key not in body:
+            if required:
+                return {}, f"{key} is required"
+            continue
+        value = body[key]
+        if value is None:
+            if required:
+                return {}, f"{key} is required"
+            kwargs[key] = None
+            continue
+        if kind is float and isinstance(value, (int, float)) and not isinstance(value, bool):
+            kwargs[key] = float(value)
+            continue
+        if kind is str and isinstance(value, str):
+            kwargs[key] = value
+            continue
+        if kind is bool and isinstance(value, bool):
+            kwargs[key] = value
+            continue
+        return {}, f"{key} has the wrong type"
+    return kwargs, None
+
+
+def _public_write(
+    payload: Mapping[str, Any], *, memory_id: str | None, filename: bool = True
+) -> dict[str, Any]:
+    """Counts and ids only. Memory text and server paths stay on the server."""
+    public: dict[str, Any] = {}
+    for key in _WRITE_KEYS:
+        if key not in payload:
+            continue
+        value = payload[key]
+        if key in {"added", "deduped"}:
+            if isinstance(value, list):
+                public[key] = len(value)
+            elif isinstance(value, int) and not isinstance(value, bool):
+                public[key] = value
+            continue
+        if key == "ids" and isinstance(value, list):
+            public[key] = [item for item in value if isinstance(item, str) and item]
+            continue
+        if key == "redactions" and isinstance(value, list):
+            public[key] = [item for item in value if isinstance(item, str)]
+            continue
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            public[key] = value
+    filename_value = payload.get("path") if "path" in payload else payload.get("source")
+    if filename and isinstance(filename_value, str) and filename_value and "name" not in public:
+        public["name"] = Path(filename_value).name
+    error = public.get("error")
+    if isinstance(error, str) and policy.contains_secret(error):
+        public["error"] = "已拒绝（内容未记录）"
+    if memory_id and payload.get("ok") is True and "id" not in public:
+        public["id"] = memory_id
+    return public
+
+
+def _status(payload: Mapping[str, Any]) -> int:
+    if payload.get("ok") is True:
+        return 200
+    error = str(payload.get("error") or "").lower()
+    if "not found" in error:
+        return 404
+    if "busy" in error:
+        return 503
+    if error.startswith("internal error"):
+        return 500
+    return 400
+
+
+def _elapsed(*payloads: Mapping[str, Any]) -> float:
+    total = 0.0
+    for payload in payloads:
+        value = payload.get("elapsed_ms")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            total += float(value)
+    return round(total, 1)
+
+
+# Shared with the review routes in `app.review_api`.
+_blank = api_params.blank
+_bool = api_params.boolean
+_stamp_filter = api_params.stamp_filter
+_int = api_params.integer
+_json_int = api_params.json_int
+_json_bool = api_params.json_bool
+
+
+def _clean_id(value: str) -> str | None:
+    if not value or len(value) > 200 or any(char in value for char in _ID_BREAKS):
+        return None
+    if not re.fullmatch(r"\S+", value):
+        return None
+    return value

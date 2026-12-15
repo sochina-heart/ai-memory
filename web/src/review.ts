@@ -1,0 +1,13 @@
+import type { ReviewTool } from './types.ts'
+
+/** 审核记录的来源；筛选和列表共用同一份标签。 */
+export const REVIEW_TOOLS: { value: ReviewTool; label: string }[] = [
+  { value: 'distill', label: '蒸馏' },
+  { value: 'evolve', label: '自动复查' },
+  { value: 'summary', label: '日终总结' },
+  { value: 'absorb', label: '吸收' },
+]
+
+export function reviewToolLabel(value: string): string {
+  return REVIEW_TOOLS.find((item) => item.value === value)?.label ?? (value || '—')
+}

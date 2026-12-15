@@ -1,0 +1,144 @@
+# 客户端 CLI（`ai-memory`）
+
+服务端只提供 MCP（`/mcp`，Streamable HTTP + TLS）。仓库里的 [cli/ai_memory.py](../../cli/ai_memory.py)
+是**客户端侧**的薄壳：把子命令翻译成一次 `tools/call`，再把结果渲染成模型/人好读的紧凑文本。
+纯标准库，不 import `app.*`，因此不需要虚拟环境、不拉 ai-memory/neo4j 依赖。启动器带 `-S` 跳过
+site 初始化，纯解释器冷启约 60–100ms；命令耗时主要花在到服务端的 TLS 往返上（`health` 约 1s）。
+改启动器时记住这个 `-S` 前提：一旦引入第三方包，要么去掉 `-S`，要么自己挂
+site-packages。
+
+## 为什么有它
+
+- **省上下文**：26 个 MCP 工具的 schema 约 25 KB（≈7k tokens；2026-12-07 量 23 个时是 22.8 KB），每个会话都要加载；CLI 只在
+  指令文件里写十几行用法（≈200 tokens）。
+- **不依赖客户端挂载 MCP**：WorkBuddy 要点「信任」、Codex 要审阅 hook hash；CLI 是进程，
+  `ai-memory health` 能跑就是能跑。hook 由 `ai-memory install-hooks` 统一写进各客户端配置，
+  客户端不认这个事件时最多不触发，不会弄坏会话。
+- **输出可被压缩**：`rtk` 一类工具只拦命令输出，CLI 的结果能被 hook 层截断/压缩；MCP 返回值
+  直接进上下文，拦不住。
+
+MCP 仍然保留，作为兼容层给只会 MCP 的客户端用。
+
+## 目录
+
+```text
+cli/
+├── ai_memory.py                  # 共享核心：MCP over HTTPS + 渲染 + hook 召回，纯标准库
+├── windows/
+│   ├── ai-memory.cmd             # Windows 启动器（cmd / PowerShell / hook）
+│   └── hooks/               # hook 包装模板（.cmd）
+└── linux/
+    ├── ai-memory                 # Linux / Git Bash 启动器（sh）
+    └── hooks/               # hook 包装模板（.sh）
+        └── installed/       # 本机已安装 hook 的脱敏副本 + config.example.json
+```
+
+两个启动器都从自身位置反推 `cli/ai_memory.py`，不硬编码仓库绝对路径；解释器优先取
+`AI_MEMORY_PY`，其次本机固定 Python，最后回落 `python3` / `python`。
+
+## 安装
+
+- **Windows**：把 `cli/windows/ai-memory.cmd` 复制（或软链）到 PATH 目录，命名为 `ai-memory.cmd`；
+  cmd / PowerShell / hook 都用这个名字，不再写死本机用户目录。
+- **Linux / Git Bash**：`chmod +x cli/linux/ai-memory`，再复制或软链到 `~/bin/ai-memory`。
+  启动器与 hook 模板都从 PATH 里找 `ai-memory` / `ai-memory.cmd`。
+
+配置仍只写一份 `~/.ai-memory-hook/config.json`，两个平台共享；CA 默认值按平台区分，
+也不写进启动器。
+
+写配置 `~/.ai-memory-hook/config.json`（权限按密钥对待，不要提交）：
+
+```json
+{
+  "url": "https://<memory-host>:8765/mcp",
+  "token": "<AI_MEMORY_ACCESS_TOKEN>",
+  "ca": "C:\\path\\to\\ai-memory-ca.crt",
+  "pin_sha256": "<叶证书 SHA-256，无冒号大写>",
+  "timeout": 8
+}
+```
+
+优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT`
+> 配置文件 > 内置默认。配置文件只放 `~/.ai-memory-hook/config.json`，不要复用其他客户端的配置目录。
+
+## TLS
+
+内部 CA 不在系统根证书库，所以分两层：
+
+- 有 `ca` 文件 → `create_default_context(cafile=...)`，走严格校验（含 SAN 主机名校验）。
+- 没有 CA 文件 → 跳过链校验，但**必须**核对叶证书 `pin_sha256`；指纹不匹配直接断开。
+
+两层都比「`rejectUnauthorized:false` 一关到底」严：换证书一定会被发现。
+
+## 命令
+
+```bash
+ai-memory health
+ai-memory brief   [--project P] [--limit 6] [--offset 0]
+ai-memory search  "关键词" [--project P] [--limit 8] [--as-of YYYY-MM-DD] [--category …] [--mode …]
+ai-memory add     "原文" [--project P] [--category gotcha] [--secret-ref …] [--supersedes ID] [--valid-from …]
+ai-memory update  <id> "新原文" [--secret-ref …]
+ai-memory get     <id>
+ai-memory pin     get [who|where|task] | set <slot> "正文"（空串=清空）
+ai-memory call    <任意工具> [--args '{…}']   # 没封装的后门，@file 读 JSON
+ai-memory hook    <client> [--event E]        # hook 总入口，读 stdin，按 hook_event_name 分流
+ai-memory install-hooks [clients…] [--dry-run] [--config PATH] [--events A,B]
+                                          # 把 SessionStart/Stop 装到本机所有客户端，幂等
+ai-memory session-start [client]              # 旧名，等价于 `ai-memory hook <client>`
+```
+
+任何子命令加 `--json` 出原始结构。退出码：`0` 成功、`2` 服务端拒绝或参数错、`3` 连不上 /
+TLS 失败 / 鉴权失败。
+
+## hook 入口（`ai-memory hook <client>`）
+
+所有客户端共用**一个**入口，包装脚本只负责转发，事件由 payload 里的 `hook_event_name` 决定。
+客户端差异（配置路径、事件名、payload 字段）集中在 `cli/ai_memory.py` 的 `CLIENTS` 注册表里。
+
+```sh
+ai-memory install-hooks             # 装到全部已登记客户端，幂等，保留 rtk / orca 的 hook
+ai-memory install-hooks --dry-run   # 只看会改什么
+ai-memory install-hooks claude trae # 只装指定的
+ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart
+```
+
+`install-hooks` 干四件事：写出 `~/.ai-memory-hook/ai-memory-brief-<client>.{cmd,sh}`；按注册表把事件
+合进对应配置（已有 ai-memory hook 就原地改写，不叠第二条）；备份原配置为
+`*.bak-ai-memoryhook-<时间戳>`；把该客户端**不支持的事件**上之前装错的 ai-memory hook 摘掉（只摘自己写的）。
+
+| 客户端 | hooks 配置 | 事件 |
+|---|---|---|
+| Claude Code | `~/.claude/settings.json` | SessionStart、Stop |
+| CodeBuddy | `~/.codebuddy/settings.json` | SessionStart、Stop |
+| WorkBuddy | `%WORKBUDDY_DATA%/settings.json`（默认 `C:\WorkBuddyData\.workbuddy`） | SessionStart、SessionEnd |
+| Codex | `~/.codex/hooks.json` | SessionStart、Stop（需信任 hook） |
+| Trae CN | `~/.trae/hooks.json` | SessionStart、Stop |
+
+`ai-memory hook` 读 stdin payload，按事件分流：
+
+- **SessionStart**：git remote 解析 `project`（无 remote 回退 slug，纯版本号目录名折叠成
+  `workbuddy`）→ `memory_core_get` 取 global + 项目的 who/where/task → 只注入这三槽（约 600–700
+  字符）。按 `session_id` 24h 去重（state 在 `~/.ai-memory-hook/state`）。
+- **Stop / SessionEnd**：从 payload 取 `transcript_path`（兼容 `session_file` / `rollout_path`
+  等 10 个字段名），读尾部 512KB 拼出 `role: text`，截 12000 字符发给服务端
+  `memory_absorb`，由模型抽 3–6 条跨会话事实以 `kind=fact` 入库；原始 transcript 不落库。
+  payload 没有 transcript 或正文不足 120 字符时静默跳过。连不上、超时或服务端拒绝时，
+  把这次 `memory_absorb` 的原始参数追加到 `~/.ai-memory-hook/outbox.jsonl`（权限 `0600`，
+  最多 20 条，保留 24 小时）。下一次 hook 连上后按原参数重放，成功才删掉。
+  不回假 id，不在本地做嵌入，也不缓存模型自己调用的 `memory_add`。
+  超时后的 120 秒内不重放同一条，避免服务端还在抽事实时再送一遍。
+- **UserPromptSubmit**：`memory_search(mode=hybrid, limit=5)`，过滤 `score<0.35`，按 prompt
+  90s 去重；命中显式偏好/决策时用 `memory_add` 保守写入（`source` 带 `host:<tag>`）。
+  默认不注册，需要时 `--events UserPromptSubmit`。
+
+SessionStart / UserPromptSubmit 输出 `{"hookSpecificOutput":{"additionalContext":…}}`；
+Stop 不输出任何内容。异常一律静默 `exit 0`，绝不弄坏客户端。
+机器标签来自 `local_host()`（`ws-` 工作站 / `srv-` 服务器）；他机条目标注 `[他机:…]` 并限量，
+远程服务器条目标注 `[远程主机:…]` 但保留。日志 `~/.ai-memory-hook/hook.log`（>256KB 自截断），
+trace `/tmp/ai-memory-hook-trace.log`，prompt 缓存 `/tmp/ai-memory-hook-cache.json`。
+
+`cli/windows/hooks/installed/` 与 `cli/linux/hooks/installed/` 提供脱敏示例副本；真实 token 与运行时日志 / state 只留在 `~/.ai-memory-hook/`，不入库。
+
+参考耗时：单次 hook 端到端约 0.5–0.9s（含解释器启动）；SessionStart 只注入 core 三槽，约 0.7k 字符；Stop/SessionEnd 走 `memory_absorb`，耗时 3–6s。
+
+通道分工、逐客户端配置与坑位按系统分开写：[Windows](client-integration-windows.md)、[Linux](client-integration-linux.md)。这里只讲命令本身。

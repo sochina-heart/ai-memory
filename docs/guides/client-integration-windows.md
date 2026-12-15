@@ -1,0 +1,150 @@
+# 客户端集成（Windows）
+
+多个 AI coding 客户端共用同一套长期记忆。本文说明 Windows 工作站的通道分工、配置、安装、验证与排障；Linux 见 [Linux 集成方案](client-integration-linux.md)。
+
+服务端地址示例：`https://<memory-host>:8765/mcp`。
+
+## 为什么不是只挂一次 MCP
+
+1. **工具 schema 太贵**：26 个工具约 25 KB（≈7k tokens），每个会话都要加载。
+2. **客户端要人工授权**：部分客户端需要点“信任”或审阅 hook，忘了就静默失效。
+3. **没人主动调用**：MCP 只提供工具，调不调靠模型自觉。
+
+因此方案是**三条通道各管一段**。
+
+## 三条通道
+
+| 通道 | 触发时机 | 内容 | 开销 | 依赖 |
+|---|---|---|---|---|
+| MCP `initialize.instructions` | 每次建立 MCP 连接 | playbook + core 三槽（who / where / task） | 约 2.5 KB，一次 | 客户端支持 MCP |
+| `SessionStart` hook | 每个新会话 | 只注入 core 三槽 | 约 0.7 KB，一次 | 客户端支持 hook 且已注册 |
+| `Stop` / `SessionEnd` hook | 会话结束 | 把对话尾部交给模型抽事实入库 | 3–6 s，后台 | 同上，且客户端提供 transcript |
+
+**instructions 兜底通道**：MCP 协议标准字段，客户端 `initialize` 时注入 system prompt。服务端把它拆成 `_BASE_INSTRUCTIONS`（静态 playbook）+ `_core_block()`（动态 core），连接后拼装并定时刷新。这是唯一零配置通道，hook 全挂时仍可用。
+
+**SessionStart 只给三槽**：早期版本注入 12 条 `memory_brief`（约 1800 字符），但会话开始时不知道用户要做什么，大部分无关。现在只取 `memory_core_get` 的 who / where / task 三槽（约 700 字符），按 `session_id` 24 小时去重（state 在 `~/.ai-memory-hook/state`）。
+
+**Stop / SessionEnd 写入侧**：从 payload 取 transcript 路径（兼容 10 个字段名），读文件尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`；服务端让模型抽 3–6 条跨会话事实，以 `kind=fact` 入库，原始 transcript 不落库。正文不足 120 字符、无 transcript 或同一 session 已抽过时静默跳过；异常一律吞掉，不阻断客户端退出。
+
+## 客户端与事件
+
+| 客户端 | hooks 配置 | 事件 | 备注 |
+|---|---|---|---|
+| Claude Code | `~/.claude/settings.json` | `SessionStart`、`Stop` | 保留原有其他 hook |
+| CodeBuddy CLI | `~/.codebuddy/settings.json` | `SessionStart`、`Stop` | |
+| WorkBuddy | `%WORKBUDDY_DATA%/settings.json`（默认 `C:\WorkBuddyData\.workbuddy`） | `SessionStart`、`SessionEnd` | 没有 `Stop` 事件，收尾叫 `SessionEnd` |
+| Codex CLI | `~/.codex/hooks.json` | `SessionStart`、`Stop` | 首次需在客户端里信任 hook |
+| Trae CN | `~/.trae/hooks.json` | `SessionStart`、`Stop` | |
+
+包装脚本统一在 `~/.ai-memory-hook/ai-memory-brief-<client>.cmd`；仓库副本在 `cli/windows/hooks/`（模板）和 `cli/windows/hooks/installed/`（示例）。超时配置：
+
+```python
+EVENT_TIMEOUT = {"SessionStart": 20, "Stop": 30, "SessionEnd": 30, "UserPromptSubmit": 15}
+```
+
+`Stop` 路径内部的 HTTP 超时单独抬到 25 秒（`cfg["timeout"] = max(cfg.timeout, 25.0)`），因为普通查询的 8 秒不够等模型抽事实。
+
+## 连接层
+
+所有客户端共用 `~/.ai-memory-hook/config.json`：
+
+```json
+{
+  "url": "https://<memory-host>:8765/mcp",
+  "token": "<AI_MEMORY_ACCESS_TOKEN>",
+  "ca": "C:\\path\\to\\ai-memory-ca.crt",
+  "pin_sha256": "<叶证书 SHA-256，无冒号大写>",
+  "timeout": 8
+}
+```
+
+优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT` > 配置文件 > 内置默认。
+
+TLS 分两层：
+
+- 有 `ca` 文件 → 严格链校验（含 SAN 主机名）。
+- 没有 CA → 跳过链校验，但必须核对叶证书 `pin_sha256`，不匹配直接断开。
+
+## 安装
+
+一条命令，幂等：
+
+```sh
+ai-memory install-hooks             # 装到全部已登记客户端
+ai-memory install-hooks --dry-run   # 只看会改什么
+ai-memory install-hooks claude trae # 只装指定的
+ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart   # 未登记的新客户端
+```
+
+它做四件事：写出 `~/.ai-memory-hook/ai-memory-brief-<client>.cmd`；按注册表把事件合进对应配置（已有 ai-memory hook 就原地改写，不叠第二条）；备份原配置为 `*.bak-ai-memoryhook-<时间戳>`；摘掉该客户端不支持的事件上的错误 ai-memory hook（只摘自己写的 `ai-memory-brief-*`）。
+
+### 加一个新客户端
+
+改 `cli/ai_memory.py` 的 `CLIENTS` 注册表，加一条即可：
+
+```python
+"cursor": {
+    "label": "Cursor",
+    "config": lambda: HOME / ".cursor" / "hooks.json",
+    "events": ("SessionStart", "Stop"),
+},
+```
+
+然后 `ai-memory install-hooks cursor`，不需要新写包装脚本逻辑——所有客户端共用一个入口 `ai-memory hook <client>`，事件由 payload 里的 `hook_event_name` 决定。
+
+## 验证
+
+```sh
+# 1. 服务端通不通
+ai-memory health
+
+# 2. hook 有没有在跑
+tail -20 ~/.ai-memory-hook/hook.log
+
+# 3. payload 到底传了什么（找不到 cwd / transcript 时才需要）
+tail -20 /tmp/ai-memory-hook-trace.log
+```
+
+健康日志形如 `ok event=SessionStart project=... shown=3/3 chars=693 ms=480` 或 `ok event=SessionEnd project=... chars=2841 facts=3 skipped=0 ms=4120`。异常对照：
+
+| 日志 | 含义 | 下一步 |
+|---|---|---|
+| `skip (already injected this session)` | 同一 session 重复触发，正常 | 无 |
+| `skip (SessionEnd: no transcript in payload)` | 客户端没给 transcript 路径 | 看 trace 里 `keys=[...]`，把字段名补进 `_TRANSCRIPT_KEYS` |
+| `fail (SessionEnd: absorb 超时（8s）)` | HTTP 超时太短 | 确认 `Stop` 路径超时已抬到 25 秒；仍超时说明服务端模型卡了 |
+
+装完或改完配置必须重启客户端，`SessionStart` 只在新会话触发。
+
+## 已知坑
+
+1. **WorkBuddy 的 `SessionStart` payload 不带 `cwd`**：CLI 会回落到 `os.getcwd()`，可能拿到客户端自己的安装目录。`_hook_cwd()` 按优先级尝试多个字段名（`cwd` / `workingDirectory` / `workspace` / `workspaceFolders` / `project_path` 等）和 4 个环境变量（`WORKBUDDY_WORKSPACE` / `CODEBUDDY_WORKSPACE` / `CLAUDE_PROJECT_DIR` / `PWD`），最后才用 `os.getcwd()`；`_project_slug()` 遇到纯版本号目录名（如 `5.12.3`、`v1.2`）折叠成 `workbuddy`，避免污染 project scope。找不到 cwd 时把 payload 快照写进 trace。
+2. **WorkBuddy 的收尾事件叫 `SessionEnd`，不是 `Stop`**：写 `Stop` 不会报错但永不触发；`install-hooks` 会顺手摘掉装错的 `Stop`。
+3. **`Stop` 的 8 秒超时不够抽事实**：模型抽取通常 3–6 秒，慢时更久。`_hook_stop` 把超时抬到 25 秒；仍超时或连不上时原始参数进 `~/.ai-memory-hook/outbox.jsonl`，下次重放。
+4. **Python 版本**：项目要求 3.14（`pyproject.toml` 限定 `>=3.14,<3.15`，代码用到 `datetime.UTC`）。修改服务端代码后可在部署目录用 `.runtime/venv/bin/python -m py_compile app/*.py` 验证。
+5. **Windows 上跑不了完整测试套件**：`tests/fakes.py` → `secret_store` 依赖 `fcntl`，Windows 没有该模块；本地能跑纯函数用例（如 `tests/test_cli.py`），完整套件在 Linux 或 CI 上跑。Windows 上不要塞 `fcntl` 桩。
+6. **日志分流**：工具调用的 `ok=` 行写在服务端的 `logs/service.out.log`，不是 `logs/ai-memory-mcp.log`；只看一个文件会误判“没有请求”。
+7. **hook 是单点故障**：客户端配置路径变化会导致 hook 静默失效；`instructions` 通道是兜底。
+
+## 排查手册
+
+| 现象 | 先查 | 常见原因 |
+|---|---|---|
+| 记忆记录明显变少 | `grep " ok=" logs/service.out.log` 按小时统计 | 客户端没调用或 hook 失效 |
+| 新会话没有注入 | `tail ~/.ai-memory-hook/hook.log` | 没重启客户端；或配置里 hook 被覆盖 |
+| 注入了但内容不对 | trace 里看 `cwd=` 和 `project=` | project 解析错，回落到版本号目录 |
+| 收尾没抽到事实 | `hook.log` 里 `facts=` | transcript 太短 / 字段名不认 / 超时 |
+| `ai-memory health` 连不上 | `config.json` 的 url 和 ca | 服务端没起；或证书换了 pin 不匹配 |
+
+## 边界
+
+- 不做 `UserPromptSubmit` 每轮检索；默认不注册，`--events UserPromptSubmit` 才装。
+- 不把原始 transcript 入库，只入抽出来的事实。
+- 不保证所有客户端都支持 hook，不支持的靠 `instructions` 通道兜底。
+- hook 不做重活，抽取都在服务端。
+
+## 相关文档
+
+- [Linux 集成方案](client-integration-linux.md)
+- [CLI 使用说明](cli.md)
+- [运维手册](../operations/operations.md)
+- [使用指南](usage.md)

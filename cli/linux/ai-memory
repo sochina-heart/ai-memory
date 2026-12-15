@@ -1,0 +1,21 @@
+#!/usr/bin/env sh
+# ai-memory CLI launcher for Linux / Git Bash. Resolves cli/ai-memory.py from this file's location.
+# -S skips site init (~180ms faster). ai-memory.py is stdlib-only: if a third-party
+# import is ever added, remove -S or add site-packages to sys.path explicitly.
+set -eu
+SELF=$0
+# 软链到 PATH 时 $0 是链接路径；跟到真实文件才能反推 cli/ai-memory.py。
+if command -v readlink >/dev/null 2>&1 && [ -L "$SELF" ]; then
+  SELF=$(readlink -f "$SELF")
+fi
+CLI_DIR=$(CDPATH= cd -- "$(dirname -- "$SELF")/.." && pwd)
+if [ -n "${AI_MEMORY_PY:-}" ]; then
+  PY=$AI_MEMORY_PY
+elif [ -x /c/data/mise/installs/python/latest/python.exe ]; then
+  PY=/c/data/mise/installs/python/latest/python.exe
+elif command -v python3 >/dev/null 2>&1; then
+  PY=python3
+else
+  PY=python
+fi
+exec "$PY" -S -X utf8 "$CLI_DIR/ai-memory.py" "$@"
