@@ -47,6 +47,7 @@ memory_brief（开场）
 | `memory_backup` | 把记忆正文（`memories.json`）打成归档；投影启用时额外带 `graph.json`（2026-12-13 起投影退役，实际不再有）；若仍有旧 `history.db` 会顺带打进包，服务已不再读写它。滚动不占写锁，中途新写入的点可能缺席这一份。配了 FTP、S3 或 WebDAV 时按片上传，中断可以续传 |
 | `memory_restore` | 一键回退到一份归档，记忆（以及包里若有的 `graph.json`）一起回放。本地没有文件时从远端分片下载，未完成的下载可以续传 |
 | `memory_export` | 把当前集合导成文件（id + payload，不含向量），只写 `data/exports/` 下的文件名。换集合或换模型前留一份 |
+| `memory_export_markdown` | 把一个读范围（项目、绑定的组、显式 `group`、以及 `include_global` 时的全局）写成按类别分组的 Markdown，附出处和失效时间。凭证正文写成 `[REDACTED]`。不替代 `memory_export` |
 | `memory_group_bind` / `memory_group_unbind` / `memory_group_list` | 把项目绑到一个组 slug。检索会带上项目、这个组，以及 `include_global` 时的全局。只传 `group`、不传 `project` 的写入落在组范围。项目写入仍落在项目上 |
 | `memory_health_report` | 巡检建议：冷记忆、已过期、没有 project 的全局记忆、像凭证但没有 `secret_ref`、没有 episode 的蒸馏事实。只列 id，不改写。`refresh=false` 读上一份。间隔在定时任务页的「记忆巡检」里改，默认 86400 秒，范围 3600–31622400。进程启动后先等一个间隔 |
 | `memory_import` | 把 `data/exports/` 里的 `memory_export` 文件导回当前集合。先批量重算向量，再在写锁里 upsert；锁忙返回 busy。集合不存在会自动建。gzip 压缩后或展开后超过 32 MiB 会拒绝 |

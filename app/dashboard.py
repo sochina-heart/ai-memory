@@ -53,6 +53,7 @@ from app.ai_memory_write import (
 )
 from app.config_test import probe
 from app.health_report import memory_health_report
+from app.markdown_export import memory_export_markdown
 from app.scope_groups import memory_group_bind, memory_group_list, memory_group_unbind
 from app.secret_store import (
     SecretError,
@@ -173,6 +174,7 @@ _WRITE_KEYS = frozenset(
         "workflow_review",
         "protected",
         "group",
+        "invalid",
         "verdict",
         "target",
         "name",
@@ -239,6 +241,12 @@ _CORE_SET: dict[str, Field] = {
 _CORE_RESTORE: dict[str, Field] = {"memory_id": (str, True), "project": (str, False)}
 _RESTORE: dict[str, Field] = {"name": (str, False)}
 _EXPORT: dict[str, Field] = {"path": (str, False)}
+_EXPORT_MD: dict[str, Field] = {
+    "path": (str, False),
+    "project": (str, False),
+    "group": (str, False),
+    "include_global": (bool, False),
+}
 _GROUP_BIND: dict[str, Field] = {"project": (str, True), "group": (str, True)}
 _GROUP_UNBIND: dict[str, Field] = {"project": (str, True)}
 _HEALTH_REPORT: dict[str, Field] = {"refresh": (bool, False)}
@@ -258,6 +266,7 @@ _TOOLS: dict[str, tuple[Tool, dict[str, Field]]] = {
     "memory_backup": (memory_backup, {}),
     "memory_restore": (memory_restore, _RESTORE),
     "memory_export": (memory_export, _EXPORT),
+    "memory_export_markdown": (memory_export_markdown, _EXPORT_MD),
     "memory_group_bind": (memory_group_bind, _GROUP_BIND),
     "memory_group_unbind": (memory_group_unbind, _GROUP_UNBIND),
     "memory_health_report": (memory_health_report, _HEALTH_REPORT),

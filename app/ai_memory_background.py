@@ -4184,10 +4184,21 @@ def _exports_root() -> Path:
     return directory
 
 
-def _confine_export_path(path: str | None) -> tuple[Path | None, str | None]:
-    """Accept only a relative file name under data/exports. Absolute paths and `..` are refused."""
+def _confine_export_path(
+    path: str | None,
+    *,
+    suffix: str | None = None,
+    default_name: str | None = None,
+) -> tuple[Path | None, str | None]:
+    """Accept only a relative file name under data/exports. Absolute paths and `..` are refused.
+
+    `suffix` limits an explicit name (Markdown passes `.md`). The gzip export
+    leaves it unset. `default_name` replaces the gzip default when path is blank.
+    """
     root = _exports_root()
     if path is None or not str(path).strip():
+        if default_name:
+            return root / default_name, None
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         return root / f"{rt.COLLECTION}-{stamp}.json.gz", None
     raw = str(path).strip()
@@ -4196,6 +4207,8 @@ def _confine_export_path(path: str | None) -> tuple[Path | None, str | None]:
     candidate = Path(raw).expanduser()
     if candidate.is_absolute() or ".." in candidate.parts:
         return None, "path must stay inside data/exports"
+    if suffix and candidate.suffix.lower() != suffix.lower():
+        return None, f"path must end with {suffix}"
     resolved = (root / candidate).resolve()
     try:
         resolved.relative_to(root)
