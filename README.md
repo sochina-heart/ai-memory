@@ -143,6 +143,7 @@ uv run pytest
 - [常见记忆做法对照](docs/design/memory-approaches.md)
 - [评测记录](docs/testing/eval-history.md)
 - [设计取舍与未决问题](docs/design/open-questions.md)
+- [可以拆成扩展的计算](docs/design/native-extensions.md)
 
 ## 许可证
 

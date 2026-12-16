@@ -199,6 +199,7 @@ for before/after comparison, not as an external quality score.** Records are in
 - [Comparison of common memory approaches](docs/design/memory-approaches.md)
 - [Evaluation records](docs/testing/eval-history.md)
 - [Design trade-offs and open questions](docs/design/open-questions.md)
+- [Computations that can move into an extension](docs/design/native-extensions.md)
 
 ## License
 
