@@ -125,8 +125,8 @@ The sidebar has nine entries in four groups:
 
 - **Operations**: overview, request records (filter by date / tool / result, paginated failure details).
 - **Memory and retrieval**: memory management (list / three core slots / memory health), review
-  (pending queue / archived / skill drafts), retrieval and graph (smart search / knowledge graph).
-- **History and maintenance**: data maintenance (backup and restore / project migration and purge).
+  (pending queue / merge candidates / archived / skill drafts), retrieval and graph (smart search / knowledge graph / evolution timeline).
+- **History and maintenance**: data maintenance (backup and restore / project migration and purge / retention).
 - **Service configuration**: models and storage (models, vectors, Graphiti, object storage, cache,
   queues), document parsing (config / records), system settings (encryption, dictionaries,
   scheduled tasks, app config).
