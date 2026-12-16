@@ -4,6 +4,29 @@ import { Button } from './ui/Button.tsx'
 import { Tag } from './ui/Tag.tsx'
 import type { MemoryItem } from '../types.ts'
 
+function formatFactor(value: number | null | undefined): string | null {
+  if (value === null || value === undefined || Number.isNaN(value)) return null
+  const text = String(Math.round(value * 1_000_000) / 1_000_000)
+  return text
+}
+
+function explainLine(row: MemoryItem): string | null {
+  const box = row.explain
+  if (!box) return null
+  const parts = [
+    `向量 ${formatFactor(box.dense) ?? '0'}`,
+    `关键词 ${formatFactor(box.bm25) ?? '0'}`,
+    `实体 ${formatFactor(box.graph) ?? '0'}`,
+    box.rrf == null ? null : `融合 ${formatFactor(box.rrf)}`,
+    box.access_factor == null ? null : `访问 ${formatFactor(box.access_factor)}`,
+    box.quality_factor == null ? null : `质量 ${formatFactor(box.quality_factor)}`,
+    box.cite_factor == null ? null : `引用 ${formatFactor(box.cite_factor)}`,
+    box.score == null ? null : `得分 ${formatFactor(box.score)}`,
+    row.reason ? `原因 ${row.reason}` : null,
+  ]
+  return parts.filter((part) => part).join(' · ')
+}
+
 export function MemoryTable({
   rows,
   empty,
@@ -39,7 +62,9 @@ export function MemoryTable({
               </td>
             </tr>
           ) : (
-            rows.map((row, index) => (
+            rows.map((row, index) => {
+              const why = explainLine(row)
+              return (
               <tr key={row.id || index} onClick={() => row.id && onOpen(row.id)}>
                 <td>
                   <HoverText className="clip" text={row.memory}>
@@ -48,6 +73,7 @@ export function MemoryTable({
                   {row.sources && row.sources.length > 0 ? (
                     <div className="help">{row.sources.join(' + ')}</div>
                   ) : null}
+                  {why ? <div className="help explain-line">{why}</div> : null}
                 </td>
                 <td title={row.category || undefined}>
                   {row.category ? <Tag tone="primary">{row.category}</Tag> : '—'}
@@ -84,7 +110,8 @@ export function MemoryTable({
                   </Button>
                 </td>
               </tr>
-            ))
+              )
+            })
           )}
         </tbody>
       </table>

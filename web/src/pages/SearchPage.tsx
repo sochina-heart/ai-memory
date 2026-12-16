@@ -20,12 +20,49 @@ import {
   SCOPE_ONLY,
   SLOT_LABELS,
   SLOTS,
+  TRIAL_KNOBS,
 } from '../constants.ts'
 import { useDraftParam } from '../draft.ts'
 import { codePointLength, isDay, isMemoryCold, isMemoryPrivate } from '../format.ts'
 import { readEnum, readFlag, useRoute } from '../route.tsx'
 import { useSession } from '../session.tsx'
-import type { MemoryItem, SearchResponse } from '../types.ts'
+import type { MemoryItem, SearchExplain, SearchResponse } from '../types.ts'
+
+type PageView = 'search' | 'brief' | 'trial'
+
+function pageView(params: URLSearchParams): PageView {
+  const raw = params.get('view')
+  if (raw === 'brief' || raw === 'trial') return raw
+  return 'search'
+}
+
+function parseKnob(text: string, knob: (typeof TRIAL_KNOBS)[number]): { value?: number; error?: string } {
+  const raw = text.trim()
+  if (!raw) return {}
+  const pattern = knob.integer ? /^\d+$/ : /^\d+(\.\d+)?$/
+  if (!pattern.test(raw)) {
+    return {
+      error: knob.integer
+        ? `${knob.label} 需要是 ${knob.low} 到 ${knob.high} 的整数`
+        : `${knob.label} 需要是 ${knob.low} 到 ${knob.high} 的数`,
+    }
+  }
+  const value = Number(raw)
+  if (value < knob.low || value > knob.high) {
+    return { error: `${knob.label} 需要在 ${knob.low} 到 ${knob.high} 之间` }
+  }
+  return { value }
+}
+
+function parsedKnobs(params: URLSearchParams): { body: Record<string, number>; error: string | null } {
+  const body: Record<string, number> = {}
+  for (const knob of TRIAL_KNOBS) {
+    const parsed = parseKnob(params.get(knob.key) ?? '', knob)
+    if (parsed.error) return { body: {}, error: parsed.error }
+    if (parsed.value !== undefined) body[knob.key] = parsed.value
+  }
+  return { body, error: null }
+}
 
 function limitIn(params: URLSearchParams): number {
   const raw = params.get('limit')
@@ -78,7 +115,9 @@ export function SearchPage() {
   const [defaultLoading, setDefaultLoading] = useState(false)
   const [defaultError, setDefaultError] = useState<string | null>(null)
 
-  const view = params.get('view') === 'brief' ? 'brief' : 'search'
+  const view = pageView(params)
+  const knobParse = view === 'trial' ? parsedKnobs(params) : { body: {}, error: null }
+  const trialKey = view === 'trial' && !knobParse.error ? JSON.stringify(knobParse.body) : ''
   const category = params.get('category') ?? ''
   const asOf = params.get('as_of') ?? ''
   const mode = readEnum(params, 'mode', MODES, 'hybrid')
@@ -89,9 +128,9 @@ export function SearchPage() {
   const categoryInvalid = Boolean(category) && !CATEGORIES.some((item) => item === category)
   const asOfInvalid = Boolean(asOf) && !isDay(asOf)
   const scopeBlocked = !includeGlobal && !project.trim()
-  const waitingQuery = view === 'search' && !urlQuery.trim()
-  // 没有查询时直接拉简报高分记忆，不再空等。
-  const fallback = waitingQuery
+  const waitingQuery = (view === 'search' || view === 'trial') && !urlQuery.trim()
+  // 没有查询时直接拉简报高分记忆。试调必须有查询，才能解释命中或拒答。
+  const fallback = view === 'search' && waitingQuery
 
   useEffect(() => {
     if (scopeBlocked) {
@@ -108,7 +147,14 @@ export function SearchPage() {
       setLoading(false)
       return
     }
-    if (view === 'search' && (waitingQuery || tooLong)) {
+    if (knobParse.error) {
+      setBlocked(`${knobParse.error}。这次没有发请求。`)
+      setData(null)
+      setError(null)
+      setLoading(false)
+      return
+    }
+    if ((view === 'search' || view === 'trial') && (waitingQuery || tooLong)) {
       setBlocked(null)
       setError(null)
       setLoading(false)
@@ -139,6 +185,7 @@ export function SearchPage() {
             ...(project.trim() ? { project: project.trim() } : {}),
             ...(category ? { category } : {}),
             ...(asOf ? { as_of: asOf } : {}),
+            ...(view === 'trial' ? { explain: true, ...knobParse.body } : {}),
           }
     searchDashboard(body, token, controller.signal)
       .then((next) => {
@@ -169,6 +216,8 @@ export function SearchPage() {
     category,
     asOf,
     mode,
+    view === 'trial' ? trialKey : '',
+    knobParse.error,
     limit,
     offset,
     token,
@@ -240,7 +289,7 @@ export function SearchPage() {
   const rows = isMemoryList ? memories : tooLong ? [] : results
   // 「只看冷藏/私密」服务端没有对应参数，只能按当前页数据筛，不影响 total 与翻页。
   // 简报和默认数据不认冷藏/私密开关，这两条路径不筛。
-  const onlyActive = view === 'search' && !fallback
+  const onlyActive = view !== 'brief' && !fallback
   const visibleRows =
     onlyActive && only === 'cold'
       ? rows.filter((row) => isMemoryCold(row))
@@ -286,34 +335,29 @@ export function SearchPage() {
         }
       />
     ) : null
-  const empty =
-    tooLong
-      ? `查询超过 ${QUERY_MAX} 字（当前 ${codePointLength(queryDraft.trim())}）。已拦住，没有发请求。`
-      : blocked
-        ? blocked
-        : fallback
-          ? defaultLoading
-            ? '正在准备默认记忆…'
-            : defaultError
-              ? '默认记忆接口不可用。输入查询可改为检索。'
-              : memories.length === 0
-                  ? '简报没有返回可列出的记忆。输入查询可改为检索。'
-                  : ''
-          : waitingQuery
-            ? '输入查询后开始检索。'
-            : loading
-              ? '正在读取…'
-              : error
-                ? '没有可显示的记录。'
-                : view === 'brief'
-                  ? '简报不包含私密记忆。这里没有可列出的其他记忆。'
-                  : rows.length > 0 && visibleRows.length === 0
-                    ? only === 'cold'
-                      ? '本页没有冷藏记忆。只看冷藏按当前页筛，翻页可能还有。'
-                      : '本页没有私密记忆。只看私密按当前页筛，翻页可能还有。'
-                    : !includePrivate || !includeCold || Boolean(category || asOf || project || !includeGlobal)
-                      ? '这次没有命中。私密和冷藏默认不返回，可在「范围」里选「冷藏」「私密」或「全部包含」。'
-                      : '没有记录。'
+  const empty = searchEmpty({
+    tooLong,
+    queryDraft,
+    blocked,
+    fallback,
+    defaultLoading,
+    defaultError,
+    memoriesLength: memories.length,
+    note,
+    waitingQuery,
+    view,
+    loading,
+    error,
+    rowsLength: rows.length,
+    visibleLength: visibleRows.length,
+    only,
+    includePrivate,
+    includeCold,
+    category,
+    asOf,
+    project,
+    includeGlobal,
+  })
 
   const relatedBlock =
     related && related.length > 0 ? (
@@ -325,16 +369,19 @@ export function SearchPage() {
 
   return (
     <div className="page wide">
-      <div className="segmented" role="group" aria-label="检索或简报">
+      <div className="segmented" role="group" aria-label="检索、简报或试调">
         <button type="button" aria-pressed={view === 'search'} onClick={() => setQuery({ view: null, offset: null })}>
           检索
         </button>
         <button type="button" aria-pressed={view === 'brief'} onClick={() => setQuery({ view: 'brief', offset: null })}>
           简报
         </button>
+        <button type="button" aria-pressed={view === 'trial'} onClick={() => setQuery({ view: 'trial', offset: null })}>
+          试调
+        </button>
       </div>
-      <section className={view === 'search' ? 'fields fields-search' : 'fields'}>
-        {view === 'search' ? (
+      <section className={view === 'brief' ? 'fields' : 'fields fields-search'}>
+        {view !== 'brief' ? (
           <label className="grow">
             查询
             <input
@@ -354,7 +401,7 @@ export function SearchPage() {
             onFlush={flushProject}
           />
         </label>
-        {view === 'search' ? (
+        {view !== 'brief' ? (
           <label className="field-category">
             类别
             <Select
@@ -368,7 +415,7 @@ export function SearchPage() {
             />
           </label>
         ) : null}
-        {view === 'search' ? (
+        {view !== 'brief' ? (
           <label className="field-mode">
             模式
             <Select
@@ -382,7 +429,7 @@ export function SearchPage() {
         {pager ? null : (
           <PageSizeSelect
             value={limit}
-            label={view === 'search' ? '条数' : '每页'}
+            label={view === 'brief' ? '每页' : '条数'}
             onChange={(size) =>
               setQuery({ limit: size === PAGE_SIZE_DEFAULT ? null : String(size), offset: null })
             }
@@ -412,13 +459,15 @@ export function SearchPage() {
           {loadingNow ? '读取中' : '刷新'}
         </Button>
       </section>
+      {view === 'trial' ? <TrialFields setQuery={setQuery} params={params} /> : null}
       {tooLong ? (
         <Banner tone="bad" text={`查询超过 ${QUERY_MAX} 字（当前 ${codePointLength(queryDraft.trim())}）。已拦住，没有发请求。`} />
       ) : null}
       {blocked ? <Banner text={blocked} /> : null}
       {errorNow && !tooLong ? <Banner tone="bad" text={errorNow} /> : null}
       {notice ? <Banner text={notice} /> : null}
-      {data && view === 'search' && !fallback ? (
+      {data && view === 'trial' && !fallback ? <TrialExplain data={data} onOpen={(id) => setQuery({ id })} /> : null}
+      {data && view !== 'brief' && !fallback ? (
         <p className="help">
           命中模式 {data.mode ?? '—'}
           {note ? ` · note ${note}${NOTE_LABELS[note] ? `（${NOTE_LABELS[note]}）` : ''}` : ''}
@@ -444,6 +493,161 @@ export function SearchPage() {
         }}
       />
     </div>
+  )
+}
+
+function searchEmpty(input: {
+  tooLong: boolean
+  queryDraft: string
+  blocked: string | null
+  fallback: boolean
+  defaultLoading: boolean
+  defaultError: string | null
+  memoriesLength: number
+  note: string | undefined
+  waitingQuery: boolean
+  view: PageView
+  loading: boolean
+  error: string | null
+  rowsLength: number
+  visibleLength: number
+  only: string
+  includePrivate: boolean
+  includeCold: boolean
+  category: string
+  asOf: string
+  project: string
+  includeGlobal: boolean
+}): string {
+  if (input.tooLong) {
+    return `查询超过 ${QUERY_MAX} 字（当前 ${codePointLength(input.queryDraft.trim())}）。已拦住，没有发请求。`
+  }
+  if (input.blocked) return input.blocked
+  if (input.fallback) {
+    if (input.defaultLoading) return '正在准备默认记忆…'
+    if (input.defaultError) return '默认记忆接口不可用。输入查询可改为检索。'
+    if (input.memoriesLength === 0) return '简报没有返回可列出的记忆。输入查询可改为检索。'
+    return ''
+  }
+  if (input.note === 'no_relevant_match') return '本页最高原始余弦低于弃答门槛，结果已清空。'
+  if (input.waitingQuery) return input.view === 'trial' ? '输入查询后开始试调。' : '输入查询后开始检索。'
+  if (input.loading) return '正在读取…'
+  if (input.error) return '没有可显示的记录。'
+  if (input.view === 'brief') return '简报不包含私密记忆。这里没有可列出的其他记忆。'
+  if (input.rowsLength > 0 && input.visibleLength === 0) {
+    return input.only === 'cold'
+      ? '本页没有冷藏记忆。只看冷藏按当前页筛，翻页可能还有。'
+      : '本页没有私密记忆。只看私密按当前页筛，翻页可能还有。'
+  }
+  if (!input.includePrivate || !input.includeCold || Boolean(input.category || input.asOf || input.project || !input.includeGlobal)) {
+    return '这次没有命中。私密和冷藏默认不返回，可在「范围」里选「冷藏」「私密」或「全部包含」。'
+  }
+  return '没有记录。'
+}
+
+function formatFactor(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return '—'
+  return String(Math.round(value * 1_000_000) / 1_000_000)
+}
+
+function TrialFields({
+  params,
+  setQuery,
+}: {
+  params: URLSearchParams
+  setQuery: (patch: Record<string, string | null>) => void
+}) {
+  const commitKnob = useCallback(
+    (key: string, next: string) => {
+      setQuery({ [key]: next.trim() || null })
+    },
+    [setQuery],
+  )
+  return (
+    <section className="fields fields-trial">
+      <p className="help trial-note">留空用线上配置。填了的数只覆盖这一次检索，不写回配置。</p>
+      {TRIAL_KNOBS.map((knob) => (
+        <TrialField
+          key={knob.key}
+          name={knob.key}
+          label={knob.label}
+          value={params.get(knob.key) ?? ''}
+          commitKnob={commitKnob}
+        />
+      ))}
+    </section>
+  )
+}
+
+function TrialField({
+  name,
+  label,
+  value,
+  commitKnob,
+}: {
+  name: string
+  label: string
+  value: string
+  commitKnob: (key: string, next: string) => void
+}) {
+  const commit = useCallback((next: string) => commitKnob(name, next), [commitKnob, name])
+  const [draft, setDraft, flush] = useDraftParam(value, commit)
+  return (
+    <label>
+      {label}
+      <input
+        type="text"
+        inputMode="decimal"
+        placeholder="线上"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => flush()}
+      />
+    </label>
+  )
+}
+
+function TrialExplain({ data, onOpen }: { data: SearchResponse; onOpen: (id: string) => void }) {
+  const box: SearchExplain | undefined = data.explain
+  if (!box) return <p className="help">这次响应没有 explain。确认服务已接受 explain。</p>
+  const weights = box.weights ?? {}
+  const abstain = box.abstain
+  const rejected = data.note === 'no_relevant_match' || abstain?.reason === 'no_relevant_match'
+  const dropped = box.mmr_dropped ?? []
+  return (
+    <section className="card explain-panel">
+      <h2>这次为什么是这些结果</h2>
+      <p className="help">{box.trial ? '本次用了页面上的旋钮，没有写回配置。' : '本次用的是线上旋钮。'}</p>
+      <p className="help">
+        k {formatFactor(weights.rrf_k)} · 向量 {formatFactor(weights.dense)} · 关键词 {formatFactor(weights.bm25)} ·
+        实体 {formatFactor(weights.graph)} · MMR λ {formatFactor(weights.mmr_lambda)} · 弃答门槛{' '}
+        {formatFactor(weights.abstain_cosine_min)}
+      </p>
+      {abstain ? (
+        <p className="help">
+          本页最高原始余弦 {formatFactor(abstain.page_best)}，门槛 {formatFactor(abstain.floor)}
+          {rejected ? '。低于门槛，note 为 no_relevant_match，结果已清空。' : '。没有因弃答清空。'}
+        </p>
+      ) : null}
+      {data.note && data.note !== 'no_relevant_match' ? (
+        <p className="help">
+          note {data.note}
+          {NOTE_LABELS[data.note] ? `（${NOTE_LABELS[data.note]}）` : ''}
+        </p>
+      ) : null}
+      {dropped.length > 0 ? (
+        <p className="help">
+          MMR 没放进本页：
+          {dropped.map((id) => (
+            <button key={id} type="button" className="linkish" onClick={() => onOpen(id)}>
+              {id}
+            </button>
+          ))}
+        </p>
+      ) : (
+        <p className="help">MMR 没有丢掉本页之外的候选。</p>
+      )}
+    </section>
   )
 }
 

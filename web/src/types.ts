@@ -84,6 +84,38 @@ export type MemoryItem = {
   slot?: string | null
   active?: boolean
   sources?: string[]
+  reason?: string | null
+  explain?: HitExplain
+}
+
+export type HitExplain = {
+  dense?: number
+  bm25?: number
+  graph?: number
+  rrf?: number | null
+  access_factor?: number | null
+  quality_factor?: number | null
+  cite_factor?: number | null
+  layer?: number | null
+  score?: number | null
+}
+
+export type SearchExplain = {
+  trial?: boolean
+  weights?: {
+    rrf_k?: number
+    dense?: number
+    bm25?: number
+    graph?: number
+    mmr_lambda?: number
+    abstain_cosine_min?: number
+  }
+  abstain?: {
+    floor?: number
+    page_best?: number | null
+    reason?: string | null
+  }
+  mmr_dropped?: string[]
 }
 
 export type MemoryList = {
@@ -189,6 +221,7 @@ export type SearchResponse = {
   core?: MemoryItem[]
   memories?: MemoryItem[]
   category?: string
+  explain?: SearchExplain
 }
 
 export type CoreView = {

@@ -759,6 +759,53 @@ td .row-actions {
   grid-area: 2 / 10 / 3 / 13;
 }
 
+.fields-trial {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px 12px;
+  max-width: 56rem;
+}
+
+.fields-trial .trial-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.fields-trial > label {
+  display: grid;
+  min-width: 0;
+}
+
+.fields-trial > label > input {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .fields-trial {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.explain-panel h2 {
+  margin-bottom: 0.35rem;
+}
+
+.explain-line {
+  white-space: normal;
+}
+
+.linkish {
+  margin-right: 0.6rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
 /* 控件吃掉格子剩余宽度：原生输入直接拉满；下拉和项目框各包了一层容器，要一起放宽 */
 .fields-search > label > input:not([type='checkbox']),
 .fields-search > label > select,

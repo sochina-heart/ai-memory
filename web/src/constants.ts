@@ -50,7 +50,20 @@ export const NOTE_LABELS: Record<string, string> = {
   category_no_match: '这个类别下没有命中',
   dense_unavailable: '向量检索不可用',
   dense_postfilter_expanded: '扩大向量候选后才有命中',
+  no_relevant_match: '本页最高原始余弦低于弃答门槛，结果被清空',
+  graph_unavailable: '图通道这次没读到',
 }
+
+export const TRIAL_KNOBS = [
+  { key: 'rrf_k', label: 'RRF k', low: 1, high: 1000, integer: true },
+  { key: 'rrf_w_dense', label: '向量权重', low: 0, high: 10, integer: false },
+  { key: 'rrf_w_bm25', label: '关键词权重', low: 0, high: 10, integer: false },
+  { key: 'rrf_w_entity', label: '实体权重', low: 0, high: 10, integer: false },
+  { key: 'mmr_lambda', label: 'MMR λ', low: 0, high: 1, integer: false },
+  { key: 'abstain_cosine_min', label: '弃答门槛', low: 0, high: 1, integer: false },
+] as const
+
+export type TrialKnobKey = (typeof TRIAL_KNOBS)[number]['key']
 
 export const QUERY_MAX = 2000
 export const TEXT_MAX = 4000
