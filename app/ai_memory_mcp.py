@@ -371,6 +371,11 @@ def main() -> None:
         )
     if rt.AUDIT_WEBHOOK is not None:
         rt.logger.info("activity audit webhook -> %s", rt.AUDIT_WEBHOOK.display_url)
+    from app import metrics
+
+    alert_target = metrics.start()
+    if alert_target:
+        rt.logger.info("alert webhook -> %s", alert_target)
     # Warm BM25 / embed after background workers start; never block listen.
     threading.Thread(target=bg._warmup_retrieval, name="ai-memory-warmup", daemon=True).start()
     _serve(host, port, use_tls=use_tls, tls_cert=tls_cert, tls_key=tls_key)

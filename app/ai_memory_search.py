@@ -42,7 +42,7 @@ def _finish_search(
     """Log an empty or weak search, then the activity row. The log cannot fail the call."""
     project = payload.get("project")
     if rt.QUIET_READ.get():
-        return rt._finish(payload, started, label)
+        return _measured_search(payload, started, label)
     try:
         gap_log.observe(
             rt.BACKUP_HISTORY_DB,
@@ -56,7 +56,23 @@ def _finish_search(
         )
     except Exception:
         rt.logger.debug("search gap log failed", exc_info=True)
-    return rt._finish(payload, started, label)
+    return _measured_search(payload, started, label)
+
+
+def _measured_search(payload: dict[str, Any], started: float, label: str) -> dict[str, Any]:
+    finished = rt._finish(payload, started, label)
+    try:
+        from app import metrics
+
+        elapsed = finished.get("elapsed_ms")
+        metrics.record_search(
+            float(elapsed) if isinstance(elapsed, (int, float)) else 0.0,
+            note=str(finished.get("note") or ""),
+            ok=bool(finished.get("ok")),
+        )
+    except Exception:
+        rt.logger.debug("search metrics failed", exc_info=True)
+    return finished
 
 
 def _memory_text(item: Mapping[str, Any]) -> str:

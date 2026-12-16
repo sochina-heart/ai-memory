@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app import ai_memory_runtime as rt
+from app import graph_circuit
 from app.relink import neo4j_host
 
 _GROUP_ID = re.compile(r"[^A-Za-z0-9_-]+")
@@ -280,11 +281,13 @@ class _GraphitiClient:
             names = self._call(self._memory_ids(user_ids, text, limit), _SEARCH_TIMEOUT_S)
         except Exception:
             rt.logger.warning("graphiti search failed", exc_info=True)
+            graph_circuit.search.fail()
             if slot is not None:
                 slot[key] = ([], False)
             return [], False
         if not isinstance(names, list):
             names = []
+        graph_circuit.search.ok()
         if slot is not None:
             slot[key] = (names, True)
         return _pick(names, seeds, limit), True

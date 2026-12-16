@@ -22,7 +22,7 @@ Receive = Callable[[], Awaitable[Message]]
 Send = Callable[[Message], Awaitable[None]]
 ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
-RESERVED_PREFIXES = ("/mcp", "/activity", "/dashboard", "/healthz", "/health")
+RESERVED_PREFIXES = ("/mcp", "/activity", "/dashboard", "/metrics", "/healthz", "/health")
 IMMUTABLE_PREFIX = "/assets/"
 
 

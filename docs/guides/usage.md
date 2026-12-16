@@ -169,6 +169,8 @@ distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决
 
 brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有对应项，所以不写 `reason`。`core` 写 `core_pinned`。交互式调用时 `limit` 不要超过 10；search 的硬上限仍是 20，brief 仍是 30。`docs/design/performance.md` 里 limit 12 以内耗时基本持平，20 会到约 62ms。
 
+`GET /metrics` 用 Prometheus 文本给出检索耗时、拒答次数、队列深度、备份失败和图库熔断。设了访问令牌就要带 Bearer。告警 webhook 和抓取方式见 [operations.md](../operations/operations.md)。
+
 仪表盘「检索与图谱」里的「试调」走同一条 `POST /dashboard/search`，并带 `explain: true`。留空的旋钮用线上值；填了的 `rrf_k`、`rrf_w_dense`、`rrf_w_bm25`、`rrf_w_entity`、`mmr_lambda`、`abstain_cosine_min` 只覆盖这一次，不写回配置。响应里的 `explain.weights` 是这次生效的数，`explain.abstain.reason` 为 `no_relevant_match` 时本页被清空。每条命中的 `explain` 给出向量、关键词、实体三路贡献，以及访问、质量、引用因子。`explain.mmr_dropped` 是 MMR 没放进本页的 id。普通「检索」和「简报」不带这些旋钮。
 
 `GET /dashboard/timeline` 按项目列出版本链，旧版本和已失效的行留在链上，私密记忆不出现。`as_of` 只改变每一版在那天是否 `active`，不改变链的成员。`entity` 是正文子串，大小写不敏感，链上任一版匹配就保留整条链。一次最多扫描 2000 条，超出时 `truncated` 为 true。仪表盘「演化时间线」用滑块写这个 `as_of`。

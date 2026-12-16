@@ -206,6 +206,22 @@ def held_ids(path: Path) -> frozenset[str]:
     return found
 
 
+def pending_count(path: Path) -> int | None:
+    """Pending review rows. None when the database cannot be read."""
+    try:
+        connection = audit_log.connect(path)
+        try:
+            row = connection.execute(
+                "SELECT COUNT(*) FROM review_item WHERE status = 'pending'"
+            ).fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error, OSError:
+        logger.warning("review queue depth failed", exc_info=True)
+        return None
+    return int(row[0]) if row is not None else 0
+
+
 def listing(
     path: Path,
     *,

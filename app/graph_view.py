@@ -7,6 +7,7 @@ dashboard route cannot be used to run arbitrary Cypher.
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from typing import Any
@@ -14,7 +15,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app import secret_store
+from app import graph_circuit, secret_store
+
+logger = logging.getLogger("ai-memory-mcp")
 
 QUERY = (
     "MATCH (s:Entity)-[r:RELATES_TO]->(t:Entity) "
@@ -68,6 +71,12 @@ def run_statements(statements: list[dict[str, Any]]) -> dict[str, Any]:
             "error": "graph_not_configured",
             "note": "没有配置 Graphiti 图库连接（AI_MEMORY_GRAPHITI_URI / 密码）",
         }
+    if graph_circuit.http.open():
+        return {
+            "ok": False,
+            "error": "graph_circuit_open",
+            "note": "图库连续失败，熔断窗口内不再请求",
+        }
     base, user, password, database = target
     payload = {"statements": statements}
     try:
@@ -78,6 +87,8 @@ def run_statements(statements: list[dict[str, Any]]) -> dict[str, Any]:
                 auth=(user, password),
             )
     except httpx.TransportError, httpx.TimeoutException:
+        if graph_circuit.http.fail():
+            logger.warning("graphiti http circuit open for 30s")
         return {
             "ok": False,
             "error": "graph_unreachable",
@@ -85,6 +96,9 @@ def run_statements(statements: list[dict[str, Any]]) -> dict[str, Any]:
         }
     if response.status_code == 401:
         return {"ok": False, "error": "graph_unauthorized", "note": "图库认证失败"}
+    if response.status_code >= 500:
+        if graph_circuit.http.fail():
+            logger.warning("graphiti http circuit open for 30s")
     if response.status_code >= 400:
         return {
             "ok": False,
@@ -96,6 +110,7 @@ def run_statements(statements: list[dict[str, Any]]) -> dict[str, Any]:
     if errors:
         detail = "; ".join(str(item.get("message") or item.get("code")) for item in errors[:3])
         return {"ok": False, "error": "graph_query_failed", "note": detail[:300]}
+    graph_circuit.http.ok()
     return {"ok": True, "results": data.get("results") or []}
 
 

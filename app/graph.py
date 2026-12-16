@@ -185,6 +185,10 @@ class MemoryGraph:
     def enabled(self) -> bool:
         return bool(self._uri and GraphDatabase is not None)
 
+    def circuit_open(self) -> bool:
+        """True while this projection client is skipping Neo4j calls."""
+        return self._open()
+
     def _open(self) -> bool:
         return time.monotonic() < self._open_until
 

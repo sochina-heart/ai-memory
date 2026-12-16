@@ -187,12 +187,54 @@ curl -sk -X POST https://<memory-host>:8765/mcp \
 - `AI_MEMORY_BACKUP_INTERVAL` 大于 0 时按秒数后台重复，0 表示只在调用 `memory_backup` 时跑；`AI_MEMORY_BACKUP_AT=01:00` 按本地时刻每天跑一次，优先于间隔。距上次成功满 24 小时且 CPU / 内存低于 `AI_MEMORY_BACKUP_MAX_CPU` / `AI_MEMORY_BACKUP_MAX_MEM`（默认各 50%）时提前补跑；满 48 小时不再看负载立刻备份。成功才更新 `data/backup-state.json` 的 `last_ok`，上传失败只留本地归档，15 分钟后重试。
 - 只支持 `AI_MEMORY_VECTOR_STORE=qdrant`，核心记忆版本回退也依赖 Qdrant。
 
+## 指标与告警
+
+`GET /metrics` 返回 Prometheus 文本（`text/plain; version=0.0.4`）。鉴权和 `/dashboard` 相同：设了 `AI_MEMORY_ACCESS_TOKEN` 就要带 `Authorization: Bearer`。计数在进程内，重启从 0 开始。
+
+| 序列 | 含义 |
+|---|---|
+| `ai_memory_search_duration_seconds` | `memory_search` 耗时直方图（秒） |
+| `ai_memory_search_requests_total{result}` | `ok` / `abstain`（`no_relevant_match`）/ `error` |
+| `ai_memory_queue_depth{queue}` | `distill`、`review`（待审）、`graphiti`。读不到该队列时这一条省略 |
+| `ai_memory_backup_failures_total` | 这次进程里没有成功的备份次数 |
+| `ai_memory_graph_circuit_open{graph}` | `graphiti` 或已退役的 `projection` 为 1 时，连续失败窗口开着 |
+
+Graphiti 的 HTTP（图谱页、实体维护）连续 3 次连不上或 5xx 后，30 秒内直接返回 `graph_circuit_open`，不再请求。检索路径上的失败只把同一指标置 1，调用仍会发出。投影库本来就会在窗口内跳过调用。401 和查询错误不计失败。
+
+告警要另设 `AI_MEMORY_ALERT_WEBHOOK_URL`。载荷是 JSON，`type` 为 `alert`，没有记忆正文。`AI_MEMORY_ALERT_WEBHOOK_SECRET` 非空时带 `X-AI-Memory-Signature: sha256=<HMAC-SHA256>`。后台单线程，超时 5 秒，5xx/408/429 最多 3 次。同一告警名默认 900 秒内不重复（`AI_MEMORY_ALERT_COOLDOWN_S`）。
+
+| 告警 | 默认条件 |
+|---|---|
+| `search_slow` | 单次检索 ≥ `AI_MEMORY_ALERT_SEARCH_MS`（5000） |
+| `abstain_rate` | 最近最多 50 次成功检索里，拒答比例 ≥ `AI_MEMORY_ALERT_ABSTAIN_RATIO`（0.5），且样本 ≥ `AI_MEMORY_ALERT_ABSTAIN_MIN`（20） |
+| `queue_backlog` | 任一队列深度 ≥ `AI_MEMORY_ALERT_QUEUE_DEPTH`（100） |
+| `backup_failure` | 一次备份没有成功 |
+| `graph_circuit` | 熔断从关闭变为打开 |
+
+本机 Prometheus 用 Docker，时序数据放在当前用户的 `doc/prometheus`（不要放进仓库）：
+
+```bash
+mkdir -p "$HOME/doc/prometheus"
+# prometheus.yml 里 scrape http://host.docker.internal:8765/metrics
+# 设了 token 时，把 bearer 写进 $HOME/doc/prometheus/token（权限 600），不要提交
+docker run -d --name ai-memory-prometheus \
+  --add-host=host.docker.internal:host-gateway \
+  -p 127.0.0.1:9090:9090 \
+  -v "$HOME/doc/prometheus:/etc/prometheus:ro" \
+  -v "$HOME/doc/prometheus/data:/prometheus" \
+  prom/prometheus:v2.55.1 \
+  --config.file=/etc/prometheus/prometheus.yml \
+  --storage.tsdb.path=/prometheus
+```
+
+配置文件和 token 在挂载的同一目录时，把 `prometheus.yml` 放在目录根，数据放在 `data/`。容器里的进程是 uid 65534，数据目录要给它写：`sudo chown -R 65534:65534 "$HOME/doc/prometheus/data"`。页面是 `http://127.0.0.1:9090`。
+
 ## 安全
 
 - 日志记工具名、状态、条数和耗时，不记记忆正文或密钥。
 - 非 loopback 监听必须有 `AI_MEMORY_ACCESS_TOKEN`，否则拒绝启动；校验用 `hmac.compare_digest`，鉴权在体积限制外层，未授权先 401。
 - 令牌轮换用 `AI_MEMORY_PREVIOUS_TOKEN` 加宽限期（默认 24 小时，可用 `AI_MEMORY_PREVIOUS_TOKEN_UNTIL` 指定 ISO-8601 截止时刻，无时区按 UTC）；新令牌写入前先把旧值放进 `AI_MEMORY_PREVIOUS_TOKEN`，客户端迁完再删掉并重启。
-- `AI_MEMORY_IP_ALLOWLIST` / `AI_MEMORY_IP_DENYLIST` 在最外层拦 HTTP（MCP、`/dashboard/*`、`/activity/api`），黑名单优先，非法 CIDR 拒绝启动；只看 TCP 对端地址，反代场景在反代上做来源限制。
+- `AI_MEMORY_IP_ALLOWLIST` / `AI_MEMORY_IP_DENYLIST` 在最外层拦 HTTP（MCP、`/dashboard/*`、`/activity/api`、`/metrics`），黑名单优先，非法 CIDR 拒绝启动；只看 TCP 对端地址，反代场景在反代上做来源限制。
 - 请求记录可外送 webhook（`AI_MEMORY_AUDIT_WEBHOOK_URL`），载荷与本地 JSONL 同形、不含正文；设 `AI_MEMORY_AUDIT_WEBHOOK_SECRET` 时带 `X-AI-Memory-Signature: sha256=<HMAC-SHA256>`。后台单线程有界队列（256），超时 5 秒，5xx/408/429 最多试 3 次，其他 4xx 不重试；`AI_MEMORY_ACTIVITY=false` 只关本地 JSONL，webhook 仍发。反代 Basic Auth 与 TLS 配置见 [docker.md](../guides/docker.md)。
 - MCP Host / Origin 白名单：未设 `AI_MEMORY_ALLOWED_HOSTS` 时默认只有 `HOST`、`HOST:PORT` 与本机 hostname，不含外部映射地址；对外入口须显式配置 `AI_MEMORY_ALLOWED_HOSTS`。未设 `AI_MEMORY_ALLOWED_ORIGINS` 时按 hosts 生成 `http://…` 与 `https://…`。
 - 请求体默认上限 64 KiB，超限 413；伪造 `Content-Length` 也拦得住。

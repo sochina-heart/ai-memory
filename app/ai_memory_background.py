@@ -3882,6 +3882,13 @@ def _run_backup(reason: str = "manual") -> dict[str, Any]:
         entry["error"] = "internal error"
         raise
     finally:
+        if not entry.get("ok"):
+            try:
+                from app import metrics
+
+                metrics.record_backup_failure()
+            except Exception:
+                rt.logger.debug("backup metrics failed", exc_info=True)
         backup_history.record(
             rt.BACKUP_HISTORY_DB,
             started_at=started_at,

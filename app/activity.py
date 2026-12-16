@@ -756,6 +756,9 @@ class ActivitySite:
         if path == "/dashboard" or path.startswith("/dashboard/"):
             await self._dashboard(scope, receive, send)
             return
+        if path == "/metrics":
+            await self._metrics(scope, send)
+            return
         await self.app(scope, receive, send)
 
     async def _activity(self, scope: Scope, send: Send) -> None:
@@ -791,6 +794,31 @@ class ActivitySite:
             await _send_json(send, 500, {"error": "activity log unavailable"}, allow)
             return
         await _send_json(send, 200, report, allow)
+
+    async def _metrics(self, scope: Scope, send: Send) -> None:
+        from app import metrics
+
+        allow = self._allow(scope)
+        method = scope.get("method") or "GET"
+        if method == "OPTIONS":
+            await _send(send, 204, b"", "text/plain", allow, preflight=True)
+            return
+        if method != "GET":
+            await _send_json(send, 405, {"error": "method not allowed"}, allow)
+            return
+        if not await self._permit(scope, send, allow):
+            return
+        if self._tokens.enabled and not _bearer_ok(scope, self._tokens):
+            await _send_json(send, 401, {"error": "unauthorized"}, allow, authenticate=True)
+            return
+        body = metrics.render().encode("utf-8")
+        await _send(
+            send,
+            200,
+            body,
+            "text/plain; version=0.0.4; charset=utf-8",
+            allow,
+        )
 
     async def _dashboard(self, scope: Scope, receive: Receive, send: Send) -> None:
         from app.dashboard import MAX_BODY, handle, methods_for
