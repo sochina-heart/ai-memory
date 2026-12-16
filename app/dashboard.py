@@ -294,6 +294,7 @@ def methods_for(path: str) -> str | None:
         "/dashboard/workflows",
         "/dashboard/memory-health",
         "/dashboard/health-report",
+        "/dashboard/audit",
         "/dashboard/groups",
         "/dashboard/search-gaps",
         "/dashboard/activity/trend",
@@ -469,6 +470,8 @@ def handle(
         return _memory_board()
     if path == "/dashboard/health-report":
         return _health_report(query)
+    if path == "/dashboard/audit":
+        return _audit_rows(query)
     if path == "/dashboard/groups":
         result = memory_group_list()
         return _status(result), result
@@ -1385,6 +1388,16 @@ def _health_report(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
     return _status(result), result
 
 
+def _audit_rows(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    from app.memory_audit import memory_audit_list
+
+    limit, error = _int(query.get("limit"), 50, 1, 200, "limit")
+    if error:
+        return 400, {"ok": False, "error": error}
+    result = memory_audit_list(query.get("memory_id") or "", limit)
+    return _status(result), result
+
+
 def _memory_board() -> tuple[int, dict[str, Any]]:
     """Counts only. A failed scan does not return memory text."""
     from app.memory_health import scan
@@ -1873,7 +1886,13 @@ def _write(name: str, body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     kwargs, error = _bind(fields, body)
     if error:
         return 400, {"ok": False, "error": error}
-    result = tool(**kwargs)
+    from app import memory_audit
+
+    token = memory_audit.use_client("dashboard")
+    try:
+        result = tool(**kwargs)
+    finally:
+        memory_audit.reset_client(token)
     memory_id = kwargs.get("memory_id")
     if name in _OPEN_RESULTS:
         return _status(result), dict(result)

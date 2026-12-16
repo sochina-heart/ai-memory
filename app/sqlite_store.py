@@ -482,6 +482,27 @@ def connect(path: str) -> sqlite3.Connection:
         )
         """
     )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS memory_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            at TEXT NOT NULL,
+            action TEXT NOT NULL,
+            memory_id TEXT NOT NULL,
+            machine TEXT NOT NULL,
+            client TEXT NOT NULL,
+            tool TEXT NOT NULL,
+            scope TEXT NOT NULL DEFAULT '',
+            project TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS memory_audit_memory
+        ON memory_audit (memory_id, id)
+        """
+    )
     _tighten(file)
     return connection
 

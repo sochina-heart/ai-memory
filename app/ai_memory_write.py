@@ -702,6 +702,22 @@ def memory_add(
             len(duplicates),
             pointer_missing,
         )
+        from app import memory_audit
+
+        memory_audit.remember(
+            "add",
+            [row.get("id") for row in added],
+            tool="memory_add",
+            scope=scope,
+            project="" if scope == "group" else (project_clean or ""),
+        )
+        memory_audit.remember(
+            "supersede",
+            [old_id for _new_id, old_id, _invalid_at in pending_supersedes],
+            tool="memory_add",
+            scope=scope,
+            project="" if scope == "group" else (project_clean or ""),
+        )
         payload: dict[str, Any] = {
             "ok": True,
             "scope": scope,
@@ -926,6 +942,9 @@ def memory_update(
             payload["expiration_date"] = expiration
         if protected is not None:
             payload["protected"] = protected
+        from app import memory_audit
+
+        memory_audit.remember("update", [memory_id], tool="memory_update")
         return rt._finish(payload, started, "memory_update")
     except Exception:
         return rt._internal_error(started, "memory_update")
@@ -978,6 +997,9 @@ def memory_delete(memory_id: str) -> dict[str, Any]:
         rt._invalidate_brief_cache()
         rt.HYBRID_CACHE.remove(memory_id)
         rt.GRAPH.delete(memory_id)
+        from app import memory_audit
+
+        memory_audit.remember("delete", [memory_id], tool="memory_delete")
         return rt._finish({"ok": True, "result": result}, started, "memory_delete")
     except Exception:
         return rt._internal_error(started, "memory_delete")
@@ -1059,6 +1081,15 @@ def memory_delete_scope(project: str) -> dict[str, Any]:
         }
         if failed:
             body["error"] = "delete failed"
+        from app import memory_audit
+
+        memory_audit.remember(
+            "delete",
+            removed,
+            tool="memory_delete_scope",
+            scope="project",
+            project=ref.label,
+        )
         return rt._finish(body, started, "memory_delete_scope")
     except Exception:
         return rt._internal_error(started, "memory_delete_scope")

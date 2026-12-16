@@ -159,6 +159,7 @@ from app.ai_memory_write import memory_update as _memory_update  # noqa: E402
 from app.document_ingest import memory_ingest_documents as _memory_ingest_documents  # noqa: E402
 from app.health_report import memory_health_report as _memory_health_report  # noqa: E402
 from app.markdown_export import memory_export_markdown as _memory_export_markdown  # noqa: E402
+from app.memory_audit import memory_audit_list as _memory_audit_list  # noqa: E402
 from app.scope_groups import memory_group_bind as _memory_group_bind  # noqa: E402
 from app.scope_groups import memory_group_list as _memory_group_list  # noqa: E402
 from app.scope_groups import memory_group_unbind as _memory_group_unbind  # noqa: E402
@@ -177,7 +178,13 @@ def _guard(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
         missing = rt.missing_runtime_config()
         if missing:
             return {"ok": False, "error": "service unavailable", "missing": missing}
-        return fn(*args, **kwargs)
+        from app import memory_audit
+
+        token = memory_audit.use_client("mcp")
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            memory_audit.reset_client(token)
 
     wrapped.__signature__ = signature  # type: ignore[attr-defined]
     return wrapped
@@ -210,6 +217,7 @@ memory_group_bind = mcp.tool()(_guard(_memory_group_bind))
 memory_group_unbind = mcp.tool()(_guard(_memory_group_unbind))
 memory_group_list = mcp.tool()(_guard(_memory_group_list))
 memory_health_report = mcp.tool()(_guard(_memory_health_report))
+memory_audit_list = mcp.tool()(_guard(_memory_audit_list))
 memory_import = mcp.tool()(_guard(_memory_import))
 memory_ingest_documents = mcp.tool()(_guard(_memory_ingest_documents))
 memory_absorb = mcp.tool()(_guard(_memory_absorb))
