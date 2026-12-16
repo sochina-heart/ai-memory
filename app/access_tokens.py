@@ -570,7 +570,7 @@ def _revoke(token_id: str) -> bool:
             """
             UPDATE access_token
             SET revoked_at = ?, grace_until = ''
-            WHERE id = ? AND revoked_at = ''
+            WHERE id = ? AND (revoked_at = '' OR grace_until != '')
             """,
             (now, token_id),
         )

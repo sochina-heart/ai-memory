@@ -1,15 +1,6 @@
 # 测试
 
-已经进套件的行为以 `tests/` 为准。待生成的清单：
-
-- [2026-12-16-pending-search-trial.md](2026-12-16-pending-search-trial.md)
-- [2026-12-16-pending-timeline.md](2026-12-16-pending-timeline.md)
-- [2026-12-16-pending-entity-admin.md](2026-12-16-pending-entity-admin.md)
-- [2026-12-16-pending-precompact.md](2026-12-16-pending-precompact.md)
-- [2026-12-16-pending-review-cli.md](2026-12-16-pending-review-cli.md)
-- [2026-12-16-pending-prometheus.md](2026-12-16-pending-prometheus.md)
-- [2026-12-16-pending-scoped-tokens.md](2026-12-16-pending-scoped-tokens.md)
-- [2026-12-16-pending-release.md](2026-12-16-pending-release.md)
+已经进套件的行为以 `tests/` 为准。
 
 评测基线在 [eval-history.md](eval-history.md)。协议和重跑脚本是 `scripts/eval-recall.py`。
 

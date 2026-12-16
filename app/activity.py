@@ -625,7 +625,7 @@ async def _read_body(receive: Receive, limit: int) -> tuple[bytes, bool]:
 
 def _bearer_ok(scope: Scope, tokens: BearerTokens) -> bool:
     outcome = tokens.check(scope)
-    if outcome in {"ok", "ok_previous"}:
+    if outcome in {"ok", "ok_previous", "ok_scoped"}:
         return True
     client = scope.get("client")
     ip = str(client[0]) if isinstance(client, (list, tuple)) and client else "unknown"

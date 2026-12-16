@@ -208,7 +208,8 @@ def memory_review_list(
     limit: int = 20,
 ) -> dict[str, Any]:
     """Pending review rows plus a short excerpt. The queue itself stores no body."""
-    size, error = api_params.integer(limit, 20, 1, 50, "limit")
+    raw_limit = None if limit is None else str(limit)
+    size, error = api_params.integer(raw_limit, 20, 1, 50, "limit")
     if error:
         return {"ok": False, "error": error}
     query = {"page": "1", "page_size": str(size), "status": (status or "pending").strip()}
