@@ -14,15 +14,6 @@
 
 ## 第二批
 
-### 10. 上下文压缩前自动存档
-
-- 需求：给 Codex / Claude Code 提供 hook 或 CLI 包装，在上下文压缩或会话退出前把当前关键决定摘要写入 `staging`，再由审核队列确认。
-- 约束：不改变服务端看不到客户端 token 预算这一前提。
-
-### 11. CLI 交互式审核和管理
-
-- 需求：终端内支持 `list / search / diff / approve / reject / edit`，以及 TUI 浏览版本链和批量审核。
-
 ### 12. Prometheus 指标与告警
 
 - 需求：暴露 `/metrics`，覆盖检索延迟、拒答率、队列积压、备份失败、图库熔断；支持 webhook 告警。

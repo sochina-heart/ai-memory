@@ -26,8 +26,10 @@
     ai-memory pin get who
     ai-memory pin set who sochina
     ai-memory call memory_backup --args '{}'          # 其余工具的后门
+    ai-memory archive [--file PATH]           # 压缩前把对话抽成暂存事实，等审核
+    ai-memory review                          # 终端里逐条审核；子命令 list/diff/approve/reject/edit
     ai-memory hook claude                     # hook 总入口：stdin payload 的 hook_event_name
-                                                  # 决定 SessionStart / Stop / UserPromptSubmit
+                                                  # SessionStart / Stop / PreCompact
     ai-memory install-hooks               # 把 hook 装到本机所有 AI coding 客户端（幂等）
 """
 
@@ -425,7 +427,7 @@ CLIENTS: dict[str, dict] = {
     "claude": {
         "label": "Claude Code",
         "config": lambda: HOME / ".claude" / "settings.json",
-        "events": ("SessionStart", "Stop"),
+        "events": ("SessionStart", "Stop", "PreCompact"),
     },
     "codebuddy": {
         "label": "CodeBuddy CLI",
@@ -441,7 +443,7 @@ CLIENTS: dict[str, dict] = {
     "codex": {
         "label": "Codex CLI",
         "config": lambda: HOME / ".codex" / "hooks.json",
-        "events": ("SessionStart", "Stop"),
+        "events": ("SessionStart", "Stop", "PreCompact"),
     },
     "trae": {
         "label": "Trae CN",
@@ -451,7 +453,13 @@ CLIENTS: dict[str, dict] = {
 }
 
 # hook 事件 -> 超时（秒）。Stop 要读 transcript 再让服务端抽事实，给足时间。
-EVENT_TIMEOUT = {"SessionStart": 20, "Stop": 30, "SessionEnd": 30, "UserPromptSubmit": 15}
+EVENT_TIMEOUT = {
+    "SessionStart": 20,
+    "Stop": 30,
+    "SessionEnd": 30,
+    "PreCompact": 30,
+    "UserPromptSubmit": 15,
+}
 
 
 def _client_spec(name: str) -> dict | None:
@@ -1277,6 +1285,8 @@ def cmd_hook(client: str, force_event: str | None = None) -> int:
         "stop": "Stop",
         "subagentstop": "SubagentStop",
         "sessionend": "SessionEnd",
+        "precompact": "PreCompact",
+        "pre_compact": "PreCompact",
     }
     event = canonical.get(event.lower().replace("-", ""), event)
     cwd = _hook_cwd(payload)
@@ -1287,8 +1297,9 @@ def cmd_hook(client: str, force_event: str | None = None) -> int:
         # payload 没带工作目录，说明客户端字段名还没对齐；留一份快照方便下次直接看。
         _trace(f"payload_no_cwd={json.dumps(payload, ensure_ascii=False)[:1000]}")
 
-    if event in _STOP_EVENTS:
-        return _hook_stop(client, event, payload, cwd, session_id, started)
+    if event in _STOP_EVENTS or event == "PreCompact":
+        kind = "precompact" if event == "PreCompact" else "stop"
+        return _hook_stop(client, event, payload, cwd, session_id, started, kind)
     if event not in {"SessionStart", "UserPromptSubmit"}:
         _log(client, f"skip (unsupported event {event})")
         return EXIT_OK
@@ -1375,7 +1386,13 @@ def cmd_hook(client: str, force_event: str | None = None) -> int:
 
 
 def _hook_stop(
-    client: str, event: str, payload: dict, cwd: str, session_id: str | None, started: float
+    client: str,
+    event: str,
+    payload: dict,
+    cwd: str,
+    session_id: str | None,
+    started: float,
+    kind: str = "stop",
 ) -> int:
     """会话结束：把本轮对话交给服务端抽事实。
 
@@ -1394,7 +1411,7 @@ def _hook_stop(
         _log(client, f"skip ({event}: transcript too short, {len(text)} chars)")
         _flush_outbox_standalone(client, deadline)
         return EXIT_OK
-    key = f"stop:{session_id or path}"
+    key = f"{kind}:{session_id or path}"
     if _already_done(key):
         _log(client, f"skip ({event}: already absorbed)")
         _flush_outbox_standalone(client, deadline)
@@ -1403,7 +1420,7 @@ def _hook_stop(
     project = _project_slug(cwd)
     args: dict = {
         "transcript": text,
-        "source": f"host:{local_host()};hook:stop;client:{client}",
+        "source": f"host:{local_host()};hook:{kind};client:{client}",
     }
     if project:
         args["project"] = project
@@ -1612,6 +1629,130 @@ def _call(cfg: dict, tool: str, arguments: dict) -> tuple[object, float]:
         cli.close()
 
 
+def _require_ok(data: object) -> dict:
+    if not isinstance(data, dict) or data.get("ok") is False:
+        detail = data.get("error") if isinstance(data, dict) else data
+        raise ServerError(str(detail or "服务端拒绝")[:240])
+    return data
+
+
+def _archive_text(path: str | None) -> str:
+    if not path:
+        return sys.stdin.read()[-20000:]
+    file = Path(path)
+    if not file.is_file():
+        raise ServerError(f"找不到文件 {path}")
+    if file.suffix.lower() == ".jsonl":
+        return _transcript_tail(str(file), 20000)
+    return file.read_text(encoding="utf-8", errors="replace")[-20000:]
+
+
+def _print_review_rows(records: list) -> None:
+    if not records:
+        print("没有记录。")
+        return
+    for row in records:
+        if not isinstance(row, dict):
+            continue
+        print(
+            f"{row.get('memory_id')}  {row.get('status')}  {row.get('tool') or '-'}  "
+            f"{row.get('project') or 'global'}"
+        )
+        print(f"  {row.get('excerpt') or '—'}")
+
+
+def _print_history(data: dict) -> None:
+    versions = data.get("versions") or []
+    active = data.get("active_id")
+    if not versions:
+        print("没有版本链。")
+        return
+    for version in versions:
+        if not isinstance(version, dict):
+            continue
+        ended = version.get("invalid_at") or version.get("valid_to") or ""
+        mark = "当前" if version.get("id") == active else ("失效 " + str(ended) if ended else "旧")
+        text = str(version.get("memory") or "")
+        flat = " ".join(text.split())
+        print(f"{version.get('id')}  {mark}  {_short_date(version.get('created_at'))}")
+        print(f"  {flat[:240]}")
+
+
+def _print_decide(data: dict) -> None:
+    if "results" in data:
+        print(
+            f"成功 {data.get('succeeded', 0)}  跳过 {data.get('skipped', 0)}  "
+            f"失败 {data.get('failed', 0)}"
+        )
+        for item in data.get("results") or []:
+            if isinstance(item, dict) and not item.get("ok"):
+                print(f"  {item.get('memory_id')}  {item.get('error')}")
+        return
+    print(f"{data.get('memory_id')}  {data.get('status')}")
+
+
+def _review_tui(cfg: dict) -> int:
+    """Line-oriented review. Batch accept is the whole current page."""
+    if not sys.stdin.isatty():
+        raise ServerError("review 不带子命令时要在终端里逐条看。管道请用 review list / approve。")
+    while True:
+        data, _elapsed = _call(cfg, "memory_review_list", {"status": "pending", "limit": 20})
+        rows = [row for row in (_require_ok(data).get("records") or []) if isinstance(row, dict)]
+        if not rows:
+            print("没有待审。")
+            return EXIT_OK
+        _print_review_rows(rows)
+        try:
+            choice = input(
+                "a 序号采纳 / r 序号拒绝 / d 序号看版本 / e 序号 改正文 / A 本页全采纳 / q 退出: "
+            )
+        except EOFError:
+            print()
+            return EXIT_OK
+        word = choice.strip()
+        if not word or word == "q":
+            return EXIT_OK
+        if word == "A":
+            ids = [str(row.get("memory_id")) for row in rows if row.get("memory_id")]
+            decided, _elapsed = _call(
+                cfg, "memory_review_decide", {"memory_ids": ids, "decision": "accept"}
+            )
+            _print_decide(_require_ok(decided))
+            continue
+        parts = word.split()
+        verb = parts[0]
+        if verb not in {"a", "r", "d", "e"} or len(parts) < 2 or not parts[1].isdigit():
+            print("看不懂。示例：a 1    r 2    d 1    e 1 修正后的原文    A    q")
+            continue
+        index = int(parts[1]) - 1
+        if index < 0 or index >= len(rows):
+            print("序号超出本页。")
+            continue
+        memory_id = str(rows[index].get("memory_id") or "")
+        if verb == "d":
+            history, _elapsed = _call(cfg, "memory_history", {"memory_id": memory_id})
+            _print_history(_require_ok(history))
+            continue
+        if verb == "e":
+            text = " ".join(parts[2:]).strip()
+            if not text:
+                print("e 后面要写新正文。")
+                continue
+            updated, _elapsed = _call(
+                cfg, "memory_update", {"memory_id": memory_id, "text": text}
+            )
+            _require_ok(updated)
+            print(f"已改 {memory_id}")
+            continue
+        decision = "accept" if verb == "a" else "reject"
+        decided, _elapsed = _call(
+            cfg,
+            "memory_review_decide",
+            {"memory_id": memory_id, "decision": decision},
+        )
+        _print_decide(_require_ok(decided))
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="ai-memory",
@@ -1672,6 +1813,32 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("tool")
     c.add_argument("--args", default="{}", help="JSON，或 @file")
     c.add_argument("--json", action="store_true")
+
+    ar = sub.add_parser("archive", help="压缩或退出前把一段对话抽成暂存事实，等审核")
+    ar.add_argument("--file", help="纯文本或 .jsonl transcript；省略则读 stdin")
+    ar.add_argument("--project")
+    ar.add_argument("--json", action="store_true")
+
+    rv = sub.add_parser("review", help="审核暂存记忆；不带子命令时在终端里逐条看")
+    review = rv.add_subparsers(dest="review_cmd")
+    rl = review.add_parser("list", help="列出待审，带短摘录")
+    rl.add_argument("--status", default="pending", help="pending / accepted / rejected")
+    rl.add_argument("--project")
+    rl.add_argument("--limit", type=int, default=20)
+    rl.add_argument("--json", action="store_true")
+    rd = review.add_parser("diff", help="看一条的版本链")
+    rd.add_argument("memory_id")
+    rd.add_argument("--json", action="store_true")
+    ra = review.add_parser("approve", help="采纳一条或多条，清掉 staging")
+    ra.add_argument("memory_ids", nargs="+")
+    ra.add_argument("--json", action="store_true")
+    rr = review.add_parser("reject", help="拒绝一条或多条，保留原文")
+    rr.add_argument("memory_ids", nargs="+")
+    rr.add_argument("--json", action="store_true")
+    re_ = review.add_parser("edit", help="改正文后再决定是否采纳")
+    re_.add_argument("memory_id")
+    re_.add_argument("text", nargs="+")
+    re_.add_argument("--json", action="store_true")
 
     hk = sub.add_parser("hook", help="hook 总入口：从 stdin 读 payload，按 hook_event_name 分流")
     hk.add_argument("client", nargs="?", default="unknown", help="客户端名：" + " / ".join(CLIENTS))
@@ -1798,6 +1965,78 @@ def main(argv: list[str] | None = None) -> int:
                     print(dump(data))
                 else:
                     print(f"ok  slot={args.slot}  ({el:.0f}ms)")
+        elif args.cmd == "archive":
+            text = _archive_text(args.file)
+            if len(text.strip()) < 120:
+                print("跳过：正文不足 120 字，没有调用模型。")
+                return EXIT_OK
+            cfg = dict(cfg)
+            cfg["timeout"] = max(float(cfg.get("timeout") or 0), 25.0)
+            body = {
+                "transcript": text,
+                "source": f"host:{local_host()};cli:precompact",
+                "provenance_writer": "hook",
+            }
+            if args.project:
+                body["project"] = args.project
+            data, elapsed = _call(cfg, "memory_absorb", body)
+            payload = _require_ok(data)
+            if args.json:
+                print(dump(payload))
+            else:
+                print(
+                    f"facts={payload.get('facts', 0)} skipped={payload.get('skipped', 0)} "
+                    f"({elapsed:.0f}ms)"
+                )
+                reason = payload.get("reason")
+                if reason:
+                    print(reason)
+        elif args.cmd == "review":
+            action = args.review_cmd
+            if not action:
+                return _review_tui(cfg)
+            if action == "list":
+                body = {"status": args.status, "limit": args.limit}
+                if args.project:
+                    body["project"] = args.project
+                data, _elapsed = _call(cfg, "memory_review_list", body)
+                payload = _require_ok(data)
+                if args.json:
+                    print(dump(payload))
+                else:
+                    _print_review_rows(payload.get("records") or [])
+            elif action == "diff":
+                data, _elapsed = _call(cfg, "memory_history", {"memory_id": args.memory_id})
+                payload = _require_ok(data)
+                if args.json:
+                    print(dump(payload))
+                else:
+                    _print_history(payload)
+            elif action in {"approve", "reject"}:
+                decision = "accept" if action == "approve" else "reject"
+                data, _elapsed = _call(
+                    cfg,
+                    "memory_review_decide",
+                    {"memory_ids": args.memory_ids, "decision": decision},
+                )
+                payload = _require_ok(data)
+                if args.json:
+                    print(dump(payload))
+                else:
+                    _print_decide(payload)
+            elif action == "edit":
+                data, elapsed = _call(
+                    cfg,
+                    "memory_update",
+                    {"memory_id": args.memory_id, "text": " ".join(args.text)},
+                )
+                _require_ok(data)
+                if args.json:
+                    print(dump(data))
+                else:
+                    print(f"已改 {args.memory_id}  ({elapsed:.0f}ms)")
+            else:
+                raise ServerError(f"未知审核子命令 {action}")
         elif args.cmd == "call":
             raw = args.args
             if raw.startswith("@"):

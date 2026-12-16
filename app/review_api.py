@@ -202,6 +202,69 @@ def restore(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     return 503, {"ok": False, "error": reason or "restore failed"}
 
 
+def memory_review_list(
+    status: str = "pending",
+    project: str | None = None,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Pending review rows plus a short excerpt. The queue itself stores no body."""
+    size, error = api_params.integer(limit, 20, 1, 50, "limit")
+    if error:
+        return {"ok": False, "error": error}
+    query = {"page": "1", "page_size": str(size), "status": (status or "pending").strip()}
+    if project:
+        query["project"] = project
+    code, payload = queue_listing(query)
+    if code != 200:
+        return payload
+    from app.ai_memory_search import memory_get
+
+    records: list[dict[str, Any]] = []
+    for row in payload.get("records") or []:
+        if not isinstance(row, dict):
+            continue
+        item = dict(row)
+        memory_id = str(row.get("memory_id") or "")
+        current = memory_get(memory_id) if memory_id else {}
+        text = ""
+        if isinstance(current, dict):
+            memory = current.get("memory")
+            if isinstance(memory, dict):
+                text = str(memory.get("memory") or "")
+        flat = " ".join(text.split())
+        item["excerpt"] = flat if len(flat) <= 160 else flat[:159] + "…"
+        item["active"] = bool(current.get("active")) if isinstance(current, dict) else False
+        records.append(item)
+    return {
+        "ok": True,
+        "count": len(records),
+        "total": payload.get("pagination", {}).get("total", len(records)),
+        "records": records,
+    }
+
+
+def memory_review_decide(
+    decision: str,
+    memory_id: str | None = None,
+    memory_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Accept or reject one row, or many. Accept clears staging. Reject keeps the point."""
+    ids: list[str] = []
+    if isinstance(memory_id, str) and memory_id.strip():
+        ids.append(memory_id.strip())
+    for value in memory_ids or []:
+        text = str(value or "").strip()
+        if text and text not in ids:
+            ids.append(text)
+    if not ids:
+        return {"ok": False, "error": "memory_id is required"}
+    if len(ids) == 1:
+        _code, payload = decide({"memory_id": ids[0], "decision": decision})
+        return payload
+    _code, payload = decide_batch({"memory_ids": ids, "decision": decision})
+    return payload
+
+
 def forget(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     """Drop one archive row. The memory it pointed at stays where it is."""
     archive_id, error = _archive_id(body)

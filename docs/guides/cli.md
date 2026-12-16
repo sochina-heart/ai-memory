@@ -81,6 +81,9 @@ ai-memory update  <id> "新原文" [--secret-ref …]
 ai-memory get     <id>
 ai-memory pin     get [who|where|task] | set <slot> "正文"（空串=清空）
 ai-memory call    <任意工具> [--args '{…}']   # 没封装的后门，@file 读 JSON
+ai-memory archive [--file PATH] [--project P] # 把对话抽成暂存事实；省略 --file 则读 stdin
+ai-memory review                              # 终端逐条审核
+ai-memory review list|diff|approve|reject|edit
 ai-memory hook    <client> [--event E]        # hook 总入口，读 stdin，按 hook_event_name 分流
 ai-memory install-hooks [clients…] [--dry-run] [--config PATH] [--events A,B]
                                           # 把 SessionStart/Stop 装到本机所有客户端，幂等
@@ -107,10 +110,10 @@ ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart
 
 | 客户端 | hooks 配置 | 事件 |
 |---|---|---|
-| Claude Code | `~/.claude/settings.json` | SessionStart、Stop |
+| Claude Code | `~/.claude/settings.json` | SessionStart、Stop、PreCompact |
 | CodeBuddy | `~/.codebuddy/settings.json` | SessionStart、Stop |
 | WorkBuddy | `%WORKBUDDY_DATA%/settings.json`（默认 `C:\WorkBuddyData\.workbuddy`） | SessionStart、SessionEnd |
-| Codex | `~/.codex/hooks.json` | SessionStart、Stop（需信任 hook） |
+| Codex | `~/.codex/hooks.json` | SessionStart、Stop、PreCompact（需信任 hook） |
 | Trae CN | `~/.trae/hooks.json` | SessionStart、Stop |
 
 `ai-memory hook` 读 stdin payload，按事件分流：
@@ -125,6 +128,9 @@ ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart
   把这次 `memory_absorb` 的原始参数追加到 `~/.ai-memory-hook/outbox.jsonl`（权限 `0600`，
   最多 20 条，保留 24 小时）。下一次 hook 连上后按原参数重放，成功才删掉。
   不回假 id，不在本地做嵌入，也不缓存模型自己调用的 `memory_add`。
+- **PreCompact**：和 Stop 一样把 transcript 尾部交给 `memory_absorb`，去重键是 `precompact:<session>`，所以同一次压缩不会和稍后的 Stop 互相挡住。服务端仍然看不到客户端的 token 预算，只在客户端自己发出这个事件时才跑。`ai-memory archive` 是同一条写入路径，给没有 PreCompact 事件的客户端用。写入者是 `hook`，事实进 staging，并按审核范围进审核队列。正文不足 120 字不调用模型。
+
+`ai-memory review` 不带子命令时在终端里逐条看待审：`a 1` 采纳，`r 1` 拒绝，`d 1` 看版本链，`e 1 新正文` 改正文，`A` 采纳本页，`q` 退出。`review list` 列出短摘录。`review diff <id>` 走 `memory_history`。`review approve` / `reject` 可以一次带多个 id。`review edit` 走 `memory_update`，不自动采纳。检索仍用 `ai-memory search`。
   超时后的 120 秒内不重放同一条，避免服务端还在抽事实时再送一遍。
 - **UserPromptSubmit**：`memory_search(mode=hybrid, limit=5)`，过滤 `score<0.35`，按 prompt
   90s 去重；命中显式偏好/决策时用 `memory_add` 保守写入（`source` 带 `host:<tag>`）。

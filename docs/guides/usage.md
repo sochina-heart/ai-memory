@@ -127,6 +127,8 @@ memory_add(
 
 distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决定要不要在 `review_item` 里记一行待审（默认 `low_trust`，只收被 `staging` 拦下的和低信誉写入者的产物，下一段细说），不另存正文。核心槽、文档块、命令不进这张表。每行带 `enters_search`：日终摘要为 `false`，因为摘要层不进默认检索，采纳它只加一次 `useful`、不会让它出现在 `memory_search` 里（`category=summary` 除外）；其余来源为 `true`。审核页按这个字段标「不进检索」。Qdrant 里的写入规则不变。`GET /dashboard/review-queue` 只返回 id 和状态。`POST` 的 `decision=accept` 走一次 `useful`（清 `staging`，置信度至少 0.6）。`decision=reject` 走一次 `wrong`，不删点，不写 `invalid_at`。同一决定再提交一次不会重复计数。审核门禁在应用配置的运行时开关里，对应 `AI_MEMORY_REVIEW_GATE`，代码默认关，可在配置页的运行时开关中打开。页面保存后立即生效。打开之后，`pending` 和 `rejected` 退出 search、brief、list 和 BM25；`memory_get` 仍能读到。同一页的分桶学习重排、信任档和查询缺口阈值也是保存后立即生效。
 
+`memory_review_list` 列出审核行并附上最多 160 字的摘录。`memory_review_decide` 采纳或拒绝一条或一批：采纳走 `useful` 并清 staging，拒绝走 `wrong`，不删点。CLI 的 `ai-memory review` 调这两个工具；`ai-memory archive` 和 PreCompact hook 调 `memory_absorb`（`provenance_writer=hook`）。服务端不读取客户端的 token 预算。
+
 队列收谁由「审核范围」决定，对应 `AI_MEMORY_REVIEW_SCOPE`，默认 `low_trust`：只有写入时被 `staging` 拦下的产物，以及写入者在低信誉名单里的产物才排队等人工，其余产物写入后直接进检索。想看全量排队就改成 `all`，行为和 2026-12-13 之前一样。日终摘要两种口径都排队，因为它本来就不进默认检索。待审超过「审核过期小时」（`AI_MEMORY_REVIEW_TTL_HOURS`，默认 24，填 `0` 关掉）会被后台扫进归档表，审核页的「已归档」标签页能看到它们：恢复把这条放回待审并重新计时，删除只删归档记录。过期归档不等于采纳——行离开队列后门禁不再拦它，但低信任写入的 `staging` 还在，检索里依旧看不见。
 
 同一 scope、同一 category 的未隐藏蒸馏事实达到 5 条后，会多写一张主题卡：`source=topic_card`，`kind=fact`，正文是一句结论，`evidence_ids` 指向原文（最多 20 条，新的在前）。原文不删，不写 `supersedes`，也不写 `invalid_at`。卡片不是 `daily_summary`，所以默认检索能返回它；search、brief、list 和 `memory_get` 都带 `evidence_ids`。brief 不会把它折进同类别的事实。文档块、核心槽、命令、已隐藏、staging、private 的点不计入那 5 条。结论为 `NONE`、不止一句、或筛密没通过时不写卡。证据 id 集合没变时不再调模型。这张卡不进审核队列，也不写进图。`memory_search` 和 `memory_add` 的返回路径不调这个模型。库还小时实际很少触发。

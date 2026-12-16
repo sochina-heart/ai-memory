@@ -160,6 +160,8 @@ from app.document_ingest import memory_ingest_documents as _memory_ingest_docume
 from app.health_report import memory_health_report as _memory_health_report  # noqa: E402
 from app.markdown_export import memory_export_markdown as _memory_export_markdown  # noqa: E402
 from app.memory_audit import memory_audit_list as _memory_audit_list  # noqa: E402
+from app.review_api import memory_review_decide as _memory_review_decide  # noqa: E402
+from app.review_api import memory_review_list as _memory_review_list  # noqa: E402
 from app.scope_groups import memory_group_bind as _memory_group_bind  # noqa: E402
 from app.scope_groups import memory_group_list as _memory_group_list  # noqa: E402
 from app.scope_groups import memory_group_unbind as _memory_group_unbind  # noqa: E402
@@ -201,6 +203,8 @@ memory_get = mcp.tool()(_guard(_memory_get))
 memory_history = mcp.tool()(_guard(_memory_history))
 memory_reflect = mcp.tool()(_guard(_memory_reflect))
 memory_feedback = mcp.tool()(_guard(_memory_feedback))
+memory_review_list = mcp.tool()(_guard(_memory_review_list))
+memory_review_decide = mcp.tool()(_guard(_memory_review_decide))
 memory_migrate_project = mcp.tool()(_guard(_memory_migrate_project))
 memory_summarize = mcp.tool()(_guard(_memory_summarize))
 memory_core_get = mcp.tool()(_guard(_memory_core_get))
