@@ -111,6 +111,36 @@ class _Alerter:
         self._thread = threading.Thread(target=self._run, name="ai-memory-alerts", daemon=True)
         self._thread.start()
 
+    def reconfigure(
+        self,
+        url: str,
+        *,
+        secret: str,
+        search_ms: int,
+        abstain_min: int,
+        abstain_ratio: float,
+        queue_depth: int,
+        cooldown: float,
+    ) -> None:
+        """Apply a saved alert profile. An empty URL stops new posts; the thread stays."""
+        if url:
+            parsed = urllib.parse.urlsplit(url)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise ValueError(f"AI_MEMORY_ALERT_WEBHOOK_URL must be an http(s) URL: {url!r}")
+            if parsed.scheme == "http" and parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+                logger.warning("alert webhook uses plain HTTP; use HTTPS off-host")
+            self.display_url = f"{parsed.scheme}://{parsed.netloc}"
+            self._url = url
+        else:
+            self.display_url = ""
+            self._url = ""
+        self._secret = secret.encode("utf-8")
+        self.search_ms = search_ms
+        self.abstain_min = abstain_min
+        self.abstain_ratio = abstain_ratio
+        self.queue_depth = queue_depth
+        self._cooldown = cooldown
+
     def _allow(self, name: str) -> bool:
         now = time.monotonic()
         with _lock:
@@ -120,6 +150,10 @@ class _Alerter:
             return True
 
     def submit(self, name: str, **fields: Any) -> None:
+        # Empty string means the page turned the webhook off. A missing attribute
+        # is an alerter built without __init__ (tests call submit directly).
+        if getattr(self, "_url", None) == "":
+            return
         if not self._allow(name):
             return
         payload = {
@@ -199,6 +233,8 @@ class _Alerter:
                 logger.warning("alert gauge check failed", exc_info=True)
 
     def _post(self, payload: Mapping[str, Any]) -> None:
+        if not getattr(self, "_url", None):
+            return
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         headers = {"Content-Type": "application/json", "User-Agent": "ai-memory-alert/1"}
         if self._secret:
@@ -230,25 +266,43 @@ class _Alerter:
                 return
 
 
+def _alert_settings() -> tuple[str, str, dict[str, Any]]:
+    url = os.getenv("AI_MEMORY_ALERT_WEBHOOK_URL", "").strip()
+    secret = os.getenv("AI_MEMORY_ALERT_WEBHOOK_SECRET", "").strip()
+    settings = {
+        "search_ms": _env_int("AI_MEMORY_ALERT_SEARCH_MS", 5000, low=1, high=600_000),
+        "abstain_min": _env_int("AI_MEMORY_ALERT_ABSTAIN_MIN", 20, low=1, high=_WINDOW),
+        "abstain_ratio": _env_float("AI_MEMORY_ALERT_ABSTAIN_RATIO", 0.5, low=0.0, high=1.0),
+        "queue_depth": _env_int("AI_MEMORY_ALERT_QUEUE_DEPTH", 100, low=1, high=1_000_000),
+        "cooldown": float(_env_int("AI_MEMORY_ALERT_COOLDOWN_S", 900, low=0, high=86_400)),
+    }
+    return url, secret, settings
+
+
 def start() -> str:
     """Start the alert thread when a webhook URL is configured. Empty means off."""
     global _alerter
-    url = os.getenv("AI_MEMORY_ALERT_WEBHOOK_URL", "").strip()
+    url, secret, settings = _alert_settings()
     if not url or _alerter is not None:
         return _alerter.display_url if _alerter is not None else ""
     try:
-        _alerter = _Alerter(
-            url,
-            secret=os.getenv("AI_MEMORY_ALERT_WEBHOOK_SECRET", "").strip(),
-            search_ms=_env_int("AI_MEMORY_ALERT_SEARCH_MS", 5000, low=1, high=600_000),
-            abstain_min=_env_int("AI_MEMORY_ALERT_ABSTAIN_MIN", 20, low=1, high=_WINDOW),
-            abstain_ratio=_env_float("AI_MEMORY_ALERT_ABSTAIN_RATIO", 0.5, low=0.0, high=1.0),
-            queue_depth=_env_int("AI_MEMORY_ALERT_QUEUE_DEPTH", 100, low=1, high=1_000_000),
-            cooldown=float(_env_int("AI_MEMORY_ALERT_COOLDOWN_S", 900, low=0, high=86_400)),
-        )
+        _alerter = _Alerter(url, secret=secret, **settings)
     except ValueError:
         logger.warning("alert webhook disabled", exc_info=True)
         return ""
+    return _alerter.display_url
+
+
+def reload() -> str:
+    """Apply the alert profile now. Starts the thread on the first URL, or stops posting."""
+    global _alerter
+    url, secret, settings = _alert_settings()
+    if _alerter is None:
+        if not url:
+            return ""
+        _alerter = _Alerter(url, secret=secret, **settings)
+        return _alerter.display_url
+    _alerter.reconfigure(url, secret=secret, **settings)
     return _alerter.display_url
 
 

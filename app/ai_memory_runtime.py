@@ -447,6 +447,22 @@ AUDIT_WEBHOOK = audit_webhook_lib.open_webhook(
     os.getenv("AI_MEMORY_AUDIT_WEBHOOK_URL", "").strip(),
     secret=os.getenv("AI_MEMORY_AUDIT_WEBHOOK_SECRET", "").strip(),
 )
+
+
+def reload_audit_webhook() -> str:
+    """Point the activity sink at the webhook just saved. An empty URL turns it off."""
+    global AUDIT_WEBHOOK
+    url = os.getenv("AI_MEMORY_AUDIT_WEBHOOK_URL", "").strip()
+    secret = os.getenv("AI_MEMORY_AUDIT_WEBHOOK_SECRET", "").strip()
+    opened = audit_webhook_lib.open_webhook(url, secret=secret)
+    previous = AUDIT_WEBHOOK
+    AUDIT_WEBHOOK = opened
+    ACTIVITY.sink = opened.submit if opened is not None else None
+    if previous is not None and previous is not opened:
+        previous.close()
+    return opened.display_url if opened is not None else ""
+
+
 ACTIVITY = activity_lib.ActivityLog(
     Path(_env("AI_MEMORY_ACTIVITY_DIR", str(ROOT / "data" / "activity"))),
     keep_days=max(1, _env_int("AI_MEMORY_ACTIVITY_KEEP_DAYS", LOG_BACKUP_DAYS)),

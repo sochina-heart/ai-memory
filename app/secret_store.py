@@ -61,6 +61,10 @@ class FieldSpec:
     # Section heading in the settings dialog. Empty means "no grouping", so kinds
     # that never set it keep rendering as one flat form.
     group: str = ""
+    # Kept in the saved row and exported to the process, but not shown as an input.
+    hidden: bool = False
+    # Shown in the dialog, and saved back as-is. The server writes the value.
+    readonly: bool = False
 
 
 @dataclass(frozen=True)
@@ -277,6 +281,8 @@ KINDS: dict[str, KindSpec] = {
             FieldSpec(
                 "allowed_origins", "Origin 白名单", "AI_MEMORY_ALLOWED_ORIGINS", optional=True
             ),
+            FieldSpec("ip_allowlist", "IP 白名单", "AI_MEMORY_IP_ALLOWLIST", optional=True),
+            FieldSpec("ip_denylist", "IP 黑名单", "AI_MEMORY_IP_DENYLIST", optional=True),
             FieldSpec("guard_dir", "Guard 目录", "AI_MEMORY_GUARD_DIR", optional=True),
         ),
         (),
@@ -882,8 +888,95 @@ KINDS: dict[str, KindSpec] = {
         "访问令牌",
         False,
         False,
-        (),
-        (_field("token", "令牌", "AI_MEMORY_ACCESS_TOKEN"),),
+        (
+            FieldSpec(
+                "grace_hours",
+                "旧令牌宽限小时",
+                input="int",
+                low=1,
+                high=168,
+                optional=True,
+            ),
+            FieldSpec(
+                "previous_until",
+                "旧令牌可用到",
+                "AI_MEMORY_PREVIOUS_TOKEN_UNTIL",
+                optional=True,
+                readonly=True,
+            ),
+        ),
+        (
+            _field("token", "令牌", "AI_MEMORY_ACCESS_TOKEN"),
+            FieldSpec(
+                "previous_token",
+                "旧令牌",
+                "AI_MEMORY_PREVIOUS_TOKEN",
+                hidden=True,
+            ),
+        ),
+    ),
+    "alert": KindSpec(
+        "alert",
+        "告警",
+        False,
+        False,
+        (
+            FieldSpec("webhook_url", "Webhook 地址", "AI_MEMORY_ALERT_WEBHOOK_URL", optional=True),
+            FieldSpec(
+                "search_ms",
+                "慢检索毫秒",
+                "AI_MEMORY_ALERT_SEARCH_MS",
+                input="int",
+                low=1,
+                high=600_000,
+                optional=True,
+            ),
+            FieldSpec(
+                "abstain_min",
+                "拒答最少样本",
+                "AI_MEMORY_ALERT_ABSTAIN_MIN",
+                input="int",
+                low=1,
+                high=50,
+                optional=True,
+            ),
+            FieldSpec(
+                "abstain_ratio",
+                "拒答比例",
+                "AI_MEMORY_ALERT_ABSTAIN_RATIO",
+                input="float",
+                low=0,
+                high=1,
+                optional=True,
+            ),
+            FieldSpec(
+                "queue_depth",
+                "队列深度",
+                "AI_MEMORY_ALERT_QUEUE_DEPTH",
+                input="int",
+                low=1,
+                high=1_000_000,
+                optional=True,
+            ),
+            FieldSpec(
+                "cooldown_s",
+                "冷却秒数",
+                "AI_MEMORY_ALERT_COOLDOWN_S",
+                input="int",
+                low=0,
+                high=86_400,
+                optional=True,
+            ),
+        ),
+        (FieldSpec("webhook_secret", "签名密钥", "AI_MEMORY_ALERT_WEBHOOK_SECRET"),),
+    ),
+    "audit": KindSpec(
+        "audit",
+        "审计外送",
+        False,
+        False,
+        (FieldSpec("webhook_url", "Webhook 地址", "AI_MEMORY_AUDIT_WEBHOOK_URL", optional=True),),
+        (FieldSpec("webhook_secret", "签名密钥", "AI_MEMORY_AUDIT_WEBHOOK_SECRET"),),
     ),
     "cache": KindSpec(
         "cache",
@@ -1405,7 +1498,7 @@ class SecretStore:
     ) -> None:
         spec = KINDS.get(kind)
         merged_secret = dict(secret)
-        stored = self._stored_secret(kind, name)
+        stored_public, stored = self._stored_profile(kind, name)
         for key, value in stored.items():
             if key not in merged_secret or not str(merged_secret[key] or "").strip():
                 merged_secret[key] = value
@@ -1418,6 +1511,8 @@ class SecretStore:
                 raise SecretError("地址里的密码还是 ***，请填写真实密码")
             merged_secret[key] = restored
         checked_public, checked_secret = _validate(spec, kind, name, public, merged_secret)
+        if kind == "access":
+            _rotate_access_token(stored, stored_public, checked_public, checked_secret)
         payload = json.dumps(
             checked_secret, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         ).encode()
@@ -1479,8 +1574,8 @@ class SecretStore:
                 self._conn.execute("ROLLBACK")
                 raise
 
-    def _stored_secret(self, kind: str, name: str) -> dict[str, str]:
-        """Secrets already saved for this row, so an address-only edit keeps them."""
+    def _stored_profile(self, kind: str, name: str) -> tuple[dict[str, Any], dict[str, str]]:
+        """Public fields and secrets already saved, so a partial edit keeps them."""
         with self._lock:
             row = self._conn.execute(
                 """
@@ -1490,9 +1585,15 @@ class SecretStore:
                 (kind, name),
             ).fetchone()
         if row is None:
-            return {}
+            return {}, {}
+        try:
+            public = json.loads(row["public_json"])
+        except json.JSONDecodeError:
+            public = {}
+        if not isinstance(public, dict):
+            public = {}
         _, secret = _open_row(self, kind, row)
-        return secret
+        return public, secret
 
     def update_public(self, kind: str, name: str, public: Mapping[str, Any]) -> None:
         """Rewrite the public fields of one row, keeping its secrets and default flag."""
@@ -2189,6 +2290,27 @@ def _public_value(kind: str, name: str, value: Any, field: FieldSpec | None = No
                 raise SecretError("查询缺口保留天数要是正整数")
             return days
         return _as_port(name, value)
+    if name in {"ip_allowlist", "ip_denylist"}:
+        if not isinstance(value, str):
+            raise SecretError("IP 名单要写成逗号分隔的地址或网段")
+        from app import http_limits
+
+        setting = "AI_MEMORY_IP_ALLOWLIST" if name == "ip_allowlist" else "AI_MEMORY_IP_DENYLIST"
+        try:
+            networks = http_limits.parse_ip_networks(value, setting=setting)
+        except ValueError as exc:
+            raise SecretError(str(exc)) from exc
+        return ",".join(str(item) for item in networks)
+    if name == "webhook_url":
+        if not isinstance(value, str):
+            raise SecretError("Webhook 地址无效")
+        text = value.strip()
+        parsed = urlsplit(text)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise SecretError("Webhook 地址要写成 http 或 https")
+        if "@" in text or policy.contains_secret(text):
+            raise SecretError("Webhook 地址里不能放账号口令")
+        return text
     if name == "dims":
         if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 8192:
             raise SecretError("向量维度必须是 1 到 8192 的整数")
@@ -2350,6 +2472,7 @@ def _public_default(kind: str, name: str) -> Any:
         ("queue", "stream"): "ai-memory-distill",
         ("queue", "subject"): "ai-memory.distill",
         ("queue", "durable"): "ai-memory-distill",
+        ("access", "grace_hours"): 24,
     }
     return defaults.get((kind, name))
 
@@ -2360,7 +2483,35 @@ def _env_text(value: Any) -> str:
     return str(value)
 
 
+def _rotate_access_token(
+    stored: Mapping[str, str],
+    stored_public: Mapping[str, Any],
+    public: dict[str, Any],
+    secret: dict[str, str],
+) -> None:
+    """Keep the previous admin token until the grace deadline when the token changes."""
+    old = str(stored.get("token") or "")
+    new = str(secret.get("token") or "")
+    if new and old and new != old:
+        hours = public.get("grace_hours", 24)
+        if isinstance(hours, bool) or not isinstance(hours, int):
+            hours = 24
+        hours = min(168, max(1, hours))
+        until = datetime.now(UTC) + timedelta(hours=hours)
+        secret["previous_token"] = old
+        public["previous_until"] = until.isoformat(timespec="seconds")
+        return
+    if not secret.get("previous_token") and stored.get("previous_token"):
+        secret["previous_token"] = str(stored["previous_token"])
+    if "previous_until" not in public and stored_public.get("previous_until"):
+        public["previous_until"] = str(stored_public["previous_until"])
+
+
 def _secret_required(kind: str, field: str, public: Mapping[str, Any]) -> bool:
+    if kind == "access" and field == "previous_token":
+        return False
+    if kind in {"alert", "audit"} and field == "webhook_secret":
+        return False
     if kind == "neo4j" and field == "password":
         return bool(str(public.get("uri") or "").strip())
     if field != "url" or kind not in {"cache", "queue"}:
@@ -2460,8 +2611,8 @@ def catalog() -> dict[str, Any]:
             "label": spec.label,
             "multiple": spec.multiple,
             "required": spec.required,
-            "public_fields": [_field_view(field) for field in spec.public],
-            "secret_fields": [_field_view(field) for field in spec.secret],
+            "public_fields": [_field_view(field) for field in spec.public if not field.hidden],
+            "secret_fields": [_field_view(field) for field in spec.secret if not field.hidden],
             "profiles": profiles[spec.kind],
         }
         if spec.kind == "storage":
@@ -2490,6 +2641,8 @@ def _field_view(field: FieldSpec) -> dict[str, Any]:
         view["choices"] = list(field.choices)
     if field.group:
         view["group"] = field.group
+    if field.readonly:
+        view["readonly"] = True
     return view
 
 

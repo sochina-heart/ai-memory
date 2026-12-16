@@ -201,7 +201,7 @@ curl -sk -X POST https://<memory-host>:8765/mcp \
 
 Graphiti 的 HTTP（图谱页、实体维护）连续 3 次连不上或 5xx 后，30 秒内直接返回 `graph_circuit_open`，不再请求。检索路径上的失败只把同一指标置 1，调用仍会发出。投影库本来就会在窗口内跳过调用。401 和查询错误不计失败。
 
-告警要另设 `AI_MEMORY_ALERT_WEBHOOK_URL`。载荷是 JSON，`type` 为 `alert`，没有记忆正文。`AI_MEMORY_ALERT_WEBHOOK_SECRET` 非空时带 `X-AI-Memory-Signature: sha256=<HMAC-SHA256>`。后台单线程，超时 5 秒，5xx/408/429 最多 3 次。同一告警名默认 900 秒内不重复（`AI_MEMORY_ALERT_COOLDOWN_S`）。
+告警在「系统设置 → 应用配置」的告警一行里改，保存后立即生效。地址留空就停止发送。载荷是 JSON，`type` 为 `alert`，没有记忆正文。签名密钥非空时带 `X-AI-Memory-Signature: sha256=<HMAC-SHA256>`。后台单线程，超时 5 秒，5xx/408/429 最多 3 次。同一告警名默认 900 秒内不重复。阈值留空用原来的默认：慢检索 5000 毫秒、拒答样本 20、拒答比例 0.5、队列深度 100、冷却 900 秒。进程里对应 `AI_MEMORY_ALERT_WEBHOOK_URL`、`AI_MEMORY_ALERT_WEBHOOK_SECRET`、`AI_MEMORY_ALERT_SEARCH_MS`、`AI_MEMORY_ALERT_ABSTAIN_MIN`、`AI_MEMORY_ALERT_ABSTAIN_RATIO`、`AI_MEMORY_ALERT_QUEUE_DEPTH`、`AI_MEMORY_ALERT_COOLDOWN_S`。
 
 | 告警 | 默认条件 |
 |---|---|
@@ -246,9 +246,9 @@ docker run -d --name ai-memory-prometheus \
 
 - 日志记工具名、状态、条数和耗时，不记记忆正文或密钥。
 - 非 loopback 监听必须有 `AI_MEMORY_ACCESS_TOKEN`，否则拒绝启动；校验用 `hmac.compare_digest`，鉴权在体积限制外层，未授权先 401。
-- 令牌轮换用 `AI_MEMORY_PREVIOUS_TOKEN` 加宽限期（默认 24 小时，可用 `AI_MEMORY_PREVIOUS_TOKEN_UNTIL` 指定 ISO-8601 截止时刻，无时区按 UTC）；新令牌写入前先把旧值放进 `AI_MEMORY_PREVIOUS_TOKEN`，客户端迁完再删掉并重启。
-- `AI_MEMORY_IP_ALLOWLIST` / `AI_MEMORY_IP_DENYLIST` 在最外层拦 HTTP（MCP、`/dashboard/*`、`/activity/api`、`/metrics`），黑名单优先，非法 CIDR 拒绝启动；只看 TCP 对端地址，反代场景在反代上做来源限制。
-- 请求记录可外送 webhook（`AI_MEMORY_AUDIT_WEBHOOK_URL`），载荷与本地 JSONL 同形、不含正文；设 `AI_MEMORY_AUDIT_WEBHOOK_SECRET` 时带 `X-AI-Memory-Signature: sha256=<HMAC-SHA256>`。后台单线程有界队列（256），超时 5 秒，5xx/408/429 最多试 3 次，其他 4xx 不重试；`AI_MEMORY_ACTIVITY=false` 只关本地 JSONL，webhook 仍发。反代 Basic Auth 与 TLS 配置见 [docker.md](../guides/docker.md)。
+- IP 黑白名单在「系统设置 → 应用配置」里，和 Host、Origin 白名单同一行。保存后立即生效，非法地址或网段会拒绝保存。黑名单优先。只看 TCP 对端地址，反代场景在反代上做来源限制。白名单非空时，本机回环地址（127.0.0.1、::1）仍然放行，方便在这台机器上改回名单；把回环写进黑名单则会挡住本机。进程里对应 `AI_MEMORY_IP_ALLOWLIST` / `AI_MEMORY_IP_DENYLIST`。
+- 审计外送在同一页的「审计外送」。地址留空就停止。载荷与本地 JSONL 同形、不含正文；签名密钥非空时带 `X-AI-Memory-Signature: sha256=<HMAC-SHA256>`。后台单线程有界队列（256），超时 5 秒，5xx/408/429 最多试 3 次，其他 4xx 不重试。`AI_MEMORY_ACTIVITY=false` 只关本地 JSONL，webhook 仍发。进程里对应 `AI_MEMORY_AUDIT_WEBHOOK_URL` / `AI_MEMORY_AUDIT_WEBHOOK_SECRET`。反代 Basic Auth 与 TLS 配置见 [docker.md](../guides/docker.md)。
+- 更换访问令牌时，旧令牌在「旧令牌宽限小时」（默认 24，1–168）内继续可用。宽限截止时间显示在同一行，由保存时写入。进程里对应 `AI_MEMORY_PREVIOUS_TOKEN` / `AI_MEMORY_PREVIOUS_TOKEN_UNTIL`。
 - MCP Host / Origin 白名单：未设 `AI_MEMORY_ALLOWED_HOSTS` 时默认只有 `HOST`、`HOST:PORT` 与本机 hostname，不含外部映射地址；对外入口须显式配置 `AI_MEMORY_ALLOWED_HOSTS`。未设 `AI_MEMORY_ALLOWED_ORIGINS` 时按 hosts 生成 `http://…` 与 `https://…`。
 - 请求体默认上限 64 KiB，超限 413；伪造 `Content-Length` 也拦得住。
 - 环境变量里的 `AI_MEMORY_ACCESS_TOKEN` 仍是这台实例的管理员令牌，能读、改、删。另外可以签发只读或可写令牌，范围是全部、某一个项目，或仅 global；可设过期时间。轮换会发一把新令牌，旧令牌在宽限期内继续可用，默认 24 小时，`grace_hours` 取 1–168。撤销立即失效。明文只在创建和轮换的响应里出现一次，库里只存哈希。这不是多租户。项目令牌不会读到 global，也不能备份、改配置或签发令牌。`/metrics` 和 `/activity/api` 只给管理员，以及范围为 all 的令牌。

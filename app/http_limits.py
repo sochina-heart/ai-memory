@@ -9,6 +9,7 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import logging
+import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
@@ -80,6 +81,13 @@ class IPFilterMiddleware:
         self.allow = parse_ip_networks(allow, setting="AI_MEMORY_IP_ALLOWLIST")
         self.deny = parse_ip_networks(deny, setting="AI_MEMORY_IP_DENYLIST")
 
+    def replace(self, allow: str | Sequence[str] = "", deny: str | Sequence[str] = "") -> None:
+        """Swap the lists in place. A bad entry leaves the previous lists unchanged."""
+        allow_nets = parse_ip_networks(allow, setting="AI_MEMORY_IP_ALLOWLIST")
+        deny_nets = parse_ip_networks(deny, setting="AI_MEMORY_IP_DENYLIST")
+        self.allow = allow_nets
+        self.deny = deny_nets
+
     def blocked_reason(self, ip: str) -> str | None:
         address = _parse_ip(ip)
         if address is None:
@@ -87,6 +95,10 @@ class IPFilterMiddleware:
             return "ip_not_allowed" if self.allow else None
         if any(address in network for network in self.deny):
             return "ip_denied"
+        # Loopback stays reachable so a bad allow list can still be fixed on this machine.
+        # An explicit deny entry still blocks it.
+        if address.is_loopback:
+            return None
         if self.allow and not any(address in network for network in self.allow):
             return "ip_not_allowed"
         return None
@@ -231,17 +243,38 @@ class BearerTokens:
         self._resolver = resolver
         self._on_admin = on_admin
         self._on_clear = on_clear
+        self._lock = threading.Lock()
+
+    def replace(
+        self,
+        token: str,
+        previous: str = "",
+        previous_until: float | None = None,
+    ) -> None:
+        """Point every gate that shares this object at the tokens just saved."""
+        current = token.encode("utf-8")
+        previous_bytes = previous.encode("utf-8") if previous else b""
+        with self._lock:
+            self._current = current
+            self._previous = previous_bytes
+            self._until = previous_until
+
+    def _snapshot(self) -> tuple[bytes, bytes, float | None]:
+        with self._lock:
+            return self._current, self._previous, self._until
 
     @property
     def enabled(self) -> bool:
-        return bool(self._current)
+        current, _, _ = self._snapshot()
+        return bool(current)
 
     def classify(self, credential: bytes) -> str:
         """Return `current`, `previous`, `expired`, or `bad` for a bearer credential."""
-        if credential and hmac.compare_digest(credential, self._current):
+        current, previous, until = self._snapshot()
+        if credential and hmac.compare_digest(credential, current):
             return "current"
-        if credential and self._previous and hmac.compare_digest(credential, self._previous):
-            if self._until is None or self._clock() < self._until:
+        if credential and previous and hmac.compare_digest(credential, previous):
+            if until is None or self._clock() < until:
                 return "previous"
             return "expired"
         return "bad"

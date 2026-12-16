@@ -649,6 +649,8 @@ export type ConfigField = {
   high?: number
   /** 配置弹窗里的分组标题，没有就平铺。 */
   group?: string
+  /** 服务端写入的只读值，例如旧令牌的截止时间。 */
+  readonly?: boolean
 }
 
 export type ConfigProfile = {

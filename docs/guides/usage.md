@@ -169,7 +169,7 @@ distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决
 
 brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有对应项，所以不写 `reason`。`core` 写 `core_pinned`。交互式调用时 `limit` 不要超过 10；search 的硬上限仍是 20，brief 仍是 30。`docs/design/performance.md` 里 limit 12 以内耗时基本持平，20 会到约 62ms。
 
-`GET /metrics` 用 Prometheus 文本给出检索耗时、拒答次数、队列深度、备份失败和图库熔断。设了访问令牌就要带 Bearer。告警 webhook 和抓取方式见 [operations.md](../operations/operations.md)。
+`GET /metrics` 用 Prometheus 文本给出检索耗时、拒答次数、队列深度、备份失败和图库熔断。设了访问令牌就要带 Bearer。告警 webhook 在「系统设置 → 应用配置」里改，抓取方式见 [operations.md](../operations/operations.md)。
 
 管理员令牌之外，可以签发本实例的分权限令牌。`memory_token_create` 的 `role` 是 `read` 或 `write`，`scope` 是 `all`、`project` 或 `global`。`project` 只在 `scope=project` 时必填。`expires_at` 是带时区的 ISO-8601，留空则不过期。响应里的 `token` 形如 `aim.<id>.<secret>`，只此一次。`memory_token_list` 不返回明文。`memory_token_rotate` 换一把新令牌，旧令牌在 `grace_until` 前仍可用。`memory_token_revoke` 马上作废。只读令牌不能写、不能删、不能审核。项目令牌只能碰那个项目，检索不再带上 global。global 令牌不能写进项目。备份、配置、导入导出和签发令牌仍要管理员令牌。仪表盘同一组路径是 `GET/POST /dashboard/tokens`、`POST /dashboard/tokens/rotate`、`POST /dashboard/tokens/revoke`。
 

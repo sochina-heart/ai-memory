@@ -4631,6 +4631,10 @@ def _mcp_transport_security() -> Any:
     )
 
 
+# Gates created with the ASGI app. Settings saves update these in place.
+_http_guards: dict[str, Any] = {"ip": None, "bearers": []}
+
+
 def _build_asgi_app() -> Any:
     """Wrap the MCP transport with auth and body-size guards."""
     security = _mcp_transport_security()
@@ -4696,15 +4700,17 @@ def _build_asgi_app() -> Any:
             **token_hooks,
         )
         app = limiter
+    auth_gate = None
     if rt.ACCESS_TOKEN:
-        app = http_limits.BearerAuthMiddleware(
+        auth_gate = http_limits.BearerAuthMiddleware(
             app,
             rt.ACCESS_TOKEN,
             previous_token=rt.PREVIOUS_TOKEN,
             previous_until=rt.PREVIOUS_TOKEN_UNTIL if rt.PREVIOUS_TOKEN else None,
             **token_hooks,
         )
-    site: Any = activity_lib.ActivitySite(
+        app = auth_gate
+    activity_site = activity_lib.ActivitySite(
         app,
         rt.ACTIVITY,
         token=rt.ACCESS_TOKEN,
@@ -4716,10 +4722,17 @@ def _build_asgi_app() -> Any:
     )
     from app.static_site import StaticSite
 
-    site = StaticSite(site, rt.WEB_DIST)
-    if rt.IP_ALLOWLIST or rt.IP_DENYLIST:
-        site = http_limits.IPFilterMiddleware(site, allow=rt.IP_ALLOWLIST, deny=rt.IP_DENYLIST)
-    return site
+    site = StaticSite(activity_site, rt.WEB_DIST)
+    # Always present so a later settings save can tighten or clear the lists.
+    ip_filter = http_limits.IPFilterMiddleware(site, allow=rt.IP_ALLOWLIST, deny=rt.IP_DENYLIST)
+    bearers: list[Any] = [activity_site._tokens]
+    if auth_gate is not None:
+        bearers.append(auth_gate._tokens)
+    if limiter is not None and limiter._tokens is not None:
+        bearers.append(limiter._tokens)
+    _http_guards["ip"] = ip_filter
+    _http_guards["bearers"] = bearers
+    return ip_filter
 
 
 def _warmup_retrieval() -> None:
@@ -4917,6 +4930,10 @@ _LIVE_GROUPS = {
     "hybrid": "runtime",
     "summary": "runtime",
     "ingest": "runtime",
+    "app": "app",
+    "alert": "alert",
+    "audit": "audit",
+    "access": "access",
 }
 _RUNTIME_HOT = frozenset(
     {
@@ -5005,6 +5022,22 @@ _LIVE_ENV_KEYS = {
         "AI_MEMORY_SQLITE_PATH",
     ),
     "parser": ("AI_MEMORY_DOC_PARSER", "AI_MEMORY_DOC_DIR", "AI_MEMORY_DOC_SUFFIXES"),
+    "app": ("AI_MEMORY_IP_ALLOWLIST", "AI_MEMORY_IP_DENYLIST"),
+    "alert": (
+        "AI_MEMORY_ALERT_WEBHOOK_URL",
+        "AI_MEMORY_ALERT_WEBHOOK_SECRET",
+        "AI_MEMORY_ALERT_SEARCH_MS",
+        "AI_MEMORY_ALERT_ABSTAIN_MIN",
+        "AI_MEMORY_ALERT_ABSTAIN_RATIO",
+        "AI_MEMORY_ALERT_QUEUE_DEPTH",
+        "AI_MEMORY_ALERT_COOLDOWN_S",
+    ),
+    "audit": ("AI_MEMORY_AUDIT_WEBHOOK_URL", "AI_MEMORY_AUDIT_WEBHOOK_SECRET"),
+    "access": (
+        "AI_MEMORY_ACCESS_TOKEN",
+        "AI_MEMORY_PREVIOUS_TOKEN",
+        "AI_MEMORY_PREVIOUS_TOKEN_UNTIL",
+    ),
     "runtime": (
         "AI_MEMORY_SECRET_POLICY",
         "AI_MEMORY_EVOLVE",
@@ -5017,6 +5050,95 @@ _LIVE_ENV_KEYS = {
         *_RUNTIME_HOT,
     ),
 }
+_APP_RESTART_KEYS = (
+    "AI_MEMORY_HOST",
+    "AI_MEMORY_PORT",
+    "AI_MEMORY_TLS_CERT",
+    "AI_MEMORY_TLS_KEY",
+    "AI_MEMORY_LOG_DIR",
+    "AI_MEMORY_ALLOWED_HOSTS",
+    "AI_MEMORY_ALLOWED_ORIGINS",
+)
+
+
+def _restore_env(before: dict[str, str]) -> None:
+    for key, value in before.items():
+        if value:
+            os.environ[key] = value
+        else:
+            os.environ.pop(key, None)
+
+
+def _reload_ip_lists() -> None:
+    allow = os.getenv("AI_MEMORY_IP_ALLOWLIST", "")
+    deny = os.getenv("AI_MEMORY_IP_DENYLIST", "")
+    rt.IP_ALLOWLIST = allow
+    rt.IP_DENYLIST = deny
+    filt = _http_guards.get("ip")
+    if filt is not None:
+        filt.replace(allow, deny)
+
+
+def _reload_access() -> bool:
+    """Push the saved admin token into the live gates. False means restart to install auth."""
+    token = os.getenv("AI_MEMORY_ACCESS_TOKEN", "").strip()
+    previous = os.getenv("AI_MEMORY_PREVIOUS_TOKEN", "").strip()
+    if previous == token:
+        previous = ""
+    until = 0.0
+    if previous:
+        until = rt._previous_token_deadline(
+            os.getenv("AI_MEMORY_PREVIOUS_TOKEN_UNTIL", ""), now=time.time()
+        )
+    rt.ACCESS_TOKEN = token
+    rt.PREVIOUS_TOKEN = previous
+    rt.PREVIOUS_TOKEN_UNTIL = until
+    bearers = list(_http_guards.get("bearers") or [])
+    if token and not bearers:
+        return False
+    deadline = until if previous else None
+    for gate in bearers:
+        gate.replace(token, previous, deadline)
+    return True
+
+
+def _apply_saved_gate(
+    group: str, before: dict[str, str], restart_before: dict[str, str]
+) -> tuple[bool, str | None]:
+    from app import secret_store
+
+    values = secret_store.export_selected()
+    if values is None:
+        _restore_env(before)
+        return False, "配置没能应用到进程环境"
+    for key in _LIVE_ENV_KEYS[group]:
+        if key not in values:
+            os.environ.pop(key, None)
+    try:
+        if group == "app":
+            _reload_ip_lists()
+        elif group == "alert":
+            from app import metrics
+
+            metrics.reload()
+        elif group == "audit":
+            rt.reload_audit_webhook()
+        elif not _reload_access():
+            return False, None
+    except ValueError as exc:
+        _restore_env(before)
+        if group == "app":
+            try:
+                _reload_ip_lists()
+            except ValueError:
+                pass
+        return False, str(exc)
+    if group == "app":
+        changed = any(
+            restart_before.get(key, "") != os.getenv(key, "") for key in _APP_RESTART_KEYS
+        )
+        return (not changed), None
+    return True, None
 
 
 def apply_live_config(kind: str) -> tuple[bool, str | None]:
@@ -5034,8 +5156,13 @@ def apply_live_config(kind: str) -> tuple[bool, str | None]:
         return False, None
     keys = _LIVE_ENV_KEYS[group]
     before = {key: os.getenv(key, "") for key in keys}
+    restart_before = (
+        {key: os.getenv(key, "") for key in _APP_RESTART_KEYS} if group == "app" else {}
+    )
     if not secret_store.overlay_process_environ():
         return False, "配置没能应用到进程环境"
+    if group in {"app", "alert", "audit", "access"}:
+        return _apply_saved_gate(group, before, restart_before)
     if group == "runtime":
         values = secret_store.export_selected()
         if values is None:

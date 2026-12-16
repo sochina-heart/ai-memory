@@ -42,7 +42,7 @@ type Draft = Record<string, string>
 
 // 地址/路径这类长字段独占整行
 function isWideField(name: string, label: string): boolean {
-  return /(url|uri|path|endpoint|路径|地址)/i.test(`${name} ${label}`)
+  return /(url|uri|path|endpoint|路径|地址|白名单|黑名单|webhook|可用到)/i.test(`${name} ${label}`)
 }
 
 type Block = { title: string; fields: ConfigField[] }
@@ -125,6 +125,7 @@ function SettingsModal({
   const flatSwitches = fields.filter((field) => field.input === 'bool')
 
   const renderInput = (field: ConfigField) => {
+    if (field.readonly && !(draft[field.name] ?? '').trim()) return null
     const wide = isWideField(field.name, field.label)
     const choices = field.choices ?? []
     return (
@@ -152,7 +153,8 @@ function SettingsModal({
               field.input === 'float' ? 'decimal' : field.input === 'int' ? 'numeric' : undefined
             }
             value={draft[field.name] ?? ''}
-            disabled={locked}
+            disabled={locked || field.readonly}
+            readOnly={field.readonly}
             onChange={(event) => onChange(field.name, event.target.value)}
           />
         )}
