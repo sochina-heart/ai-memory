@@ -220,11 +220,17 @@ class BearerTokens:
         previous_until: float | None = None,
         *,
         clock: Callable[[], float] = time.time,
+        resolver: Callable[[bytes], bool] | None = None,
+        on_admin: Callable[[], None] | None = None,
+        on_clear: Callable[[], None] | None = None,
     ) -> None:
         self._current = token.encode("utf-8")
         self._previous = previous.encode("utf-8") if previous else b""
         self._until = previous_until
         self._clock = clock
+        self._resolver = resolver
+        self._on_admin = on_admin
+        self._on_clear = on_clear
 
     @property
     def enabled(self) -> bool:
@@ -243,21 +249,37 @@ class BearerTokens:
     def check(self, scope: Scope) -> str:
         """Auth outcome for a request: `ok`, `ok_previous`, `missing_bearer`, or a 401 reason."""
         if not self._current:
+            self._grant_admin()
             return "ok"
         scheme, credential = _bearer_credential(scope)
         if scheme != b"bearer" or not credential:
+            self._grant_clear()
             return "missing_bearer" if scheme != b"bearer" else "bad_token"
         result = self.classify(credential)
         if result == "current":
+            self._grant_admin()
             return "ok"
         if result == "previous":
+            self._grant_admin()
             return "ok_previous"
         if result == "expired":
+            self._grant_clear()
             return "previous_token_expired"
+        if credential and self._resolver is not None and self._resolver(credential):
+            return "ok_scoped"
+        self._grant_clear()
         return "bad_token"
 
+    def _grant_admin(self) -> None:
+        if self._on_admin is not None:
+            self._on_admin()
+
+    def _grant_clear(self) -> None:
+        if self._on_clear is not None:
+            self._on_clear()
+
     def accepted(self, scope: Scope) -> bool:
-        return self.check(scope) in {"ok", "ok_previous"}
+        return self.check(scope) in {"ok", "ok_previous", "ok_scoped"}
 
 
 class BearerAuthMiddleware:
@@ -278,11 +300,22 @@ class BearerAuthMiddleware:
         fail_rate: float = 5.0,
         fail_burst: float = 20.0,
         clock: Callable[[], float] = time.time,
+        resolver: Callable[[bytes], bool] | None = None,
+        on_admin: Callable[[], None] | None = None,
+        on_clear: Callable[[], None] | None = None,
     ) -> None:
         if not token:
             raise ValueError("BearerAuthMiddleware requires a non-empty token")
         self.app = app
-        self._tokens = BearerTokens(token, previous_token, previous_until, clock=clock)
+        self._tokens = BearerTokens(
+            token,
+            previous_token,
+            previous_until,
+            clock=clock,
+            resolver=resolver,
+            on_admin=on_admin,
+            on_clear=on_clear,
+        )
         self._fail_bucket = _TokenBucket(rate=fail_rate, capacity=fail_burst)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -290,7 +323,7 @@ class BearerAuthMiddleware:
             await self.app(scope, receive, send)
             return
         outcome = self._tokens.check(scope)
-        if outcome not in {"ok", "ok_previous"}:
+        if outcome not in {"ok", "ok_previous", "ok_scoped"}:
             ip = _client_ip(scope)
             if not self._fail_bucket.allow(f"ip:{ip}"):
                 log_reject(429, ip, _path(scope), "rate_limited")
@@ -330,10 +363,21 @@ class TokenBucketRateLimitMiddleware:
         previous_until: float | None = None,
         max_keys: int = 4096,
         clock: Callable[[], float] = time.time,
+        resolver: Callable[[bytes], bool] | None = None,
+        on_admin: Callable[[], None] | None = None,
+        on_clear: Callable[[], None] | None = None,
     ) -> None:
         self.app = app
         self._tokens = (
-            BearerTokens(auth_token, previous_token or "", previous_until, clock=clock)
+            BearerTokens(
+                auth_token,
+                previous_token or "",
+                previous_until,
+                clock=clock,
+                resolver=resolver,
+                on_admin=on_admin,
+                on_clear=on_clear,
+            )
             if auth_token
             else None
         )

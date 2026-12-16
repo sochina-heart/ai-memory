@@ -4674,6 +4674,13 @@ def _build_asgi_app() -> Any:
         raise RuntimeError("MCP streamable_http_app failed to initialize")
     app = http_limits.BodySizeLimitMiddleware(app, rt.MAX_HTTP_CONTENT_LENGTH)
     limiter = None
+    from app import access_tokens
+
+    token_hooks = {
+        "resolver": access_tokens.accept_credential,
+        "on_admin": access_tokens.adopt_admin,
+        "on_clear": access_tokens.clear_grant,
+    }
     if rt.RATE_LIMIT:
         # Inside auth when a token is configured: only verified traffic shares the
         # bearer bucket. Forged Authorization values collapse to the client IP.
@@ -4686,6 +4693,7 @@ def _build_asgi_app() -> Any:
             auth_token=rt.ACCESS_TOKEN or None,
             previous_token=rt.PREVIOUS_TOKEN or None,
             previous_until=rt.PREVIOUS_TOKEN_UNTIL if rt.PREVIOUS_TOKEN else None,
+            **token_hooks,
         )
         app = limiter
     if rt.ACCESS_TOKEN:
@@ -4694,6 +4702,7 @@ def _build_asgi_app() -> Any:
             rt.ACCESS_TOKEN,
             previous_token=rt.PREVIOUS_TOKEN,
             previous_until=rt.PREVIOUS_TOKEN_UNTIL if rt.PREVIOUS_TOKEN else None,
+            **token_hooks,
         )
     site: Any = activity_lib.ActivitySite(
         app,
@@ -4703,6 +4712,7 @@ def _build_asgi_app() -> Any:
         previous_until=rt.PREVIOUS_TOKEN_UNTIL if rt.PREVIOUS_TOKEN else None,
         origins=rt.ACTIVITY_ORIGINS,
         limiter=limiter,
+        **token_hooks,
     )
     from app.static_site import StaticSite
 

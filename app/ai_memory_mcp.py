@@ -131,6 +131,10 @@ bg.mcp = mcp
 
 # --- Tool registration (docstrings stay on the feature-module functions) ---
 
+from app.access_tokens import memory_token_create as _memory_token_create  # noqa: E402
+from app.access_tokens import memory_token_list as _memory_token_list  # noqa: E402
+from app.access_tokens import memory_token_revoke as _memory_token_revoke  # noqa: E402
+from app.access_tokens import memory_token_rotate as _memory_token_rotate  # noqa: E402
 from app.ai_memory_background import memory_absorb as _memory_absorb  # noqa: E402
 from app.ai_memory_background import memory_backup as _memory_backup  # noqa: E402
 from app.ai_memory_background import memory_backup_drill as _memory_backup_drill  # noqa: E402
@@ -177,6 +181,17 @@ def _guard(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
 
     @wraps(fn)
     def wrapped(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        from app import access_tokens
+
+        grant = access_tokens.current()
+        if grant is not None and grant.role != "admin":
+            bound = signature.bind(*args, **kwargs)
+            bound.apply_defaults()
+            denied = access_tokens.narrow(fn.__name__, bound.arguments)
+            if denied:
+                return {"ok": False, "error": denied}
+            args = ()
+            kwargs = dict(bound.arguments)
         missing = rt.missing_runtime_config()
         if missing:
             return {"ok": False, "error": "service unavailable", "missing": missing}
@@ -228,6 +243,10 @@ memory_absorb = mcp.tool()(_guard(_memory_absorb))
 memory_import_transcripts = mcp.tool()(_guard(_memory_import_transcripts))
 memory_skill_drafts = mcp.tool()(_guard(_memory_skill_drafts))
 memory_health = mcp.tool()(_memory_health)
+memory_token_list = mcp.tool()(_memory_token_list)
+memory_token_create = mcp.tool()(_memory_token_create)
+memory_token_rotate = mcp.tool()(_memory_token_rotate)
+memory_token_revoke = mcp.tool()(_memory_token_revoke)
 
 
 def main() -> None:

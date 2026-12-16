@@ -710,10 +710,20 @@ class ActivitySite:
         previous_until: float | None = None,
         origins: Sequence[str] = (),
         limiter: Any = None,
+        resolver: Any = None,
+        on_admin: Any = None,
+        on_clear: Any = None,
     ) -> None:
         self.app = app
         self.journal = journal
-        self._tokens = BearerTokens(token, previous_token, previous_until)
+        self._tokens = BearerTokens(
+            token,
+            previous_token,
+            previous_until,
+            resolver=resolver,
+            on_admin=on_admin,
+            on_clear=on_clear,
+        )
         self._origins = {item.strip().rstrip("/") for item in origins if item and item.strip()}
         self._limiter = limiter
 
@@ -775,6 +785,11 @@ class ActivitySite:
         if self._tokens.enabled and not _bearer_ok(scope, self._tokens):
             await _send_json(send, 401, {"error": "unauthorized"}, allow, authenticate=True)
             return
+        from app import access_tokens
+
+        if access_tokens.site_denied("/activity/api"):
+            await _send_json(send, 403, {"error": "forbidden"}, allow)
+            return
         raw_day = _query(scope, "day")
         if raw_day:
             if not _day_ok(raw_day):
@@ -810,6 +825,11 @@ class ActivitySite:
             return
         if self._tokens.enabled and not _bearer_ok(scope, self._tokens):
             await _send_json(send, 401, {"error": "unauthorized"}, allow, authenticate=True)
+            return
+        from app import access_tokens
+
+        if access_tokens.site_denied("/metrics"):
+            await _send_json(send, 403, {"error": "forbidden"}, allow)
             return
         body = metrics.render().encode("utf-8")
         await _send(

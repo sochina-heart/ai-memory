@@ -503,6 +503,25 @@ def connect(path: str) -> sqlite3.Connection:
         ON memory_audit (memory_id, id)
         """
     )
+    # Scoped bearers for this instance. The secret is stored as a hash.
+    # The env access token is not a row here.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS access_token (
+            id TEXT PRIMARY KEY,
+            secret_hash TEXT NOT NULL,
+            role TEXT NOT NULL,
+            scope_kind TEXT NOT NULL,
+            scope_value TEXT NOT NULL DEFAULT '',
+            label TEXT NOT NULL DEFAULT '',
+            expires_at TEXT NOT NULL DEFAULT '',
+            grace_until TEXT NOT NULL DEFAULT '',
+            revoked_at TEXT NOT NULL DEFAULT '',
+            rotated_to TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """
+    )
     _tighten(file)
     return connection
 

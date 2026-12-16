@@ -372,6 +372,10 @@ def methods_for(path: str) -> str | None:
         return "GET, POST, OPTIONS"
     if path == "/dashboard/schedules/run":
         return _POST
+    if path == "/dashboard/tokens":
+        return "GET, POST, OPTIONS"
+    if path in {"/dashboard/tokens/rotate", "/dashboard/tokens/revoke"}:
+        return _POST
     if path.startswith("/dashboard/tools/"):
         name = path.removeprefix("/dashboard/tools/")
         if name in _TOOLS and "/" not in name:
@@ -389,6 +393,16 @@ def handle(
     journal: ActivityLog,
 ) -> tuple[int, dict[str, Any]]:
     """Run one dashboard call. The HTTP method is already known to be allowed."""
+    from app import access_tokens
+
+    query = dict(query)
+    if body is not None:
+        body = dict(body)
+    denied = access_tokens.constrain(_method, path, query, body)
+    if denied:
+        return 403, {"ok": False, "error": denied}
+    if path == "/dashboard/tokens" or path.startswith("/dashboard/tokens/"):
+        return access_tokens.dashboard_route(_method, path, body)
     if path == "/dashboard/summary":
         return _summary(query, journal)
     if path == "/dashboard/activity/trend":

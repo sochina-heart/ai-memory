@@ -171,6 +171,8 @@ brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有�
 
 `GET /metrics` 用 Prometheus 文本给出检索耗时、拒答次数、队列深度、备份失败和图库熔断。设了访问令牌就要带 Bearer。告警 webhook 和抓取方式见 [operations.md](../operations/operations.md)。
 
+管理员令牌之外，可以签发本实例的分权限令牌。`memory_token_create` 的 `role` 是 `read` 或 `write`，`scope` 是 `all`、`project` 或 `global`。`project` 只在 `scope=project` 时必填。`expires_at` 是带时区的 ISO-8601，留空则不过期。响应里的 `token` 形如 `aim.<id>.<secret>`，只此一次。`memory_token_list` 不返回明文。`memory_token_rotate` 换一把新令牌，旧令牌在 `grace_until` 前仍可用。`memory_token_revoke` 马上作废。只读令牌不能写、不能删、不能审核。项目令牌只能碰那个项目，检索不再带上 global。global 令牌不能写进项目。备份、配置、导入导出和签发令牌仍要管理员令牌。仪表盘同一组路径是 `GET/POST /dashboard/tokens`、`POST /dashboard/tokens/rotate`、`POST /dashboard/tokens/revoke`。
+
 仪表盘「检索与图谱」里的「试调」走同一条 `POST /dashboard/search`，并带 `explain: true`。留空的旋钮用线上值；填了的 `rrf_k`、`rrf_w_dense`、`rrf_w_bm25`、`rrf_w_entity`、`mmr_lambda`、`abstain_cosine_min` 只覆盖这一次，不写回配置。响应里的 `explain.weights` 是这次生效的数，`explain.abstain.reason` 为 `no_relevant_match` 时本页被清空。每条命中的 `explain` 给出向量、关键词、实体三路贡献，以及访问、质量、引用因子。`explain.mmr_dropped` 是 MMR 没放进本页的 id。普通「检索」和「简报」不带这些旋钮。
 
 `GET /dashboard/timeline` 按项目列出版本链，旧版本和已失效的行留在链上，私密记忆不出现。`as_of` 只改变每一版在那天是否 `active`，不改变链的成员。`entity` 是正文子串，大小写不敏感，链上任一版匹配就保留整条链。一次最多扫描 2000 条，超出时 `truncated` 为 true。仪表盘「演化时间线」用滑块写这个 `as_of`。

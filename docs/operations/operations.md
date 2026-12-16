@@ -238,7 +238,7 @@ docker run -d --name ai-memory-prometheus \
 - 请求记录可外送 webhook（`AI_MEMORY_AUDIT_WEBHOOK_URL`），载荷与本地 JSONL 同形、不含正文；设 `AI_MEMORY_AUDIT_WEBHOOK_SECRET` 时带 `X-AI-Memory-Signature: sha256=<HMAC-SHA256>`。后台单线程有界队列（256），超时 5 秒，5xx/408/429 最多试 3 次，其他 4xx 不重试；`AI_MEMORY_ACTIVITY=false` 只关本地 JSONL，webhook 仍发。反代 Basic Auth 与 TLS 配置见 [docker.md](../guides/docker.md)。
 - MCP Host / Origin 白名单：未设 `AI_MEMORY_ALLOWED_HOSTS` 时默认只有 `HOST`、`HOST:PORT` 与本机 hostname，不含外部映射地址；对外入口须显式配置 `AI_MEMORY_ALLOWED_HOSTS`。未设 `AI_MEMORY_ALLOWED_ORIGINS` 时按 hosts 生成 `http://…` 与 `https://…`。
 - 请求体默认上限 64 KiB，超限 413；伪造 `Content-Length` 也拦得住。
-- 一把 token 可以读、改、删任意 id，按单人使用来管。
+- 环境变量里的 `AI_MEMORY_ACCESS_TOKEN` 仍是这台实例的管理员令牌，能读、改、删。另外可以签发只读或可写令牌，范围是全部、某一个项目，或仅 global；可设过期时间。轮换会发一把新令牌，旧令牌在宽限期内继续可用，默认 24 小时，`grace_hours` 取 1–168。撤销立即失效。明文只在创建和轮换的响应里出现一次，库里只存哈希。这不是多租户。项目令牌不会读到 global，也不能备份、改配置或签发令牌。`/metrics` 和 `/activity/api` 只给管理员，以及范围为 all 的令牌。
 - 不把密钥、token、密码、私钥写进记忆：URL 里的 `user:pass@host`、`eyJ` 开头的 JWT，以及「密码 / 口令 / 密钥 / 秘钥 / 私钥」后紧跟分隔符的值会被拒绝。
 - `memory_export` / `memory_import` 只接受 `data/exports/` 下的相对文件名；归档和导出 gzip 有体积上限，避免压缩炸弹。
 
