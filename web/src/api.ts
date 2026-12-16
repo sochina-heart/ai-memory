@@ -23,6 +23,7 @@ import type {
   ProjectsView,
   SearchResponse,
   Summary,
+  TimelineResponse,
 } from './types.ts'
 
 const TOKEN_KEY = 'ai-memory-activity-token'
@@ -282,6 +283,20 @@ export function listMemories(query: MemoryListQuery, token: string, signal: Abor
   if (query.category) params.set('category', query.category)
   if (query.asOf) params.set('as_of', query.asOf)
   return expectOk(send(`/dashboard/memories?${params}`, { token, signal, timeoutMs: 30_000 }))
+}
+
+export function loadTimeline(
+  query: { project?: string; includeGlobal: boolean; entity?: string; asOf?: string; limit?: number },
+  token: string,
+  signal: AbortSignal,
+): Promise<TimelineResponse> {
+  const params = new URLSearchParams()
+  params.set('limit', String(query.limit ?? 40))
+  if (query.project) params.set('project', query.project)
+  if (!query.includeGlobal) params.set('include_global', 'false')
+  if (query.entity) params.set('entity', query.entity)
+  if (query.asOf) params.set('as_of', query.asOf)
+  return expectOk(send(`/dashboard/timeline?${params}`, { token, signal, timeoutMs: 30_000 }))
 }
 
 export function getMemory(id: string, token: string, signal: AbortSignal): Promise<MemoryDetail> {

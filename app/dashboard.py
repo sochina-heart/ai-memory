@@ -41,6 +41,7 @@ from app.ai_memory_search import (
     memory_history,
     memory_list,
     memory_search,
+    memory_timeline,
 )
 from app.ai_memory_write import (
     memory_add,
@@ -286,6 +287,7 @@ def methods_for(path: str) -> str | None:
     if path in {
         "/dashboard/summary",
         "/dashboard/memories",
+        "/dashboard/timeline",
         "/dashboard/core",
         "/dashboard/graph",
         "/dashboard/graph/view",
@@ -385,6 +387,8 @@ def handle(
         return _activity_trend(query, journal)
     if path == "/dashboard/memories":
         return _memories(query)
+    if path == "/dashboard/timeline":
+        return _timeline(query)
     if path.startswith("/dashboard/memories/"):
         return _memory(path.removeprefix("/dashboard/memories/"))
     if path == "/dashboard/search":
@@ -1632,6 +1636,27 @@ def _memories(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
         as_of=_blank(query.get("as_of")),
         include_cold=include_cold,
         include_private=include_private,
+        group=_blank(query.get("group")),
+    )
+    return _status(result), result
+
+
+def _timeline(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    include_global, error = _bool(query.get("include_global"), True, "include_global")
+    if error:
+        return 400, {"ok": False, "error": error}
+    limit, error = _int(query.get("limit"), 40, 1, 80, "limit")
+    if error:
+        return 400, {"ok": False, "error": error}
+    entity = _blank(query.get("entity"))
+    if entity is not None and len(entity) > 80:
+        return 400, {"ok": False, "error": "entity must be at most 80 characters"}
+    result = memory_timeline(
+        project=_blank(query.get("project")),
+        limit=limit,
+        include_global=include_global,
+        as_of=_blank(query.get("as_of")),
+        entity=entity,
         group=_blank(query.get("group")),
     )
     return _status(result), result

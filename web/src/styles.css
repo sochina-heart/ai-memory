@@ -795,6 +795,65 @@ td .row-actions {
   white-space: normal;
 }
 
+.timeline {
+  display: grid;
+  gap: 14px;
+}
+
+.timeline-chain {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.timeline-arrow {
+  align-self: center;
+  color: var(--faint);
+}
+
+.timeline-version {
+  flex: 0 0 220px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.timeline-version.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.timeline-version time,
+.timeline-version p {
+  display: block;
+  margin: 0 0 6px;
+}
+
+.timeline-version p {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.timeline-slider {
+  display: grid;
+  gap: 6px;
+  max-width: 56rem;
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.timeline-slider input[type='range'] {
+  width: 100%;
+}
+
 .linkish {
   margin-right: 0.6rem;
   padding: 0;

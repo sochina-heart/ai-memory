@@ -169,6 +169,8 @@ brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有�
 
 仪表盘「检索与图谱」里的「试调」走同一条 `POST /dashboard/search`，并带 `explain: true`。留空的旋钮用线上值；填了的 `rrf_k`、`rrf_w_dense`、`rrf_w_bm25`、`rrf_w_entity`、`mmr_lambda`、`abstain_cosine_min` 只覆盖这一次，不写回配置。响应里的 `explain.weights` 是这次生效的数，`explain.abstain.reason` 为 `no_relevant_match` 时本页被清空。每条命中的 `explain` 给出向量、关键词、实体三路贡献，以及访问、质量、引用因子。`explain.mmr_dropped` 是 MMR 没放进本页的 id。普通「检索」和「简报」不带这些旋钮。
 
+`GET /dashboard/timeline` 按项目列出版本链，旧版本和已失效的行留在链上，私密记忆不出现。`as_of` 只改变每一版在那天是否 `active`，不改变链的成员。`entity` 是正文子串，大小写不敏感，链上任一版匹配就保留整条链。一次最多扫描 2000 条，超出时 `truncated` 为 true。仪表盘「演化时间线」用滑块写这个 `as_of`。
+
 ## 核心记忆
 
 每个 scope 三块：`who` 是身份，`where` 是环境，`task` 是当前任务。合计不超过 `AI_MEMORY_CORE_MAX_CHARS`（默认 2000），身份占一半，环境和任务各四分之一。某一块超限只拒绝这一块，不会让模型改写另外两块。不传 `slot` 时写入 `who`，旧数据也算 `who`。`memory_core_get` 的 `core` 仍是 `who`，`slots` 里有三块和各自的 `limits`。再写同一块会新插入一条，另一块不动，并把这一块的上一版标上 `invalid_at` 和 `superseded_by`。正文还在，`memory_get` 和 `memory_core_history` 都能读到；但后台清理（`AI_MEMORY_PURGE*`）会在失效满 `AI_MEMORY_PURGE_AFTER_DAYS`（默认 90 天）后物理删除，超过这个窗口的版本和 `as_of` 回看就找不回来了。空字符串同样只是标失效，不删点。`memory_core_restore(memory_id)` 把选中的那版重新设为当前，现在生效的那版改成失效。`as_of` 因此也能看到当时的核心记忆。后台把事实补进核心记忆时走同一条路径，补错了可以回到补之前的那一版。进写锁时再对一下当前文本；和算向量时看到的不一样，就在锁外按新文本重算后再写。落库前若又被改过，这次补写放弃，不会盖掉你刚 pin 的那块。对话窗口满了之后怎么摘要，仍由客户端自己做，这个服务看不到那条消息流。

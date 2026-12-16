@@ -204,6 +204,42 @@ export type MemoryDetail = {
   version_next?: string
 }
 
+export type TimelineVersion = {
+  id: string
+  excerpt?: string
+  created_at?: string | null
+  valid_from?: string | null
+  valid_to?: string | null
+  invalid_at?: string | null
+  supersedes?: string | null
+  superseded_by?: string | null
+  category?: string | null
+  scope?: string | null
+  active?: boolean
+}
+
+export type TimelineChain = {
+  id: string
+  active_id?: string | null
+  versions: TimelineVersion[]
+}
+
+export type TimelineResponse = {
+  ok?: boolean
+  error?: string
+  project?: string | null
+  entity?: string
+  as_of?: string | null
+  scanned?: number
+  truncated?: boolean
+  total?: number
+  count?: number
+  earliest?: string | null
+  latest?: string | null
+  note?: string
+  chains?: TimelineChain[]
+}
+
 export type SearchResponse = {
   ok?: boolean
   error?: string

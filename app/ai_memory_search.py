@@ -18,6 +18,8 @@ from app.retrieval import cosine_similarity, mmr_select
 
 _MISSING_UPDATED = datetime.min.replace(tzinfo=UTC)
 _ENTITY_MEMORY_CAP = 5
+_TIMELINE_SCAN = 2000
+_TIMELINE_EXCERPT = 160
 _GRAPH_SEED_CAP = 12
 _ENTITY_RRF_CAP = 8
 _ENTITY_HOPS = 2
@@ -2346,6 +2348,204 @@ def memory_list(
         return rt._finish(payload, started, "memory_list")
     except Exception:
         return rt._internal_error(started, "memory_list")
+
+
+def _timeline_excerpt(text: str) -> str:
+    flat = " ".join(text.split())
+    if len(flat) <= _TIMELINE_EXCERPT:
+        return flat
+    return flat[: _TIMELINE_EXCERPT - 1] + "…"
+
+
+def _timeline_scroll(user_id: str, room: int) -> tuple[dict[str, dict[str, Any]], int, bool]:
+    """Payloads in one scope, including superseded and expired rows. Skips private."""
+    found: dict[str, dict[str, Any]] = {}
+    if room <= 0 or rt.QDRANT_CLIENT is None or rt.VECTOR_STORE != "qdrant":
+        return found, 0, False
+    must = [rt.models.FieldCondition(key="user_id", match=rt.models.MatchValue(value=user_id))]
+    scroll_filter = rt.models.Filter(must=must)
+    offset = None
+    examined = 0
+    while examined < room:
+        points, offset = rt.QDRANT_CLIENT.scroll(
+            collection_name=rt.COLLECTION,
+            scroll_filter=scroll_filter,
+            limit=min(256, room - examined),
+            offset=offset,
+            with_payload=True,
+            with_vectors=False,
+        )
+        for point in points:
+            examined += 1
+            payload = dict(point.payload or {})
+            if not policy.is_private(payload):
+                found[str(point.id)] = payload
+            if examined >= room:
+                break
+        if offset is None or examined >= room:
+            return found, examined, offset is not None and examined >= room
+    return found, examined, True
+
+
+def _timeline_chains(nodes: Mapping[str, Mapping[str, Any]]) -> list[list[str]]:
+    seen: set[str] = set()
+    chains: list[list[str]] = []
+    for point_id in nodes:
+        if point_id in seen:
+            continue
+        ordered = policy.walk_version_chain(point_id, nodes, max_depth=32)
+        if not ordered:
+            ordered = [point_id]
+        seen.update(ordered)
+        chains.append(ordered)
+    return chains
+
+
+def memory_timeline(
+    project: str | None = None,
+    limit: int = 40,
+    include_global: bool = True,
+    as_of: str | None = None,
+    entity: str | None = None,
+    group: str | None = None,
+) -> dict[str, Any]:
+    """Version chains in a scope, marked active at `as_of`.
+
+    Superseded and expired rows stay in the chain. Private rows stay out.
+    `entity` keeps a chain when any version's text contains that string.
+    The scan stops at 2000 points and sets `truncated`. Nothing is written.
+    """
+    started = time.perf_counter()
+    try:
+        count = rt._bounded_int(limit, default=40, minimum=1, maximum=80)
+        if count is None:
+            return rt._finish(
+                {"ok": False, "error": "limit must be an integer between 1 and 80"},
+                started,
+                "memory_timeline",
+            )
+        needle = " ".join((entity or "").casefold().split())
+        if len(needle) > 80:
+            return rt._finish(
+                {"ok": False, "error": "entity must be at most 80 characters"},
+                started,
+                "memory_timeline",
+            )
+        users, ref, scope_error = rt._read_scopes(
+            project, include_global=include_global, group=group
+        )
+        if scope_error:
+            return rt._finish({"ok": False, "error": scope_error}, started, "memory_timeline")
+        moment, as_of_error = policy.parse_as_of(as_of)
+        if as_of_error:
+            return rt._finish({"ok": False, "error": as_of_error}, started, "memory_timeline")
+        nodes: dict[str, dict[str, Any]] = {}
+        scopes: dict[str, str] = {}
+        scanned = 0
+        truncated = False
+        room = _TIMELINE_SCAN
+        for user_id, scope in users:
+            found, examined, more = _timeline_scroll(user_id, room)
+            scanned += examined
+            room -= examined
+            for point_id, payload in found.items():
+                nodes[point_id] = payload
+                scopes[point_id] = scope
+            if more:
+                truncated = True
+                break
+            if room <= 0:
+                break
+        chains = [
+            ordered
+            for ordered in _timeline_chains(nodes)
+            if _timeline_matches(ordered, nodes, needle)
+        ]
+
+        def _stamp(point_id: str) -> datetime:
+            payload = nodes[point_id]
+            return (
+                policy.parse_ts(payload.get("created_at"))
+                or policy.parse_ts(payload.get("valid_from"))
+                or _MISSING_UPDATED
+            )
+
+        chains.sort(key=lambda ordered: _stamp(ordered[-1]), reverse=True)
+        total = len(chains)
+        page = chains[:count]
+        earliest: datetime | None = None
+        latest: datetime | None = None
+        rendered: list[dict[str, Any]] = []
+        for ordered in page:
+            versions: list[dict[str, Any]] = []
+            active_id = None
+            for point_id in reversed(ordered):
+                if not policy.is_hidden(nodes[point_id], as_of=moment):
+                    active_id = point_id
+                    break
+            for point_id in ordered:
+                payload = nodes[point_id]
+                created = policy.parse_ts(payload.get("created_at"))
+                if created is not None:
+                    earliest = created if earliest is None else min(earliest, created)
+                    latest = created if latest is None else max(latest, created)
+                versions.append(
+                    _timeline_version(point_id, payload, scopes.get(point_id, ""), moment)
+                )
+            rendered.append(
+                {
+                    "id": ordered[0],
+                    "active_id": active_id,
+                    "versions": versions,
+                }
+            )
+        payload_out: dict[str, Any] = {
+            "ok": True,
+            "project": None if ref is None else ref.label,
+            "entity": needle,
+            "as_of": as_of,
+            "scanned": scanned,
+            "truncated": truncated,
+            "total": total,
+            "count": len(rendered),
+            "earliest": None if earliest is None else earliest.isoformat(),
+            "latest": None if latest is None else latest.isoformat(),
+            "chains": rendered,
+        }
+        if rt.QDRANT_CLIENT is None or rt.VECTOR_STORE != "qdrant":
+            payload_out["note"] = "qdrant_unavailable"
+        return rt._finish(payload_out, started, "memory_timeline")
+    except Exception:
+        return rt._internal_error(started, "memory_timeline")
+
+
+def _timeline_matches(
+    ordered: Sequence[str], nodes: Mapping[str, Mapping[str, Any]], needle: str
+) -> bool:
+    if not needle:
+        return True
+    for point_id in ordered:
+        text = " ".join(rt._payload_text(nodes[point_id]).casefold().split())
+        if needle in text:
+            return True
+    return False
+
+
+def _timeline_version(
+    point_id: str, payload: Mapping[str, Any], scope: str, moment: datetime | None
+) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "id": point_id,
+        "excerpt": _timeline_excerpt(rt._payload_text(payload)),
+        "created_at": payload.get("created_at"),
+        "category": payload.get("category"),
+        "scope": scope,
+        "active": not policy.is_hidden(payload, as_of=moment),
+    }
+    for key in ("valid_from", "valid_to", "invalid_at", "supersedes", "superseded_by"):
+        if payload.get(key):
+            item[key] = payload.get(key)
+    return item
 
 
 def memory_get(memory_id: str) -> dict[str, Any]:

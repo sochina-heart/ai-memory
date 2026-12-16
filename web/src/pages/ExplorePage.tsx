@@ -2,10 +2,12 @@ import { Tabs } from '../components/ui/Tabs.tsx'
 import { readEnum, useRoute } from '../route.tsx'
 import { GraphPage } from './GraphPage.tsx'
 import { SearchPage } from './SearchPage.tsx'
+import { TimelinePage } from './TimelinePage.tsx'
 
 const TABS = [
   { value: 'search', label: '智能检索' },
   { value: 'graph', label: '知识图谱' },
+  { value: 'timeline', label: '演化时间线' },
 ] as const
 
 const VALUES = TABS.map((tab) => tab.value)
@@ -27,6 +29,7 @@ export function ExplorePage() {
       </div>
       {tab === 'search' ? <SearchPage /> : null}
       {tab === 'graph' ? <GraphPage /> : null}
+      {tab === 'timeline' ? <TimelinePage /> : null}
     </>
   )
 }

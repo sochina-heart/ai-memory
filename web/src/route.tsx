@@ -34,7 +34,7 @@ export const ROUTES = [
     path: '/search',
     label: '检索与图谱',
     group: '记忆与检索',
-    keywords: '检索 搜索 图谱 graph 知识 关系 semantic keyword hybrid 试调 explain',
+    keywords: '检索 搜索 图谱 graph 知识 关系 semantic keyword hybrid 试调 explain 时间线 演化',
   },
   // 历史与维护
   {
