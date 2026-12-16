@@ -3132,55 +3132,14 @@ def _run_triage_if_due() -> tuple[bool, float]:
     now = datetime.now().astimezone()
     if not _triage_due(now):
         return False, 60.0
-    from app import review_triage_job
+    from app import scheduler
 
     try:
-        result = review_triage_job.run(
-            buckets=rt.TRIAGE_BUCKETS,
-            limit=rt.TRIAGE_LIMIT,
-            dry_run=False,
-        )
+        outcome = scheduler.invoke("triage", manual=False)
     except Exception:
         rt.logger.warning("review triage failed", exc_info=True)
         return False, 1800.0
-    applied = result.get("applied") or {}
-    try:
-        _triage_state_path().write_text(
-            json.dumps(
-                {
-                    "last_run": now.isoformat(timespec="seconds"),
-                    "pending": result.get("pending"),
-                    "counts": result.get("counts"),
-                    "applied": applied,
-                    "report": result.get("report"),
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-    except Exception:
-        rt.logger.warning("triage state write failed", exc_info=True)
-    rt.logger.info(
-        "review triage pending=%s accepted=%s rejected=%s failed=%s buckets=%s report=%s",
-        result.get("pending"),
-        applied.get("accepted"),
-        applied.get("rejected"),
-        applied.get("failed"),
-        ",".join(rt.TRIAGE_BUCKETS),
-        result.get("report"),
-    )
-    schedule_state.record(
-        "triage",
-        f"{result.get('pending') or 0} 待审 · 处置 "
-        f"{(applied.get('accepted') or 0) + (applied.get('rejected') or 0)}",
-        stats={
-            "pending": result.get("pending"),
-            "counts": result.get("counts"),
-            "applied": applied,
-        },
-    )
-    return bool(applied.get("accepted") or applied.get("rejected")), 60.0
+    return outcome.ran, 60.0
 
 
 _workflow_review_next = 0.0
@@ -3341,169 +3300,14 @@ def _run_due_maintenance(
     next_purge: float,
 ) -> tuple[float, float, float, float, bool]:
     """Run due backfill / evolve / cold / purge / tally. Returns stamps and whether work ran."""
-    global _workflow_review_next, _tally_next
-    now = time.monotonic()
-    ran = False
-    if now >= next_backfill:
-        next_backfill = now + rt.BACKFILL_INTERVAL
-        try:
-            pending = _backfill_ids(4)
-            if pending:
-                _distill_ids(pending)
-                ran = True
-        except Exception:
-            rt.logger.exception("backfill failed")
-            next_backfill = now + min(300.0, rt.BACKFILL_INTERVAL)
-            schedule_state.record("backfill", "补蒸馏失败", ok=False)
-        else:
-            schedule_state.record(
-                "backfill",
-                f"补 {len(pending)} 条",
-                stats={"picked": len(pending)},
-            )
-    if rt.EVOLVE and now >= next_evolve:
-        pending = _evolution_batch(rt.EVOLVE_BATCH)
-        if not pending:
-            next_evolve = now + rt.EVOLVE_INTERVAL
-            schedule_state.record("evolve", "无待复查", stats={"picked": 0})
-        else:
-            try:
-                totals = _evolve_group(
-                    pending[0][0],
-                    [memory_id for _user, memory_id in pending],
-                )
-            except Exception:
-                rt.logger.exception("evolve failed")
-                next_evolve = now + 300
-                schedule_state.record("evolve", "复查失败", ok=False)
-            else:
-                next_evolve = now + rt.EVOLVE_INTERVAL
-                rt.logger.info(
-                    "evolve facts=%s links=%s promoted=%s",
-                    totals["facts"],
-                    totals["links"],
-                    totals["promoted"],
-                )
-                schedule_state.record(
-                    "evolve",
-                    f"复查 {len(pending)} · 提升 {totals['promoted']}",
-                    stats={
-                        "picked": len(pending),
-                        "facts": totals["facts"],
-                        "links": totals["links"],
-                        "promoted": totals["promoted"],
-                    },
-                )
-            ran = True
-    if rt.COLD and now >= next_cold:
-        try:
-            chilled = _mark_cold_batch()
-        except Exception:
-            rt.logger.exception("cold mark failed")
-            next_cold = now + 300
-            schedule_state.record("cold", "标记失败", ok=False)
-        else:
-            next_cold = now + rt.COLD_INTERVAL
-            schedule_state.record("cold", f"标记 {chilled} 条", stats={"marked": chilled})
-            if chilled:
-                rt.logger.info("cold marked=%s", chilled)
-                ran = True
-    if rt.PURGE and now >= next_purge:
-        try:
-            purged = _purge_pass()
-        except Exception:
-            rt.logger.exception("purge failed")
-            next_purge = now + 3600
-            schedule_state.record("purge", "清理失败", ok=False)
-        else:
-            next_purge = _slice_deadline(
-                now,
-                wrapped=purged.wrapped,
-                failed=purged.failed,
-                interval=rt.PURGE_INTERVAL,
-            )
-            if purged.failed:
-                schedule_state.record("purge", "清理失败", ok=False)
-            else:
-                text = (
-                    f"清理 {purged.taken} 条"
-                    if purged.wrapped
-                    else f"清理 {purged.taken} 条 · 续扫"
-                )
-                schedule_state.record("purge", text, stats={"purged": purged.taken})
-                if purged.taken:
-                    rt.logger.info("purged=%s", purged.taken)
-                if purged.taken or not purged.wrapped:
-                    ran = True
-    if rt.WORKFLOW_REVIEW_SWEEP:
-        _pull_workflow_review_deadline(now)
-        if now >= _workflow_review_next:
-            try:
-                reviewed, sweep = _workflow_pass()
-            except Exception:
-                rt.logger.exception("workflow review sweep failed")
-                _workflow_review_next = now + 300
-                schedule_state.record("workflow_review", "清理失败", ok=False)
-            else:
-                if sweep.failed:
-                    _workflow_review_next = now + 300
-                    schedule_state.record("workflow_review", "清理失败", ok=False)
-                else:
-                    _workflow_review_next = _slice_deadline(
-                        now,
-                        wrapped=sweep.wrapped,
-                        failed=False,
-                        interval=rt.WORKFLOW_REVIEW_SWEEP_INTERVAL,
-                    )
-                    text = _workflow_review_text(reviewed)
-                    if not sweep.wrapped:
-                        text = f"{text} · 续扫"
-                    schedule_state.record("workflow_review", text, stats=reviewed)
-                    if (
-                        reviewed["cleared_recheck"]
-                        or reviewed["promoted"]
-                        or reviewed["cleared_pending"]
-                        or not sweep.wrapped
-                    ):
-                        rt.logger.info("workflow review %s", text)
-                        ran = True
-    if rt.TALLY and now >= _tally_next:
-        from app import collection_scan
+    from app import scheduler
 
-        try:
-            finished, failed, pages = collection_scan.tally_slice()
-        except Exception:
-            rt.logger.exception("tally failed")
-            _tally_next = now + 300
-            schedule_state.record("tally", "盘点失败", ok=False)
-        else:
-            _tally_next = _slice_deadline(
-                now,
-                wrapped=finished,
-                failed=failed,
-                interval=rt.TALLY_INTERVAL,
-            )
-            if failed:
-                schedule_state.record("tally", "盘点失败", ok=False)
-            elif finished:
-                schedule_state.record("tally", "盘点完成", stats={"pages": pages})
-            else:
-                schedule_state.record("tally", f"续扫 {pages} 页", stats={"pages": pages})
-                ran = True
-    try:
-        from app import retention
-
-        if retention.maybe_apply():
-            ran = True
-    except Exception:
-        rt.logger.exception("retention pass failed")
-    try:
-        from app import health_report
-
-        health_report.maybe_refresh()
-    except Exception:
-        rt.logger.exception("health report pass failed")
-    return next_backfill, next_evolve, next_cold, next_purge, ran
+    return scheduler.run_due(
+        next_backfill=next_backfill,
+        next_evolve=next_evolve,
+        next_cold=next_cold,
+        next_purge=next_purge,
+    )
 
 
 def run_schedule_now(key: str) -> dict[str, Any]:
@@ -3513,120 +3317,9 @@ def run_schedule_now(key: str) -> dict[str, Any]:
     the daily bookkeeping (triage-state.json), so pressing the button in the
     morning does not cancel tonight's scheduled pass.
     """
-    now = datetime.now().astimezone()
-    try:
-        if key == "backfill":
-            picked = _backfill_ids(4)
-            if picked:
-                _distill_ids(picked)
-            text = f"补 {len(picked)} 条"
-            schedule_state.record("backfill", text, stats={"picked": len(picked)})
-            return {"ok": True, "text": text}
-        if key == "evolve":
-            pending = _evolution_batch(rt.EVOLVE_BATCH)
-            if not pending:
-                schedule_state.record("evolve", "无待复查", stats={"picked": 0})
-                return {"ok": True, "text": "无待复查"}
-            totals = _evolve_group(
-                pending[0][0],
-                [memory_id for _user, memory_id in pending],
-            )
-            text = f"复查 {len(pending)} · 提升 {totals['promoted']}"
-            schedule_state.record(
-                "evolve",
-                text,
-                stats={
-                    "picked": len(pending),
-                    "facts": totals["facts"],
-                    "links": totals["links"],
-                    "promoted": totals["promoted"],
-                },
-            )
-            return {"ok": True, "text": text}
-        if key == "cold":
-            marked = _mark_cold_batch()
-            text = f"标记 {marked} 条"
-            schedule_state.record("cold", text, stats={"marked": marked})
-            return {"ok": True, "text": text}
-        if key == "purge":
-            purged = _purge_pass()
-            if purged.failed:
-                schedule_state.record("purge", "清理失败", ok=False)
-                return {"ok": False, "text": "清理失败"}
-            text = f"清理 {purged.taken} 条" if purged.wrapped else f"清理 {purged.taken} 条 · 续扫"
-            schedule_state.record("purge", text, stats={"purged": purged.taken})
-            return {"ok": True, "text": text}
-        if key == "workflow_review":
-            reviewed, sweep = _workflow_pass()
-            if sweep.failed:
-                schedule_state.record("workflow_review", "清理失败", ok=False)
-                return {"ok": False, "text": "清理失败"}
-            text = _workflow_review_text(reviewed)
-            if not sweep.wrapped:
-                text = f"{text} · 续扫"
-            schedule_state.record("workflow_review", text, stats=reviewed)
-            return {"ok": True, "text": text}
-        if key == "health_report":
-            from app import health_report
+    from app import scheduler
 
-            report = health_report.refresh_now()
-            counts = report.get("counts") or {}
-            total = sum(value for value in counts.values() if isinstance(value, int))
-            text = f"巡检 {total} 条"
-            schedule_state.record("health_report", text, stats=counts)
-            return {"ok": True, "text": text}
-        if key == "tally":
-            from app import collection_scan
-
-            finished, failed, pages = collection_scan.tally_slice()
-            if failed:
-                schedule_state.record("tally", "盘点失败", ok=False)
-                return {"ok": False, "text": "盘点失败"}
-            text = "盘点完成" if finished else f"续扫 {pages} 页"
-            schedule_state.record("tally", text, stats={"pages": pages})
-            return {"ok": True, "text": text}
-        if key == "review":
-            moved = _archive_expired()
-            return {"ok": True, "text": f"归档 {moved} 条"}
-        if key == "triage":
-            from app import review_triage_job
-
-            result = review_triage_job.run(
-                buckets=rt.TRIAGE_BUCKETS,
-                limit=rt.TRIAGE_LIMIT,
-                dry_run=False,
-            )
-            applied = result.get("applied") or {}
-            decided = (applied.get("accepted") or 0) + (applied.get("rejected") or 0)
-            text = f"{result.get('pending') or 0} 待审 · 处置 {decided}"
-            schedule_state.record(
-                "triage",
-                text,
-                stats={
-                    "pending": result.get("pending"),
-                    "counts": result.get("counts"),
-                    "applied": applied,
-                },
-            )
-            return {"ok": True, "text": text}
-        if key == "summary":
-            day = summary_lib.previous_local_day(now)
-            result = _run_summary(day, None)
-            text = f"{day.isoformat()} 存 {result.get('count') or 0} 条"
-            schedule_state.record(
-                "summary",
-                text,
-                stats={"day": day.isoformat(), "stored": result.get("count")},
-            )
-            return {"ok": True, "text": text}
-        if key == "backup":
-            ok = _scheduled_backup("manual")
-            return {"ok": ok, "text": "备份完成" if ok else "备份失败，详见日志"}
-    except Exception:
-        rt.logger.warning("manual schedule run failed: %s", key, exc_info=True)
-        schedule_state.record(key, "手动运行失败", ok=False)
-        return {"ok": False, "text": "运行失败，详见日志"}
-    return {"ok": False, "text": "未知任务"}
+    return scheduler.run_now(key)
 
 
 def _distill_loop() -> None:
