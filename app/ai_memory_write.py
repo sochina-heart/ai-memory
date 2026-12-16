@@ -351,6 +351,7 @@ def memory_add(
     secret_ref: str | None = None,
     document_path: str | None = None,
     protected: bool = False,
+    group: str | None = None,
 ) -> dict[str, Any]:
     """Store one durable memory verbatim (no LLM rewrite on write).
 
@@ -399,6 +400,9 @@ def memory_add(
     Credentials follow AI_MEMORY_SECRET_POLICY: reject, redact, or store unchanged.
     protected: when true, the memory stays hot, is not distilled, and evolve will
     not supersede it.
+    group: slug stored in the group scope only when project is omitted. A project
+    write stays in that project. Bind the project with memory_group_bind so
+    search reads project, then the group, then global.
     """
     started = time.perf_counter()
     try:
@@ -446,7 +450,7 @@ def memory_add(
         if valid_error:
             return rt._finish({"ok": False, "error": valid_error}, started, "memory_add")
 
-        user_id, project_clean, scope, ref, scope_error = rt._write_scope(project)
+        user_id, project_clean, scope, ref, scope_error = rt._write_scope(project, group)
         if scope_error:
             return rt._finish({"ok": False, "error": scope_error}, started, "memory_add")
         if sensitivity_name == "private" and scope != "project":
@@ -588,7 +592,7 @@ def memory_add(
                 doc_path = (document_path or "").strip().replace("\\", "/")[:512]
                 metadata: dict[str, Any] = {
                     "scope": scope,
-                    "project": project_clean,
+                    "project": None if scope == "group" else project_clean,
                     "category": resolved_category,
                     "source": (source or "unknown").strip()[:64],
                     "kind": (kind or consolidate_lib.KIND_EPISODE).strip(),
@@ -610,6 +614,8 @@ def memory_add(
                         metadata["expiration_date"] = expiration
                 if pointer_missing:
                     metadata["pointer_missing"] = True
+                if scope == "group" and project_clean:
+                    metadata["group"] = project_clean
                 if protected:
                     metadata["protected"] = True
                 if policy.stages_for_trust(
@@ -699,7 +705,8 @@ def memory_add(
         payload: dict[str, Any] = {
             "ok": True,
             "scope": scope,
-            "project": project_clean,
+            "project": None if scope == "group" else project_clean,
+            "group": project_clean if scope == "group" else None,
             "project_kind": None if ref is None else ref.kind,
             "category": resolved_category,
             "count": len(added),

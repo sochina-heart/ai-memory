@@ -47,6 +47,7 @@ memory_brief（开场）
 | `memory_backup` | 把记忆正文（`memories.json`）打成归档；投影启用时额外带 `graph.json`（2026-12-13 起投影退役，实际不再有）；若仍有旧 `history.db` 会顺带打进包，服务已不再读写它。滚动不占写锁，中途新写入的点可能缺席这一份。配了 FTP、S3 或 WebDAV 时按片上传，中断可以续传 |
 | `memory_restore` | 一键回退到一份归档，记忆（以及包里若有的 `graph.json`）一起回放。本地没有文件时从远端分片下载，未完成的下载可以续传 |
 | `memory_export` | 把当前集合导成文件（id + payload，不含向量），只写 `data/exports/` 下的文件名。换集合或换模型前留一份 |
+| `memory_group_bind` / `memory_group_unbind` / `memory_group_list` | 把项目绑到一个组 slug。检索会带上项目、这个组，以及 `include_global` 时的全局。只传 `group`、不传 `project` 的写入落在组范围。项目写入仍落在项目上 |
 | `memory_import` | 把 `data/exports/` 里的 `memory_export` 文件导回当前集合。先批量重算向量，再在写锁里 upsert；锁忙返回 busy。集合不存在会自动建。gzip 压缩后或展开后超过 32 MiB 会拒绝 |
 | `memory_health` | 健康检查，含混合索引状态、`rrf_k`（权重和拒答门槛没有单独字段）、`neo4j` 是否启用（投影退役后恒为 false，属正常）、`graphiti_queue`、备份目标与上次成功时间 |
 | `memory_import_transcripts` | 把本机上的 Claude Code / Codex transcript（`.jsonl`，也接受 `.json` / `.txt`，或一个目录）读成对话文本，交给 `memory_absorb` 抽 `kind=fact`。原始对话不入库。`provenance_writer` 是 `import`，这一次写入按低信誉进 staging。`dry_run=true` 只返回将要写的条数，不调用 `memory_add`。单文件沿用 absorb 的末尾 20000 字。一个文件失败不影响其余。一次最多 100 个文件 |
@@ -57,7 +58,7 @@ memory_brief（开场）
 
 `GET /dashboard/memory-health` 只返回计数：从未访问（`last_accessed_at` 为空）、暂存及 `staging_reason`（没有 reason 的算 `confidence`；已经冷藏的暂存不计入）、已过期仍在库里的点、图上对不上现存记忆 id 的 episode（图没开时 `orphans.enabled` 为 false）、带 `superseded_by` 或 `workflow_review` 的点。不含正文。扫描失败是 503。`workflow_review` 超过保留天数后，后台只删标记和时间戳，正文和失败计数不动。
 
-`include_global=false` 时必须传 `project`，否则返回错误，不会悄悄退回 global。
+`include_global=false` 时必须传 `project` 或 `group`，否则返回错误，不会悄悄退回 global。
 
 ## 项目标识
 

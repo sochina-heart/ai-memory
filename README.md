@@ -127,7 +127,7 @@ uv run pytest
 
 ## 边界与取舍
 
-- 没有多租户 / owner 隔离：一把 token，global + project 两层 scope。
+- 没有多租户 / owner 隔离：一把 token，scope 为 global、project，以及项目可绑定的共享组（group）。
 - 不管客户端上下文窗口（滑动和挤出留给客户端）；没有会话记忆层。
 - 不做端到端加密，远程备份可用 AES-GCM 加密。
 - 图是可选附加层，Qdrant 始终是正文的真相源。

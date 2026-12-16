@@ -463,6 +463,16 @@ def connect(path: str) -> sqlite3.Connection:
         )
         """
     )
+    # Project key -> group slug. Retrieval reads project, then this group, then global.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS scope_group (
+            project_key TEXT PRIMARY KEY,
+            group_key TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
     _tighten(file)
     return connection
 

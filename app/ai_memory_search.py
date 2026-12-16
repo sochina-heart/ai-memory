@@ -1342,10 +1342,13 @@ def memory_search(
     rrf_w_entity: float | None = None,
     mmr_lambda: float | None = None,
     abstain_cosine_min: float | None = None,
+    group: str | None = None,
 ) -> dict[str, Any]:
     """Search durable memories.
 
     Searches global memory and, when project is provided, the matching project memory.
+    A group slug, or a group bound to the project, is read after the project and
+    before global. Omit project and pass group to read that group.
     project accepts a git remote, a stable slug, or a repository path (path also reads
     the old case-folded scope). Set include_global=false to skip global memories;
     project is required in that case.
@@ -1456,7 +1459,9 @@ def memory_search(
         moment, as_of_error = policy.parse_as_of(as_of)
         if as_of_error:
             return rt._finish({"ok": False, "error": as_of_error}, started, "memory_search")
-        scopes, ref, scope_error = rt._read_scopes(project, include_global=include_global)
+        scopes, ref, scope_error = rt._read_scopes(
+            project, include_global=include_global, group=group
+        )
         if scope_error:
             return rt._finish({"ok": False, "error": scope_error}, started, "memory_search")
         project_label = None if ref is None else ref.label
@@ -1754,10 +1759,12 @@ def memory_brief(
     include_cold: bool = True,
     offset: int = 0,
     max_tokens: int = rt.MAX_TOKENS_DEFAULT,
+    group: str | None = None,
 ) -> dict[str, Any]:
     """Return recent high-value memories for the start of a task.
 
     Pass a git remote or stable slug in project to include that repository.
+    group reads that shared scope as well, after the project and before global.
     An absolute path still reads the old path scope. include_global=false returns
     only the project scope and then project is required.
     Ranking blends category weight with a recency half-life and a quality factor,
@@ -1806,6 +1813,7 @@ def memory_brief(
             as_of=as_of,
             include_cold=include_cold,
             offset=offset,
+            group=group,
         )
         if body.get("ok") is True:
             body = _present_brief(body, budget)
@@ -1942,6 +1950,7 @@ def _memory_brief_body(
     as_of: str | None = None,
     include_cold: bool = True,
     offset: int = 0,
+    group: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Rank a brief page without the text budget. Graph seeds use this path."""
     del include_cold  # brief is the always-visible surface; cold does not apply
@@ -1954,7 +1963,7 @@ def _memory_brief_body(
             "ok": False,
             "error": "offset must be an integer between 0 and 100000",
         }, "memory_brief"
-    users, ref, scope_error = rt._read_scopes(project, include_global=include_global)
+    users, ref, scope_error = rt._read_scopes(project, include_global=include_global, group=group)
     if scope_error:
         return {"ok": False, "error": scope_error}, "memory_brief"
     moment, as_of_error = policy.parse_as_of(as_of)
@@ -2032,6 +2041,7 @@ def memory_graph(
     limit: int = 8,
     include_global: bool = True,
     as_of: str | None = None,
+    group: str | None = None,
 ) -> dict[str, Any]:
     """Brief memories plus the graph neighborhood of those seeds.
 
@@ -2054,6 +2064,7 @@ def memory_graph(
             limit=count,
             include_global=include_global,
             as_of=as_of,
+            group=group,
         )
         if brief.get("ok") is not True:
             return rt._finish(
@@ -2073,7 +2084,9 @@ def memory_graph(
             "memories": memories,
         }
         if ordered_ids:
-            users, _ref, scope_error = rt._read_scopes(project, include_global=include_global)
+            users, _ref, scope_error = rt._read_scopes(
+                project, include_global=include_global, group=group
+            )
             moment, as_of_error = policy.parse_as_of(as_of)
             if users and not scope_error and not as_of_error:
                 related = _graph_related(
@@ -2255,6 +2268,7 @@ def memory_list(
     include_cold: bool = False,
     include_private: bool = False,
     include_staged: bool = False,
+    group: str | None = None,
 ) -> dict[str, Any]:
     """List stored memories, optionally filtered by project and category.
 
@@ -2280,7 +2294,9 @@ def memory_list(
                 started,
                 "memory_list",
             )
-        users, ref, scope_error = rt._read_scopes(project, include_global=include_global)
+        users, ref, scope_error = rt._read_scopes(
+            project, include_global=include_global, group=group
+        )
         if scope_error:
             return rt._finish({"ok": False, "error": scope_error}, started, "memory_list")
         moment, as_of_error = policy.parse_as_of(as_of)

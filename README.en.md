@@ -179,7 +179,7 @@ for before/after comparison, not as an external quality score.** Records are in
 
 ## Scope and trade-offs
 
-- No multi-tenancy or owner isolation: one token, with global and project scopes only.
+- No multi-tenancy or owner isolation: one token, with global, project, and an optional shared group scope bound to a project.
 - No management of client context windows (sliding and eviction are left to the client); no
   session-memory layer.
 - No end-to-end encryption; remote backups can be encrypted with AES-GCM.

@@ -23,7 +23,7 @@ from app.http_limits import BearerTokens, log_reject
 
 _TOOL_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
 _MODES = frozenset({"hybrid", "semantic", "keyword", "cached"})
-_SCOPES = frozenset({"global", "project"})
+_SCOPES = frozenset({"global", "project", "group"})
 _KINDS = frozenset({"remote", "name", "path"})
 _VERDICTS = frozenset({"pass", "fail", "partial"})
 _NOTES = {

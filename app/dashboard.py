@@ -52,6 +52,7 @@ from app.ai_memory_write import (
     memory_update,
 )
 from app.config_test import probe
+from app.scope_groups import memory_group_bind, memory_group_list, memory_group_unbind
 from app.secret_store import (
     SecretError,
     apply_crypto,
@@ -170,6 +171,7 @@ _WRITE_KEYS = frozenset(
         "fail_count",
         "workflow_review",
         "protected",
+        "group",
         "verdict",
         "target",
         "name",
@@ -209,6 +211,7 @@ _ADD: dict[str, Field] = {
     "provenance_ref": (str, False),
     "secret_ref": (str, False),
     "protected": (bool, False),
+    "group": (str, False),
 }
 _UPDATE: dict[str, Field] = {
     "memory_id": (str, True),
@@ -235,6 +238,8 @@ _CORE_SET: dict[str, Field] = {
 _CORE_RESTORE: dict[str, Field] = {"memory_id": (str, True), "project": (str, False)}
 _RESTORE: dict[str, Field] = {"name": (str, False)}
 _EXPORT: dict[str, Field] = {"path": (str, False)}
+_GROUP_BIND: dict[str, Field] = {"project": (str, True), "group": (str, True)}
+_GROUP_UNBIND: dict[str, Field] = {"project": (str, True)}
 _IMPORT: dict[str, Field] = {"path": (str, True)}
 _MIGRATE: dict[str, Field] = {"source": (str, True), "target": (str, True)}
 _DELETE_SCOPE: dict[str, Field] = {"project": (str, True)}
@@ -251,6 +256,8 @@ _TOOLS: dict[str, tuple[Tool, dict[str, Field]]] = {
     "memory_backup": (memory_backup, {}),
     "memory_restore": (memory_restore, _RESTORE),
     "memory_export": (memory_export, _EXPORT),
+    "memory_group_bind": (memory_group_bind, _GROUP_BIND),
+    "memory_group_unbind": (memory_group_unbind, _GROUP_UNBIND),
     "memory_import": (memory_import, _IMPORT),
     "memory_migrate_project": (memory_migrate_project, _MIGRATE),
     "memory_skill_drafts": (memory_skill_drafts, {}),
@@ -269,6 +276,7 @@ def methods_for(path: str) -> str | None:
         "/dashboard/feedback",
         "/dashboard/workflows",
         "/dashboard/memory-health",
+        "/dashboard/groups",
         "/dashboard/search-gaps",
         "/dashboard/activity/trend",
     }:
@@ -441,6 +449,9 @@ def handle(
         return _workflows()
     if path == "/dashboard/memory-health":
         return _memory_board()
+    if path == "/dashboard/groups":
+        result = memory_group_list()
+        return _status(result), result
     if path.startswith("/dashboard/tools/"):
         return _write(path.removeprefix("/dashboard/tools/"), body or {})
     return 404, {"ok": False, "error": "not found"}
@@ -1557,6 +1568,7 @@ def _memories(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
         as_of=_blank(query.get("as_of")),
         include_cold=include_cold,
         include_private=include_private,
+        group=_blank(query.get("group")),
     )
     return _status(result), result
 
@@ -1607,6 +1619,9 @@ def _search(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     project = body.get("project")
     if project is not None and not isinstance(project, str):
         return 400, {"ok": False, "error": "project has the wrong type"}
+    group = body.get("group")
+    if group is not None and not isinstance(group, str):
+        return 400, {"ok": False, "error": "group has the wrong type"}
     category = body.get("category")
     if category is not None and not isinstance(category, str):
         return 400, {"ok": False, "error": "category has the wrong type"}
@@ -1646,6 +1661,7 @@ def _search(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
             as_of=as_of,
             offset=offset,
             max_tokens=budget if budget is not None else 1000,
+            group=group,
         )
         payload = dict(result)
         payload["view"] = "brief"
@@ -1679,6 +1695,7 @@ def _search(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
             limit=limit,
             include_global=include_global,
             as_of=as_of,
+            group=group,
         )
         payload = dict(result)
         payload["view"] = "graph"
@@ -1739,6 +1756,7 @@ def _search(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         rrf_w_entity=rrf_w_entity,
         mmr_lambda=mmr_lambda,
         abstain_cosine_min=abstain_cosine_min,
+        group=group,
     )
     payload = dict(result)
     payload["view"] = "search"

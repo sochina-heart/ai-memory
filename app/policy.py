@@ -1232,11 +1232,35 @@ class ProjectRef:
     legacy_key: str | None = None
 
 
+def _scope_user_id(prefix: str, key: str) -> str:
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return f"{prefix}:{digest}"
+
+
 def project_user_id(key: str) -> str:
     """Scope id. Drive-letter paths arrive already folded; other path keys keep case so
     distinct Linux paths stay distinct."""
-    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
-    return f"project:{digest}"
+    return _scope_user_id("project", key)
+
+
+_GROUP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def group_user_id(key: str) -> str:
+    """Scope id for a shared group. The slug is not a tenant and not a project path."""
+    return _scope_user_id("group", key)
+
+
+def resolve_group(group: str | None) -> tuple[str | None, str | None]:
+    """Normalize a group slug. Blank means no group. Paths and spaces are rejected."""
+    if group is None:
+        return None, None
+    raw = str(group).strip()
+    if not raw:
+        return None, None
+    if _GROUP_RE.fullmatch(raw) is None:
+        return None, "group must be a slug of letters, digits, dot, dash, or underscore"
+    return raw, None
 
 
 def _canonical_remote(host: str, path: str) -> str | None:

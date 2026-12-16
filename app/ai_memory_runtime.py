@@ -787,16 +787,23 @@ GRAPH = graph_store.ProjectionGate(
 
 
 def _read_scopes(
-    project: str | None, *, include_global: bool
+    project: str | None, *, include_global: bool, group: str | None = None
 ) -> tuple[list[tuple[str, str]], policy.ProjectRef | None, str | None]:
-    """Scopes to read. Path projects also include the old case-folded user id."""
+    """Scopes to read. Path projects also include the old case-folded user id.
+
+    A bound group, or an explicit group slug, is inserted after the project
+    scopes and before the caller finishes. Global stays where it already was.
+    """
     ref, error = policy.resolve_project(project)
     if error:
         return [], None, error
-    if ref is None and not include_global:
+    group_key, group_error = policy.resolve_group(group)
+    if group_error:
+        return [], None, group_error
+    if ref is None and group_key is None and not include_global:
         return [], None, "project is required when include_global is false"
     scopes: list[tuple[str, str]] = []
-    if include_global or ref is None:
+    if include_global or (ref is None and group_key is None):
         scopes.append(("global", "global"))
     if ref is not None:
         current = policy.project_user_id(ref.key)
@@ -805,18 +812,36 @@ def _read_scopes(
             legacy = policy.project_user_id(ref.legacy_key)
             if legacy != current:
                 scopes.append((legacy, "project"))
+    names: list[str] = []
+    if group_key:
+        names.append(group_key)
+    if ref is not None:
+        from app import scope_groups
+
+        bound = scope_groups.bound_group(ref.key)
+        if bound and bound not in names:
+            names.append(bound)
+    for name in names:
+        scopes.append((policy.group_user_id(name), "group"))
     return scopes, ref, None
 
 
 def _write_scope(
     project: str | None,
+    group: str | None = None,
 ) -> tuple[str, str | None, str, policy.ProjectRef | None, str | None]:
+    """Write target. A project wins over a group so existing project writes stay put."""
     ref, error = policy.resolve_project(project)
     if error:
         return "global", None, "global", None, error
-    if ref is None:
-        return "global", None, "global", None, None
-    return policy.project_user_id(ref.key), ref.label, "project", ref, None
+    if ref is not None:
+        return policy.project_user_id(ref.key), ref.label, "project", ref, None
+    group_key, group_error = policy.resolve_group(group)
+    if group_error:
+        return "global", None, "global", None, group_error
+    if group_key is not None:
+        return policy.group_user_id(group_key), group_key, "group", None, None
+    return "global", None, "global", None, None
 
 
 def _dedupe_user_ids(user_id: str, ref: policy.ProjectRef | None) -> list[str]:
@@ -867,6 +892,7 @@ def _annotation_fields(payload: Mapping[str, Any]) -> dict[str, Any]:
         "workflow_review",
         "workflow_review_at",
         "protected",
+        "group",
     ):
         value = payload.get(key)
         if value:
@@ -999,7 +1025,12 @@ def _payload_text(payload: Mapping[str, Any]) -> str:
 
 
 def _scope_of(payload: Mapping[str, Any]) -> str:
-    return "global" if str(payload.get("user_id") or "global") == "global" else "project"
+    user_id = str(payload.get("user_id") or "global")
+    if user_id == "global":
+        return "global"
+    if user_id.startswith("group:"):
+        return "group"
+    return "project"
 
 
 def _payload_item(
