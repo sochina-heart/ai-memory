@@ -229,6 +229,19 @@ docker run -d --name ai-memory-prometheus \
 
 配置文件和 token 在挂载的同一目录时，把 `prometheus.yml` 放在目录根，数据放在 `data/`。容器里的进程是 uid 65534，数据目录要给它写：`sudo chown -R 65534:65534 "$HOME/doc/prometheus/data"`。页面是 `http://127.0.0.1:9090`。
 
+## 分支与发布
+
+功能在 `dev` 上提交并推 `origin/dev`。`master` 只收已经要发布的提交。发布 tag 只打在 `master` 上，不打在 `dev` 上。这套脚本不部署、不重启服务。
+
+发布：
+
+1. `dev` 工作区干净，并且已经推到 `origin/dev`。
+2. `git checkout master && git merge --ff-only dev`。不能快进就停，先看清两边分叉，不要强推。
+3. `python scripts/release.py prepare patch`（或 `minor` / `major`）。它把 `pyproject.toml` 的版本加一，把上一个 `v*` tag 以来的提交写进 `CHANGELOG.md`，并在本地提交 `chore: 发布 vX.Y.Z`。
+4. `GITEE_TOKEN=... python scripts/release.py publish`。它打附注 tag、推 `origin master` 和这个 tag，再在 Gitee 建 Release。token 只从环境变量读，不写进仓库。
+
+`master` 上的修补：在 `master` 提交并按上面发补丁，然后 `git checkout dev && git merge --ff-only master`，把发布提交带回 `dev`。`publish` 失败在创建 Release 时，tag 可能已经在远端，补 token 后执行 `python scripts/release.py publish --release-only`。`changelog` 和 `prepare --dry-run` 只打印，不改文件。
+
 ## 安全
 
 - 日志记工具名、状态、条数和耗时，不记记忆正文或密钥。

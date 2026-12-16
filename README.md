@@ -111,7 +111,7 @@ npm ci && npm run dev      # 另有 lint / build / preview
 
 ## 部署
 
-systemd 单元、TLS、证书、缓存与队列后端、备份、迁移和排障见 [docs/operations/operations.md](docs/operations/operations.md)。
+systemd 单元、TLS、证书、缓存与队列后端、备份、迁移和排障见 [docs/operations/operations.md](docs/operations/operations.md)。版本发布用 `scripts/release.py`，只在 `master` 上打 tag。
 
 生产默认用 Garnet 做嵌入缓存、NATS 做异步整理队列、Graphiti 单独跑图库；缺这些服务时缓存和队列退回进程内存，图能力关闭，Qdrant 读写照常。部署前备份 `app/`、`data/` 和配置；只同步代码与配置，不要上传 `docs/`、`tests/` 或虚拟环境。
 

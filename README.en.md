@@ -155,6 +155,7 @@ container builds do this automatically. For a standalone domain connecting direc
 
 The systemd unit, TLS, certificates, cache and queue backends, backups, migration and
 troubleshooting are in [docs/operations/operations.md](docs/operations/operations.md).
+Releases use `scripts/release.py` and are tagged from `master` only.
 
 In production Garnet is the default embedding cache, NATS the async consolidation queue, and
 Graphiti a separate graph store. When these are absent, the cache and queue fall back to
