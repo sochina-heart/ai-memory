@@ -3831,6 +3831,10 @@ def _run_backup(reason: str = "manual") -> dict[str, Any]:
                 name = rt.backup_lib.archive_name(rt.BACKUP.prefix, datetime.now(UTC))
             local = directory / name
             local.write_bytes(blob)
+            try:
+                rt.backup_lib.write_checksum(directory, name, blob)
+            except OSError:
+                rt.logger.warning("backup checksum write failed name=%s", name, exc_info=True)
             entry.update(name=name, local=str(local))
             rt.backup_lib.prune_local(directory, rt.BACKUP.keep)
             remote = ""
@@ -3977,6 +3981,73 @@ def _backup_loop() -> None:
             delay = min(rt.BACKUP_TICK, max(1.0, (slot - now).total_seconds()))
         if rt._BACKUP_STOP.wait(delay):
             return
+
+
+def _owned_archive(name: str) -> tuple[Path | None, str | None]:
+    raw = (name or "").strip()
+    if not raw or Path(raw).name != raw:
+        return None, "archive name must be a file name"
+    if not rt.backup_lib.owned_archive_name(raw, rt.BACKUP.prefix):
+        return None, "archive name is not owned by this service"
+    path = Path(rt.BACKUP.directory) / raw
+    if not path.is_file():
+        return None, "archive file is missing"
+    return path, None
+
+
+def memory_backup_verify(name: str) -> dict[str, Any]:
+    """Check one local archive's sha256 sidecar and that memories.json opens."""
+    started = time.perf_counter()
+    try:
+        path, error = _owned_archive(name)
+        if error or path is None:
+            return rt._finish(
+                {"ok": False, "error": error or "archive file is missing"},
+                started,
+                "memory_backup_verify",
+            )
+        body = path.read_bytes()
+        recorded = rt.backup_lib.read_checksum(path.parent, path.name)
+        result = rt.backup_lib.verify_archive_bytes(body, recorded, key=rt.BACKUP.key)
+        result["name"] = path.name
+        return rt._finish(result, started, "memory_backup_verify")
+    except Exception:
+        return rt._internal_error(started, "memory_backup_verify")
+
+
+def memory_backup_drill(name: str) -> dict[str, Any]:
+    """Compare one archive with the live collection. Does not write memories back."""
+    started = time.perf_counter()
+    try:
+        path, error = _owned_archive(name)
+        if error or path is None:
+            return rt._finish(
+                {"ok": False, "error": error or "archive file is missing"},
+                started,
+                "memory_backup_drill",
+            )
+        if rt.QDRANT_CLIENT is None:
+            return rt._finish(
+                {"ok": False, "error": "drill requires Qdrant"},
+                started,
+                "memory_backup_drill",
+            )
+        body = path.read_bytes()
+        memories = rt.backup_lib.archive_memories(body, key=rt.BACKUP.key)
+        current: dict[str, str] = {}
+        for point in rt._scroll_collection():
+            point_id = str(point.id or "")
+            if not point_id:
+                continue
+            current[point_id] = rt._payload_text(dict(point.payload or {}))
+        report = rt.backup_lib.drill_report(memories, current)
+        report["ok"] = True
+        report["name"] = path.name
+        return rt._finish(report, started, "memory_backup_drill")
+    except rt.backup_lib.BackupError as exc:
+        return rt._finish({"ok": False, "error": str(exc)}, started, "memory_backup_drill")
+    except Exception:
+        return rt._internal_error(started, "memory_backup_drill")
 
 
 def memory_backup() -> dict[str, Any]:

@@ -133,6 +133,8 @@ bg.mcp = mcp
 
 from app.ai_memory_background import memory_absorb as _memory_absorb  # noqa: E402
 from app.ai_memory_background import memory_backup as _memory_backup  # noqa: E402
+from app.ai_memory_background import memory_backup_drill as _memory_backup_drill  # noqa: E402
+from app.ai_memory_background import memory_backup_verify as _memory_backup_verify  # noqa: E402
 from app.ai_memory_background import memory_export as _memory_export  # noqa: E402
 from app.ai_memory_background import memory_health as _memory_health  # noqa: E402
 from app.ai_memory_background import memory_import as _memory_import  # noqa: E402
@@ -199,6 +201,8 @@ memory_core_set = mcp.tool()(_guard(_memory_core_set))
 memory_core_history = mcp.tool()(_guard(_memory_core_history))
 memory_core_restore = mcp.tool()(_guard(_memory_core_restore))
 memory_backup = mcp.tool()(_guard(_memory_backup))
+memory_backup_verify = mcp.tool()(_guard(_memory_backup_verify))
+memory_backup_drill = mcp.tool()(_guard(_memory_backup_drill))
 memory_restore = mcp.tool()(_guard(_memory_restore))
 memory_export = mcp.tool()(_guard(_memory_export))
 memory_export_markdown = mcp.tool()(_guard(_memory_export_markdown))

@@ -338,6 +338,8 @@ def prune_local(directory: Path, keep: int) -> None:
         state = directory / f"{old.name}.upload.json"
         if state.is_file():
             state.unlink(missing_ok=True)
+        checksum = directory / f"{old.name}.sha256"
+        checksum.unlink(missing_ok=True)
     # Drop orphan upload state whose archive is already gone and not kept.
     for state in directory.glob("*.tar.gz.upload.json"):
         name = state.name[: -len(".upload.json")]
@@ -1365,6 +1367,94 @@ def newest_archive_time(directory: Path) -> datetime | None:
     if not stamps:
         return None
     return datetime.fromtimestamp(max(stamps), UTC)
+
+
+def checksum_path(directory: Path, name: str) -> Path:
+    return directory / f"{Path(name).name}.sha256"
+
+
+def write_checksum(directory: Path, name: str, body: bytes) -> str:
+    """Store the archive sha256 beside the file. The tarball bytes stay unchanged."""
+    digest = _sha256_hex(body)
+    path = checksum_path(directory, name)
+    path.write_text(f"{digest}  {Path(name).name}\n", encoding="utf-8")
+    os.chmod(path, 0o600)
+    return digest
+
+
+def read_checksum(directory: Path, name: str) -> str | None:
+    path = checksum_path(directory, name)
+    if not path.is_file():
+        return None
+    token = path.read_text(encoding="utf-8").strip().split()
+    if not token:
+        return None
+    return token[0]
+
+
+def verify_archive_bytes(body: bytes, recorded: str | None, *, key: str = "") -> dict[str, Any]:
+    """Check the sidecar digest and that memories.json opens. Does not restore."""
+    digest = _sha256_hex(body)
+    if recorded is None:
+        checksum = "missing"
+    elif recorded == digest:
+        checksum = "match"
+    else:
+        checksum = "mismatch"
+    result: dict[str, Any] = {"ok": checksum == "match", "sha256": digest, "checksum": checksum}
+    if checksum == "mismatch":
+        result["error"] = "checksum mismatch"
+        return result
+    try:
+        members = read_archive(open_archive(body, key))
+    except BackupError as exc:
+        result["ok"] = False
+        result["error"] = str(exc)
+        return result
+    if "memories.json" not in members:
+        result["ok"] = False
+        result["error"] = "archive is missing memories.json"
+        return result
+    try:
+        document = json.loads(members["memories.json"])
+    except json.JSONDecodeError:
+        result["ok"] = False
+        result["error"] = "memories.json is not valid JSON"
+        return result
+    memories = document.get("memories") if isinstance(document, dict) else None
+    result["count"] = len(memories) if isinstance(memories, list) else 0
+    result["members"] = sorted(members)
+    if checksum == "missing":
+        result["ok"] = False
+        result["error"] = "checksum file is missing"
+    return result
+
+
+def drill_report(
+    memories: Sequence[Mapping[str, Any]], current: Mapping[str, str]
+) -> dict[str, Any]:
+    """Compare an archive with live text. Ids only. Nothing is written back."""
+    missing: list[str] = []
+    conflicts: list[str] = []
+    unchanged = 0
+    for action in replay_actions(memories, current):
+        operation = str(action.get("op") or "")
+        memory_id = str(action.get("id") or "")
+        if operation == "skip":
+            unchanged += 1
+        elif operation == "add" and memory_id:
+            missing.append(memory_id)
+        elif operation == "update" and memory_id:
+            conflicts.append(memory_id)
+    return {
+        "missing": missing[:200],
+        "missing_count": len(missing),
+        "conflicts": conflicts[:200],
+        "conflict_count": len(conflicts),
+        "unchanged": unchanged,
+        "archive_count": unchanged + len(missing) + len(conflicts),
+        "wrote": False,
+    }
 
 
 def archive_memories(blob: bytes, *, key: str = "") -> list[dict[str, Any]]:

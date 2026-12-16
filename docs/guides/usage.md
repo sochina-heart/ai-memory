@@ -50,6 +50,8 @@ memory_brief（开场）
 | `memory_export_markdown` | 把一个读范围（项目、绑定的组、显式 `group`、以及 `include_global` 时的全局）写成按类别分组的 Markdown，附出处和失效时间。凭证正文写成 `[REDACTED]`。不替代 `memory_export` |
 | `memory_group_bind` / `memory_group_unbind` / `memory_group_list` | 把项目绑到一个组 slug。检索会带上项目、这个组，以及 `include_global` 时的全局。只传 `group`、不传 `project` 的写入落在组范围。项目写入仍落在项目上 |
 | `memory_health_report` | 巡检建议：冷记忆、已过期、没有 project 的全局记忆、像凭证但没有 `secret_ref`、没有 episode 的蒸馏事实。只列 id，不改写。`refresh=false` 读上一份。间隔在定时任务页的「记忆巡检」里改，默认 86400 秒，范围 3600–31622400。进程启动后先等一个间隔 |
+| `memory_backup_verify` | 核对本地归档旁边的 `.sha256`，并打开 `memories.json`。不恢复 |
+| `memory_backup_drill` | 把归档和当前集合比出缺的 id 和正文不同的 id。不写回 |
 | `memory_import` | 把 `data/exports/` 里的 `memory_export` 文件导回当前集合。先批量重算向量，再在写锁里 upsert；锁忙返回 busy。集合不存在会自动建。gzip 压缩后或展开后超过 32 MiB 会拒绝 |
 | `memory_health` | 健康检查，含混合索引状态、`rrf_k`（权重和拒答门槛没有单独字段）、`neo4j` 是否启用（投影退役后恒为 false，属正常）、`graphiti_queue`、备份目标与上次成功时间 |
 | `memory_import_transcripts` | 把本机上的 Claude Code / Codex transcript（`.jsonl`，也接受 `.json` / `.txt`，或一个目录）读成对话文本，交给 `memory_absorb` 抽 `kind=fact`。原始对话不入库。`provenance_writer` 是 `import`，这一次写入按低信誉进 staging。`dry_run=true` 只返回将要写的条数，不调用 `memory_add`。单文件沿用 absorb 的末尾 20000 字。一个文件失败不影响其余。一次最多 100 个文件 |

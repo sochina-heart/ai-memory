@@ -23,6 +23,8 @@ from app.activity import ActivityLog
 from app.ai_memory_background import (
     apply_live_config,
     memory_backup,
+    memory_backup_drill,
+    memory_backup_verify,
     memory_export,
     memory_health,
     memory_import,
@@ -249,6 +251,7 @@ _EXPORT_MD: dict[str, Field] = {
 }
 _GROUP_BIND: dict[str, Field] = {"project": (str, True), "group": (str, True)}
 _GROUP_UNBIND: dict[str, Field] = {"project": (str, True)}
+_ARCHIVE: dict[str, Field] = {"name": (str, True)}
 _HEALTH_REPORT: dict[str, Field] = {"refresh": (bool, False)}
 _IMPORT: dict[str, Field] = {"path": (str, True)}
 _MIGRATE: dict[str, Field] = {"source": (str, True), "target": (str, True)}
@@ -264,6 +267,8 @@ _TOOLS: dict[str, tuple[Tool, dict[str, Field]]] = {
     "memory_core_set": (memory_core_set, _CORE_SET),
     "memory_core_restore": (memory_core_restore, _CORE_RESTORE),
     "memory_backup": (memory_backup, {}),
+    "memory_backup_verify": (memory_backup_verify, _ARCHIVE),
+    "memory_backup_drill": (memory_backup_drill, _ARCHIVE),
     "memory_restore": (memory_restore, _RESTORE),
     "memory_export": (memory_export, _EXPORT),
     "memory_export_markdown": (memory_export_markdown, _EXPORT_MD),
@@ -1363,7 +1368,13 @@ def _published(section: str) -> dict[str, Any] | None:
     return view if isinstance(view, dict) else None
 
 
-_OPEN_RESULTS = frozenset({"memory_health_report"})
+_OPEN_RESULTS = frozenset(
+    {
+        "memory_health_report",
+        "memory_backup_verify",
+        "memory_backup_drill",
+    }
+)
 
 
 def _health_report(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
