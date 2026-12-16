@@ -55,6 +55,7 @@ from app.ai_memory_write import (
     memory_update,
 )
 from app.config_test import probe
+from app.entity_admin import delete_orphan, list_admin, merge_entities, save_alias
 from app.health_report import memory_health_report
 from app.markdown_export import memory_export_markdown
 from app.scope_groups import memory_group_bind, memory_group_list, memory_group_unbind
@@ -288,6 +289,7 @@ def methods_for(path: str) -> str | None:
         "/dashboard/summary",
         "/dashboard/memories",
         "/dashboard/timeline",
+        "/dashboard/entities",
         "/dashboard/core",
         "/dashboard/graph",
         "/dashboard/graph/view",
@@ -327,6 +329,12 @@ def methods_for(path: str) -> str | None:
             return _GET
         return None
     if path == "/dashboard/search":
+        return _POST
+    if path in {
+        "/dashboard/entities/alias",
+        "/dashboard/entities/merge",
+        "/dashboard/entities/orphan",
+    }:
         return _POST
     if path == "/dashboard/dicts":
         return _GET
@@ -389,6 +397,14 @@ def handle(
         return _memories(query)
     if path == "/dashboard/timeline":
         return _timeline(query)
+    if path == "/dashboard/entities":
+        return _entities()
+    if path == "/dashboard/entities/alias":
+        return _entity_alias(body or {})
+    if path == "/dashboard/entities/merge":
+        return _entity_merge(body or {})
+    if path == "/dashboard/entities/orphan":
+        return _entity_orphan(body or {})
     if path.startswith("/dashboard/memories/"):
         return _memory(path.removeprefix("/dashboard/memories/"))
     if path == "/dashboard/search":
@@ -1638,6 +1654,36 @@ def _memories(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
         include_private=include_private,
         group=_blank(query.get("group")),
     )
+    return _status(result), result
+
+
+def _body_str(body: Mapping[str, Any], key: str) -> str | None:
+    value = body.get(key)
+    if not isinstance(value, str):
+        return None
+    return value
+
+
+def _entities() -> tuple[int, dict[str, Any]]:
+    result = list_admin()
+    return _status(result), result
+
+
+def _entity_alias(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    result = save_alias(_body_str(body, "alias") or "", _body_str(body, "canonical") or "")
+    return _status(result), result
+
+
+def _entity_merge(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    result = merge_entities(
+        _body_str(body, "source_uuid") or "",
+        _body_str(body, "target_uuid") or "",
+    )
+    return _status(result), result
+
+
+def _entity_orphan(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    result = delete_orphan(_body_str(body, "uuid") or "")
     return _status(result), result
 
 

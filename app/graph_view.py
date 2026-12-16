@@ -59,9 +59,8 @@ def _endpoint() -> tuple[str, str, str, str] | None:
     return f"http://{host}:{http_port}", user, password, database
 
 
-def graph_view(limit: int) -> dict[str, Any]:
-    """Return entity pairs for the dashboard graph page."""
-    started = time.perf_counter()
+def run_statements(statements: list[dict[str, Any]]) -> dict[str, Any]:
+    """Run fixed Cypher in one Graphiti transaction. The caller supplies the text."""
     target = _endpoint()
     if target is None:
         return {
@@ -70,7 +69,7 @@ def graph_view(limit: int) -> dict[str, Any]:
             "note": "没有配置 Graphiti 图库连接（AI_MEMORY_GRAPHITI_URI / 密码）",
         }
     base, user, password, database = target
-    payload = {"statements": [{"statement": QUERY, "parameters": {"limit": limit}}]}
+    payload = {"statements": statements}
     try:
         with httpx.Client(timeout=25.0) as client:
             response = client.post(
@@ -97,7 +96,16 @@ def graph_view(limit: int) -> dict[str, Any]:
     if errors:
         detail = "; ".join(str(item.get("message") or item.get("code")) for item in errors[:3])
         return {"ok": False, "error": "graph_query_failed", "note": detail[:300]}
-    results = data.get("results") or []
+    return {"ok": True, "results": data.get("results") or []}
+
+
+def graph_view(limit: int) -> dict[str, Any]:
+    """Return entity pairs for the dashboard graph page."""
+    started = time.perf_counter()
+    result = run_statements([{"statement": QUERY, "parameters": {"limit": limit}}])
+    if result.get("ok") is not True:
+        return result
+    results = result.get("results") or []
     rows = [item.get("row") for item in results[0].get("data", [])] if results else []
     nodes: set[str] = set()
     for row in rows:

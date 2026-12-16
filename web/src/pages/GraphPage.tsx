@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { errorText, isAbort, loadGraphView } from '../api.ts'
 import { Banner } from '../components/Banner.tsx'
+import { EntityAdminPanel } from '../components/EntityAdminPanel.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { useSession } from '../session.tsx'
 
@@ -272,6 +273,7 @@ export function GraphPage() {
       <p className="help">
         后端用配置里的图库凭据直查 Entity → RELATES_TO → Entity；点节点看实体摘要和它发出的关系事实，连线悬停看具体事实。
       </p>
+      <EntityAdminPanel sourceId={picked?.id ?? ''} sourceName={picked?.name ?? ''} onMerged={() => void run()} />
 
       {error ? <Banner tone="bad" text={error} /> : null}
       {note ? <Banner text={note} /> : null}

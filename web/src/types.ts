@@ -204,6 +204,25 @@ export type MemoryDetail = {
   version_next?: string
 }
 
+export type EntityAlias = { alias: string; canonical: string; updated_at: string }
+export type EntityMerge = {
+  id: number
+  created_at: string
+  source_uuid: string
+  target_uuid: string
+  source_name: string
+  target_name: string
+  facts: string[]
+}
+export type EntityOrphan = { uuid: string; name: string }
+export type EntityAdmin = {
+  ok?: boolean
+  note?: string
+  aliases: EntityAlias[]
+  merges: EntityMerge[]
+  orphans: EntityOrphan[]
+}
+
 export type TimelineVersion = {
   id: string
   excerpt?: string

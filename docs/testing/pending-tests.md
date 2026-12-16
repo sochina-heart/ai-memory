@@ -4,6 +4,7 @@
 
 - [2026-12-16-pending-search-trial.md](2026-12-16-pending-search-trial.md)
 - [2026-12-16-pending-timeline.md](2026-12-16-pending-timeline.md)
+- [2026-12-16-pending-entity-admin.md](2026-12-16-pending-entity-admin.md)
 
 评测基线在 [eval-history.md](eval-history.md)。协议和重跑脚本是 `scripts/eval-recall.py`。
 

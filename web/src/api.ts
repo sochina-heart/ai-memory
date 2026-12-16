@@ -22,6 +22,7 @@ import type {
   MemoryList,
   ProjectsView,
   SearchResponse,
+  EntityAdmin,
   Summary,
   TimelineResponse,
 } from './types.ts'
@@ -283,6 +284,43 @@ export function listMemories(query: MemoryListQuery, token: string, signal: Abor
   if (query.category) params.set('category', query.category)
   if (query.asOf) params.set('as_of', query.asOf)
   return expectOk(send(`/dashboard/memories?${params}`, { token, signal, timeoutMs: 30_000 }))
+}
+
+export function loadEntities(token: string, signal: AbortSignal): Promise<EntityAdmin> {
+  return expectOk(send('/dashboard/entities', { token, signal, timeoutMs: 30_000 }))
+}
+
+export function saveEntityAlias(alias: string, canonical: string, token: string): Promise<{ ok?: boolean }> {
+  return expectOk(
+    send('/dashboard/entities/alias', {
+      method: 'POST',
+      body: { alias, canonical },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export function mergeEntities(sourceUuid: string, targetUuid: string, token: string): Promise<{ ok?: boolean; facts?: string[] }> {
+  return expectOk(
+    send('/dashboard/entities/merge', {
+      method: 'POST',
+      body: { source_uuid: sourceUuid, target_uuid: targetUuid },
+      token,
+      timeoutMs: 30_000,
+    }),
+  )
+}
+
+export function deleteOrphan(uuid: string, token: string): Promise<{ ok?: boolean }> {
+  return expectOk(
+    send('/dashboard/entities/orphan', {
+      method: 'POST',
+      body: { uuid },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
 }
 
 export function loadTimeline(

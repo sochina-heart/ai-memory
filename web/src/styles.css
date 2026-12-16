@@ -795,6 +795,20 @@ td .row-actions {
   white-space: normal;
 }
 
+.entity-admin h2,
+.entity-admin h3 {
+  margin: 0 0 8px;
+}
+
+.entity-list {
+  margin: 0 0 12px;
+  padding-left: 1.1rem;
+}
+
+.entity-list li {
+  margin: 4px 0;
+}
+
 .timeline {
   display: grid;
   gap: 14px;
