@@ -136,11 +136,12 @@ def _legacy_triage() -> dict[str, Any] | None:
     day = str(body.get("last_run") or "")
     if not day:
         return None
-    hour, minute = rt.TRIAGE_CLOCK
+    # A date-only stamp is the old once-a-day pass, which ran at 04:30 local.
+    at = day if "T" in day else f"{day}T04:30:00"
     counts = body.get("counts") or {}
     pending = body.get("pending")
     return {
-        "at": f"{day}T{hour:02d}:{minute:02d}:00",
+        "at": at,
         "ok": True,
         "text": f"{pending or 0} 待审 · 处置 0",
         "stats": {"pending": pending, "counts": counts, "applied": body.get("applied") or {}},

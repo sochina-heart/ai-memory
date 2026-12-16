@@ -512,9 +512,12 @@ KINDS: dict[str, KindSpec] = {
                 group="审核队列",
             ),
             FieldSpec(
-                "triage_at",
-                "自动分类时间",
-                "AI_MEMORY_TRIAGE_AT",
+                "triage_interval",
+                "自动分类间隔秒数",
+                "AI_MEMORY_TRIAGE_INTERVAL",
+                input="int",
+                low=3600,
+                high=31622400,
                 optional=True,
                 group="审核队列",
             ),
@@ -1042,6 +1045,8 @@ KINDS: dict[str, KindSpec] = {
 # the stored public JSON before that drop, so existing rows still decrypt.
 _RETIRED_PUBLIC: dict[str, frozenset[str]] = {
     "app": frozenset({"chroma_path", "history_db"}),
+    # The daily clock became an interval. Old rows may still store the HH:MM.
+    "runtime": frozenset({"triage_at"}),
 }
 
 

@@ -259,7 +259,7 @@ def reload_operator_switches() -> None:
     restores the previous environment when a live save fails this check.
     """
     global REVIEW_GATE, REVIEW_SCOPE, REVIEW_TTL_HOURS, GAP_COSINE_MIN, GAP_RRF_MIN
-    global TRIAGE, TRIAGE_CLOCK, TRIAGE_BUCKETS, TRIAGE_LIMIT
+    global TRIAGE, TRIAGE_INTERVAL, TRIAGE_BUCKETS, TRIAGE_LIMIT
     global GAP_KEEP_DAYS
     global TRUST_LOW, TRUST_HIGH, TRUST_DEFAULT, RERANK_BUCKET_LEARN
     global EVOLVE, DAILY_SUMMARY, COLD, PURGE, SUMMARY_AT
@@ -280,14 +280,11 @@ def reload_operator_switches() -> None:
     REVIEW_SCOPE = policy.parse_review_scope(_env("AI_MEMORY_REVIEW_SCOPE", "low_trust"))
     # Hours a pending row may sit before the sweep archives it. 0 turns it off.
     REVIEW_TTL_HOURS = max(0.0, _env_float("AI_MEMORY_REVIEW_TTL_HOURS", 24.0))
-    # Nightly triage: judge the pending queue, decide the buckets listed here.
+    # Interval triage: judge the pending queue, decide the buckets listed here.
     # `suggest` puts memories into ranked search (accept clears staging), so it
-    # is off unless an operator adds it.
+    # is off unless an operator adds it. Default is two hours.
     TRIAGE = _env_bool("AI_MEMORY_TRIAGE", True)
-    clock_raw = _env("AI_MEMORY_TRIAGE_AT", "04:30")
-    TRIAGE_CLOCK = policy.parse_clock(clock_raw, (4, 30))
-    if clock_raw.strip() and policy.parse_clock(clock_raw, (-1, -1)) == (-1, -1):
-        logger.warning("AI_MEMORY_TRIAGE_AT=%r is not HH:MM; using 04:30", clock_raw)
+    TRIAGE_INTERVAL = _bounded_switch("AI_MEMORY_TRIAGE_INTERVAL", 7200, 3600, 31622400)
     TRIAGE_BUCKETS = policy.parse_triage_buckets(_env("AI_MEMORY_TRIAGE_BUCKETS", "reject,accept"))
     TRIAGE_LIMIT = max(0, _env_int("AI_MEMORY_TRIAGE_LIMIT", 0))
     GAP_COSINE_MIN = _env_float("AI_MEMORY_GAP_COSINE_MIN", 0.35)
@@ -427,10 +424,10 @@ REVIEW_GATE = False
 REVIEW_SCOPE = "low_trust"
 # Hours before a pending row is archived. 0 keeps rows forever.
 REVIEW_TTL_HOURS = 24.0
-# Nightly triage of the review queue. `accept` only ever touches daily
+# Interval triage of the review queue. `accept` only ever touches daily
 # summaries; `reject` never clears staging; `suggest` is opt-in.
 TRIAGE = True
-TRIAGE_CLOCK = (4, 30)
+TRIAGE_INTERVAL = 7200
 TRIAGE_BUCKETS: tuple[str, ...] = ("reject", "accept")
 TRIAGE_LIMIT = 0
 GAP_COSINE_MIN = 0.35

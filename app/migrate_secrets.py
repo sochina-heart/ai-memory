@@ -219,7 +219,7 @@ _RUNTIME_KEYS = frozenset(
         "AI_MEMORY_REVIEW_SCOPE",
         "AI_MEMORY_REVIEW_TTL_HOURS",
         "AI_MEMORY_TRIAGE",
-        "AI_MEMORY_TRIAGE_AT",
+        "AI_MEMORY_TRIAGE_INTERVAL",
         "AI_MEMORY_TRIAGE_BUCKETS",
         "AI_MEMORY_TRIAGE_LIMIT",
         "AI_MEMORY_RERANK_BUCKET_LEARN",
@@ -326,13 +326,18 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
         if value is None:
             continue
         public[field] = value
-    for key, field in (
-        ("AI_MEMORY_TRIAGE_AT", "triage_at"),
-        ("AI_MEMORY_TRIAGE_BUCKETS", "triage_buckets"),
-    ):
-        raw = _text(env, key)
-        if raw:
-            public[field] = raw
+    raw = _text(env, "AI_MEMORY_TRIAGE_BUCKETS")
+    if raw:
+        public["triage_buckets"] = raw
+    raw = _text(env, "AI_MEMORY_TRIAGE_INTERVAL")
+    if raw:
+        try:
+            interval = int(raw)
+        except ValueError:
+            pass
+        else:
+            if 3600 <= interval <= 31622400:
+                public["triage_interval"] = interval
     raw = _text(env, "AI_MEMORY_TRIAGE_LIMIT")
     if raw:
         try:

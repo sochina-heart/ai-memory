@@ -40,11 +40,15 @@ def test_each_job_carries_its_own_knobs(db: Path) -> None:
     _status, payload = dashboard._schedules_read()
     triage = next(job for job in payload["jobs"] if job["key"] == "triage")
     names = [field["name"] for field in triage["fields"]]
-    assert names == ["triage_at", "triage_buckets", "triage_limit"]
-    assert triage["values"]["triage_at"] == "04:30"
+    assert names == ["triage_interval", "triage_buckets", "triage_limit"]
+    assert triage["values"]["triage_interval"] == 7200
     assert triage["enabled"] is True
-    assert "04:30" in triage["cadence"]
-    assert "T04:30" in triage["next_at"]
+    assert "2 小时" in triage["cadence"]
+    for bucket in rt.TRIAGE_BUCKETS:
+        assert bucket in triage["cadence"]
+    assert "04:30" not in triage["cadence"]
+    assert triage["next_at"]
+    assert "T" in triage["next_at"]
 
 
 def test_backfill_has_no_switch(db: Path) -> None:

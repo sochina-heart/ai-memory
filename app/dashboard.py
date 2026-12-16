@@ -911,7 +911,7 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
         "label": "自动分类",
         "group": "审核",
         "switch": "triage",
-        "fields": ("triage_at", "triage_buckets", "triage_limit"),
+        "fields": ("triage_interval", "triage_buckets", "triage_limit"),
     },
     {
         "key": "summary",
@@ -984,7 +984,7 @@ def _schedule_values(key: str) -> dict[str, Any]:
         return {"review_ttl_hours": rt.REVIEW_TTL_HOURS}
     if key == "triage":
         return {
-            "triage_at": _clock_text(rt.TRIAGE_CLOCK),
+            "triage_interval": rt.TRIAGE_INTERVAL,
             "triage_buckets": ",".join(rt.TRIAGE_BUCKETS),
             "triage_limit": rt.TRIAGE_LIMIT,
         }
@@ -1050,7 +1050,7 @@ def _schedule_cadence(key: str) -> str:
             return "已关闭"
         return f"超 {_duration(rt.REVIEW_TTL_HOURS * 3600)} · 每 5 分钟扫"
     if key == "triage":
-        return f"每天 {_clock_text(rt.TRIAGE_CLOCK)} · {','.join(rt.TRIAGE_BUCKETS)}"
+        return f"每 {_duration(rt.TRIAGE_INTERVAL)} · {','.join(rt.TRIAGE_BUCKETS)}"
     if key == "summary":
         return f"每天 {_clock_text(rt.SUMMARY_AT)} · 每轮 {rt.SCAN_PAGES}×{rt.SCAN_PAGE}"
     if key == "backup":
@@ -1067,9 +1067,8 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
 
     if not _schedule_enabled(key):
         return ""
-    if key in {"triage", "summary"}:
-        clock = rt.TRIAGE_CLOCK if key == "triage" else rt.SUMMARY_AT
-        return _next_clock(now, clock[0], clock[1]).isoformat(timespec="minutes")
+    if key == "summary":
+        return _next_clock(now, rt.SUMMARY_AT[0], rt.SUMMARY_AT[1]).isoformat(timespec="minutes")
     if key == "backup" and rt.BACKUP_AT is not None:
         return _next_clock(now, rt.BACKUP_AT[0], rt.BACKUP_AT[1]).isoformat(timespec="minutes")
     if key == "review":
@@ -1082,6 +1081,7 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "workflow_review": rt.WORKFLOW_REVIEW_SWEEP_INTERVAL,
         "tally": rt.TALLY_INTERVAL,
         "health_report": rt.HEALTH_REPORT_INTERVAL,
+        "triage": rt.TRIAGE_INTERVAL,
         "backup": getattr(rt.BACKUP, "interval", 0),
     }.get(key, 0)
     if interval <= 0:

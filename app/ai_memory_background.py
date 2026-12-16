@@ -3077,7 +3077,7 @@ def _expire_review_queue() -> bool:
 
 
 def _triage_state_path() -> Path:
-    """Last successful triage day, next to the queue database."""
+    """Last successful triage time, next to the queue database."""
     return rt.BACKUP_HISTORY_DB.parent / "triage-state.json"
 
 
@@ -3089,19 +3089,42 @@ def _triage_last_run() -> str:
         return ""
 
 
-def _triage_due(now: datetime) -> bool:
-    """True once per local day, from the configured clock onward.
+def _triage_last_moment(now: datetime) -> datetime | None:
+    """When the last pass finished. A bare date is the old daily 04:30 slot."""
+    raw = _triage_last_run()
+    if not raw:
+        return None
+    if "T" not in raw:
+        try:
+            day = datetime.fromisoformat(raw).date()
+        except ValueError:
+            return None
+        return datetime(day.year, day.month, day.day, 4, 30, tzinfo=now.tzinfo)
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=now.tzinfo)
+    return parsed.astimezone(now.tzinfo)
 
-    Reading the day from a file means a restart after the clock does not re-run
-    the pass, and a page edit to the clock takes effect on the next check.
+
+def _triage_due(now: datetime) -> bool:
+    """True when the configured interval has elapsed since the last pass.
+
+    No history means the first pass is due. A page edit to the interval is
+    picked up on the next check, which is about once a minute.
     """
-    hour, minute = rt.TRIAGE_CLOCK
-    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    return now >= target and _triage_last_run() != now.date().isoformat()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    last = _triage_last_moment(now)
+    if last is None:
+        return True
+    return now - last >= timedelta(seconds=rt.TRIAGE_INTERVAL)
 
 
 def _run_triage_if_due() -> tuple[bool, float]:
-    """Judge the queue once a day. Returns (ran, seconds until the next check).
+    """Judge the queue once the interval has elapsed. Returns (ran, seconds until the next check).
 
     A failure retries in 30 minutes instead of every minute: the report and the
     log should show one problem, not a wall of them.
@@ -3125,7 +3148,7 @@ def _run_triage_if_due() -> tuple[bool, float]:
         _triage_state_path().write_text(
             json.dumps(
                 {
-                    "last_run": now.date().isoformat(),
+                    "last_run": now.isoformat(timespec="seconds"),
                     "pending": result.get("pending"),
                     "counts": result.get("counts"),
                     "applied": applied,
@@ -4546,7 +4569,7 @@ def memory_health() -> dict[str, Any]:
             "evolve": rt.EVOLVE,
             "cold": rt.COLD,
             "triage": rt.TRIAGE,
-            "triage_at": f"{rt.TRIAGE_CLOCK[0]:02d}:{rt.TRIAGE_CLOCK[1]:02d}",
+            "triage_interval": rt.TRIAGE_INTERVAL,
             "triage_buckets": list(rt.TRIAGE_BUCKETS),
             "triage_last_run": _triage_last_run() or None,
             "cold_after_days": rt.COLD_AFTER_DAYS,
@@ -4941,7 +4964,7 @@ _RUNTIME_HOT = frozenset(
         "AI_MEMORY_REVIEW_SCOPE",
         "AI_MEMORY_REVIEW_TTL_HOURS",
         "AI_MEMORY_TRIAGE",
-        "AI_MEMORY_TRIAGE_AT",
+        "AI_MEMORY_TRIAGE_INTERVAL",
         "AI_MEMORY_TRIAGE_BUCKETS",
         "AI_MEMORY_TRIAGE_LIMIT",
         "AI_MEMORY_RERANK_BUCKET_LEARN",
