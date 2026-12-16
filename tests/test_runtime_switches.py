@@ -36,6 +36,7 @@ _RUNTIME_ENV_KEYS = (
     "AI_MEMORY_SCAN_GAP",
     "AI_MEMORY_TALLY",
     "AI_MEMORY_TALLY_INTERVAL",
+    "AI_MEMORY_HEALTH_REPORT_INTERVAL",
     "AI_MEMORY_BACKFILL_INTERVAL",
     "AI_MEMORY_BACKUP_INTERVAL",
     "AI_MEMORY_ACTIVITY",
@@ -112,6 +113,7 @@ def live(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         "EVOLVE_INTERVAL": rt.EVOLVE_INTERVAL,
         "COLD_INTERVAL": rt.COLD_INTERVAL,
         "PURGE_INTERVAL": rt.PURGE_INTERVAL,
+        "HEALTH_REPORT_INTERVAL": rt.HEALTH_REPORT_INTERVAL,
         "WORKFLOW_REVIEW_SWEEP": rt.WORKFLOW_REVIEW_SWEEP,
         "WORKFLOW_REVIEW_SWEEP_INTERVAL": rt.WORKFLOW_REVIEW_SWEEP_INTERVAL,
         "WORKFLOW_REVIEW_TTL_DAYS": rt.WORKFLOW_REVIEW_TTL_DAYS,
@@ -691,6 +693,41 @@ def test_cadence_and_summary_clock_land_without_a_restart(
     assert rt.COLD_INTERVAL == 1200
     assert rt.PURGE_INTERVAL == 7200
     assert rt.SUMMARY_AT == (3, 15)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("10", 3600), ("999999999", 31622400), (None, 86400)],
+)
+def test_health_report_interval_is_bounded(
+    monkeypatch: pytest.MonkeyPatch, live: None, raw: str | None, expected: int
+) -> None:
+    if raw is None:
+        monkeypatch.delenv("AI_MEMORY_HEALTH_REPORT_INTERVAL", raising=False)
+    else:
+        monkeypatch.setenv("AI_MEMORY_HEALTH_REPORT_INTERVAL", raw)
+    rt.reload_operator_switches()
+    assert rt.HEALTH_REPORT_INTERVAL == expected
+
+
+def test_schedule_page_saves_health_report_interval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, live: None
+) -> None:
+    from app import dashboard
+
+    store = _store(monkeypatch, tmp_path)
+    try:
+        store.save("runtime", "default", {}, {}, select=True)
+        status, payload = dashboard._schedules_config(
+            {"key": "health_report", "values": {"health_report_interval": 7200}}
+        )
+    finally:
+        store.close()
+
+    assert status == 200
+    assert payload["restart_required"] is False
+    assert rt.HEALTH_REPORT_INTERVAL == 7200
+    assert os.environ["AI_MEMORY_HEALTH_REPORT_INTERVAL"] == "7200"
 
 
 def test_bad_summary_clock_falls_back_to_midnight(

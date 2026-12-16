@@ -155,6 +155,7 @@ from app.ai_memory_write import memory_delete_scope as _memory_delete_scope  # n
 from app.ai_memory_write import memory_migrate_project as _memory_migrate_project  # noqa: E402
 from app.ai_memory_write import memory_update as _memory_update  # noqa: E402
 from app.document_ingest import memory_ingest_documents as _memory_ingest_documents  # noqa: E402
+from app.health_report import memory_health_report as _memory_health_report  # noqa: E402
 from app.scope_groups import memory_group_bind as _memory_group_bind  # noqa: E402
 from app.scope_groups import memory_group_list as _memory_group_list  # noqa: E402
 from app.scope_groups import memory_group_unbind as _memory_group_unbind  # noqa: E402
@@ -202,6 +203,7 @@ memory_export = mcp.tool()(_guard(_memory_export))
 memory_group_bind = mcp.tool()(_guard(_memory_group_bind))
 memory_group_unbind = mcp.tool()(_guard(_memory_group_unbind))
 memory_group_list = mcp.tool()(_guard(_memory_group_list))
+memory_health_report = mcp.tool()(_guard(_memory_health_report))
 memory_import = mcp.tool()(_guard(_memory_import))
 memory_ingest_documents = mcp.tool()(_guard(_memory_ingest_documents))
 memory_absorb = mcp.tool()(_guard(_memory_absorb))

@@ -3474,6 +3474,12 @@ def _run_due_maintenance(
             ran = True
     except Exception:
         rt.logger.exception("retention pass failed")
+    try:
+        from app import health_report
+
+        health_report.maybe_refresh()
+    except Exception:
+        rt.logger.exception("health report pass failed")
     return next_backfill, next_evolve, next_cold, next_purge, ran
 
 
@@ -3536,6 +3542,15 @@ def run_schedule_now(key: str) -> dict[str, Any]:
             if not sweep.wrapped:
                 text = f"{text} · 续扫"
             schedule_state.record("workflow_review", text, stats=reviewed)
+            return {"ok": True, "text": text}
+        if key == "health_report":
+            from app import health_report
+
+            report = health_report.refresh_now()
+            counts = report.get("counts") or {}
+            total = sum(value for value in counts.values() if isinstance(value, int))
+            text = f"巡检 {total} 条"
+            schedule_state.record("health_report", text, stats=counts)
             return {"ok": True, "text": text}
         if key == "tally":
             from app import collection_scan

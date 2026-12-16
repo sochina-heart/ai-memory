@@ -473,6 +473,15 @@ def connect(path: str) -> sqlite3.Connection:
         )
         """
     )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS health_report (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            generated_at TEXT NOT NULL,
+            body TEXT NOT NULL
+        )
+        """
+    )
     _tighten(file)
     return connection
 

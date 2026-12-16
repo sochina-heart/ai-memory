@@ -454,6 +454,16 @@ KINDS: dict[str, KindSpec] = {
                 group="定时任务",
             ),
             FieldSpec(
+                "health_report_interval",
+                "记忆巡检间隔秒数（默认 86400）",
+                "AI_MEMORY_HEALTH_REPORT_INTERVAL",
+                input="int",
+                low=3600,
+                high=31622400,
+                optional=True,
+                group="定时任务",
+            ),
+            FieldSpec(
                 "backup_interval",
                 "备份间隔秒数",
                 "AI_MEMORY_BACKUP_INTERVAL",

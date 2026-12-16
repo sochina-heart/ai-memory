@@ -28,6 +28,7 @@ def test_all_eight_jobs_are_listed(db: Path) -> None:
         "purge",
         "workflow_review",
         "tally",
+        "health_report",
         "review",
         "triage",
         "summary",

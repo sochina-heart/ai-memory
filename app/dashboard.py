@@ -52,6 +52,7 @@ from app.ai_memory_write import (
     memory_update,
 )
 from app.config_test import probe
+from app.health_report import memory_health_report
 from app.scope_groups import memory_group_bind, memory_group_list, memory_group_unbind
 from app.secret_store import (
     SecretError,
@@ -240,6 +241,7 @@ _RESTORE: dict[str, Field] = {"name": (str, False)}
 _EXPORT: dict[str, Field] = {"path": (str, False)}
 _GROUP_BIND: dict[str, Field] = {"project": (str, True), "group": (str, True)}
 _GROUP_UNBIND: dict[str, Field] = {"project": (str, True)}
+_HEALTH_REPORT: dict[str, Field] = {"refresh": (bool, False)}
 _IMPORT: dict[str, Field] = {"path": (str, True)}
 _MIGRATE: dict[str, Field] = {"source": (str, True), "target": (str, True)}
 _DELETE_SCOPE: dict[str, Field] = {"project": (str, True)}
@@ -258,6 +260,7 @@ _TOOLS: dict[str, tuple[Tool, dict[str, Field]]] = {
     "memory_export": (memory_export, _EXPORT),
     "memory_group_bind": (memory_group_bind, _GROUP_BIND),
     "memory_group_unbind": (memory_group_unbind, _GROUP_UNBIND),
+    "memory_health_report": (memory_health_report, _HEALTH_REPORT),
     "memory_import": (memory_import, _IMPORT),
     "memory_migrate_project": (memory_migrate_project, _MIGRATE),
     "memory_skill_drafts": (memory_skill_drafts, {}),
@@ -276,6 +279,7 @@ def methods_for(path: str) -> str | None:
         "/dashboard/feedback",
         "/dashboard/workflows",
         "/dashboard/memory-health",
+        "/dashboard/health-report",
         "/dashboard/groups",
         "/dashboard/search-gaps",
         "/dashboard/activity/trend",
@@ -449,6 +453,8 @@ def handle(
         return _workflows()
     if path == "/dashboard/memory-health":
         return _memory_board()
+    if path == "/dashboard/health-report":
+        return _health_report(query)
     if path == "/dashboard/groups":
         result = memory_group_list()
         return _status(result), result
@@ -836,6 +842,13 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
         "fields": ("tally_interval", "scan_page", "scan_pages", "scan_gap"),
     },
     {
+        "key": "health_report",
+        "label": "记忆巡检",
+        "group": "维护",
+        "switch": None,
+        "fields": ("health_report_interval",),
+    },
+    {
         "key": "review",
         "label": "审核归档",
         "group": "审核",
@@ -914,6 +927,8 @@ def _schedule_values(key: str) -> dict[str, Any]:
         }
     if key == "tally":
         return {"tally_interval": rt.TALLY_INTERVAL, **_scan_values()}
+    if key == "health_report":
+        return {"health_report_interval": rt.HEALTH_REPORT_INTERVAL}
     if key == "review":
         return {"review_ttl_hours": rt.REVIEW_TTL_HOURS}
     if key == "triage":
@@ -945,6 +960,8 @@ def _schedule_enabled(key: str) -> bool:
         return bool(rt.WORKFLOW_REVIEW_SWEEP)
     if key == "tally":
         return bool(rt.TALLY)
+    if key == "health_report":
+        return True
     if key == "review":
         return rt.REVIEW_TTL_HOURS > 0
     if key == "triage":
@@ -975,6 +992,8 @@ def _schedule_cadence(key: str) -> str:
         )
     if key == "tally":
         return f"每 {_duration(rt.TALLY_INTERVAL)} · {budget}"
+    if key == "health_report":
+        return f"每 {_duration(rt.HEALTH_REPORT_INTERVAL)}"
     if key == "review":
         if rt.REVIEW_TTL_HOURS <= 0:
             return "已关闭"
@@ -1011,6 +1030,7 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "purge": rt.PURGE_INTERVAL,
         "workflow_review": rt.WORKFLOW_REVIEW_SWEEP_INTERVAL,
         "tally": rt.TALLY_INTERVAL,
+        "health_report": rt.HEALTH_REPORT_INTERVAL,
         "backup": getattr(rt.BACKUP, "interval", 0),
     }.get(key, 0)
     if interval <= 0:
@@ -1332,6 +1352,17 @@ def _published(section: str) -> dict[str, Any] | None:
         return None
     view = snap.get(section)
     return view if isinstance(view, dict) else None
+
+
+_OPEN_RESULTS = frozenset({"memory_health_report"})
+
+
+def _health_report(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    refresh, error = _bool(query.get("refresh"), False, "refresh")
+    if error:
+        return 400, {"ok": False, "error": error}
+    result = memory_health_report(refresh=refresh)
+    return _status(result), result
 
 
 def _memory_board() -> tuple[int, dict[str, Any]]:
@@ -1824,6 +1855,8 @@ def _write(name: str, body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         return 400, {"ok": False, "error": error}
     result = tool(**kwargs)
     memory_id = kwargs.get("memory_id")
+    if name in _OPEN_RESULTS:
+        return _status(result), dict(result)
     return _status(result), _public_write(
         result,
         memory_id=memory_id if isinstance(memory_id, str) else None,

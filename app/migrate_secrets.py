@@ -210,6 +210,7 @@ _RUNTIME_KEYS = frozenset(
         "AI_MEMORY_SCAN_GAP",
         "AI_MEMORY_TALLY",
         "AI_MEMORY_TALLY_INTERVAL",
+        "AI_MEMORY_HEALTH_REPORT_INTERVAL",
         "AI_MEMORY_BACKFILL_INTERVAL",
         "AI_MEMORY_BACKUP_INTERVAL",
         "AI_MEMORY_ACTIVITY",
@@ -274,6 +275,7 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
         ("AI_MEMORY_SCAN_PAGES", "scan_pages"),
         ("AI_MEMORY_SCAN_GAP", "scan_gap"),
         ("AI_MEMORY_TALLY_INTERVAL", "tally_interval"),
+        ("AI_MEMORY_HEALTH_REPORT_INTERVAL", "health_report_interval"),
     ):
         raw = _text(env, key)
         if not raw:
@@ -290,6 +292,7 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
             "scan_pages": (1, 32),
             "scan_gap": (0, 300),
             "tally_interval": (300, 86400),
+            "health_report_interval": (3600, 31622400),
         }.get(field)
         if bounds is not None and not bounds[0] <= number <= bounds[1]:
             continue

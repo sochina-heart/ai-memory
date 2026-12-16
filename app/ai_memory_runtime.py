@@ -266,7 +266,7 @@ def reload_operator_switches() -> None:
     global BACKFILL_INTERVAL, EVOLVE_INTERVAL, COLD_INTERVAL, PURGE_INTERVAL
     global WORKFLOW_REVIEW_SWEEP, WORKFLOW_REVIEW_SWEEP_INTERVAL
     global WORKFLOW_REVIEW_TTL_DAYS, WORKFLOW_REVIEW_BATCH
-    global SCAN_PAGE, SCAN_PAGES, SCAN_GAP, TALLY, TALLY_INTERVAL
+    global SCAN_PAGE, SCAN_PAGES, SCAN_GAP, TALLY, TALLY_INTERVAL, HEALTH_REPORT_INTERVAL
     global LOG_LEVEL, WRITE_LOCK_TIMEOUT, WRITE_LOCK_WARN_S
     global HYBRID_RRF_K, HYBRID_W_DENSE, HYBRID_W_BM25, HYBRID_W_ENTITY
     global MMR_LAMBDA, DENSE_MIN_SCORE, ABSTAIN_COSINE_MIN, MAX_QUERY_CHARS
@@ -328,6 +328,9 @@ def reload_operator_switches() -> None:
     SCAN_GAP = _bounded_switch("AI_MEMORY_SCAN_GAP", 2, 0, 300)
     TALLY = _env_bool("AI_MEMORY_TALLY", True)
     TALLY_INTERVAL = _bounded_switch("AI_MEMORY_TALLY_INTERVAL", 3600, 300, 86400)
+    HEALTH_REPORT_INTERVAL = _bounded_switch(
+        "AI_MEMORY_HEALTH_REPORT_INTERVAL", 86400, 3600, 31622400
+    )
     summary_raw = _env("AI_MEMORY_SUMMARY_AT", "")
     SUMMARY_AT = policy.parse_clock(summary_raw, (0, 0))
     if summary_raw.strip() and policy.parse_clock(summary_raw, (-1, -1)) == (-1, -1):
@@ -691,6 +694,7 @@ SCAN_PAGES = _bounded_switch("AI_MEMORY_SCAN_PAGES", 4, 1, 32)
 SCAN_GAP = _bounded_switch("AI_MEMORY_SCAN_GAP", 2, 0, 300)
 TALLY = _env_bool("AI_MEMORY_TALLY", True)
 TALLY_INTERVAL = _bounded_switch("AI_MEMORY_TALLY_INTERVAL", 3600, 300, 86400)
+HEALTH_REPORT_INTERVAL = _bounded_switch("AI_MEMORY_HEALTH_REPORT_INTERVAL", 86400, 3600, 31622400)
 VERSION_CHAIN_MAX = 32
 _COLD_SCROLL_OFFSET: Any = None
 # Backfill and evolve resume here so a quiet collection is not reread from the first id.
