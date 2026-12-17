@@ -352,6 +352,8 @@ def hook_dirs(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "HOOK_BASE", base)
     monkeypatch.setattr(cli, "HOOK_LOG", base / "hook.log")
     monkeypatch.setattr(cli, "HOOK_STATE", base / "state")
+    monkeypatch.setattr(cli, "HOOK_CACHE", base / "hook-cache.json")
+    monkeypatch.setattr(cli, "HOOK_TRACE", base / "hook-trace.log")
     return SimpleNamespace(base=base, log=base / "hook.log", outbox=base / "outbox.jsonl")
 
 

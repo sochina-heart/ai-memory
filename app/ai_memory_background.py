@@ -1292,6 +1292,102 @@ def _run_distill_batch(batch: Sequence[tuple[str, str]]) -> None:
 
 ABSORB_MAX_FACTS = 6
 ABSORB_MAX_TRANSCRIPT = 20000
+ABSORB_ATTEMPTS = 3
+ABSORB_LEASE_S = 120.0
+ABSORB_RETRY_S = 60.0
+
+
+def _enqueue_absorb(
+    text: str,
+    project: str | None,
+    source: str,
+    max_facts: int,
+    provenance_writer: str,
+) -> None:
+    from app import audit_log
+
+    connection = audit_log.connect(rt.BACKUP_HISTORY_DB)
+    try:
+        connection.execute(
+            """
+            INSERT INTO absorb_job (
+                created_at, transcript, project, source, max_facts, provenance_writer
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                datetime.now(UTC).isoformat(timespec="seconds"),
+                text,
+                project or "",
+                (source or "hook:stop").strip()[:64],
+                max(1, min(int(max_facts or ABSORB_MAX_FACTS), 12)),
+                (provenance_writer or "hook").strip()[:64] or "hook",
+            ),
+        )
+    finally:
+        connection.close()
+
+
+def _finish_absorb_job(job_id: int, attempts: int, *, ok: bool) -> None:
+    from app import audit_log
+
+    connection = audit_log.connect(rt.BACKUP_HISTORY_DB)
+    try:
+        if ok or attempts >= ABSORB_ATTEMPTS:
+            if not ok:
+                rt.logger.error("absorb job %s dropped after %s attempts", job_id, attempts)
+            connection.execute("DELETE FROM absorb_job WHERE id = ?", (job_id,))
+        else:
+            connection.execute(
+                "UPDATE absorb_job SET not_before = ? WHERE id = ?",
+                (time.time() + ABSORB_RETRY_S, job_id),
+            )
+    finally:
+        connection.close()
+
+
+def drain_absorb_job() -> dict[str, Any] | None:
+    """Run one due absorb job. None when nothing is waiting."""
+    from app import audit_log
+
+    now = time.time()
+    connection = audit_log.connect(rt.BACKUP_HISTORY_DB)
+    try:
+        row = connection.execute(
+            """
+            UPDATE absorb_job
+            SET attempts = attempts + 1, not_before = ?
+            WHERE id = (
+                SELECT id FROM absorb_job
+                WHERE not_before <= ?
+                ORDER BY id
+                LIMIT 1
+            )
+            RETURNING id, transcript, project, source, max_facts, provenance_writer, attempts
+            """,
+            (now + ABSORB_LEASE_S, now),
+        ).fetchone()
+    finally:
+        connection.close()
+    if row is None:
+        return None
+    job_id = int(row["id"])
+    attempts = int(row["attempts"])
+    try:
+        result = _absorb_transcript(
+            str(row["transcript"]),
+            str(row["project"] or "") or None,
+            str(row["source"]),
+            int(row["max_facts"]),
+            str(row["provenance_writer"]),
+            dry_run=False,
+            started=time.perf_counter(),
+        )
+    except Exception:
+        rt.logger.exception("absorb job %s failed", job_id)
+        _finish_absorb_job(job_id, attempts, ok=False)
+        return {"ok": False, "error": "absorb job failed", "id": job_id}
+    _finish_absorb_job(job_id, attempts, ok=bool(result.get("ok", True)))
+    return result
 
 
 def memory_absorb(
@@ -1302,11 +1398,11 @@ def memory_absorb(
     dry_run: bool = False,
     provenance_writer: str = "hook",
 ) -> dict[str, Any]:
-    """从一段刚结束的会话里抽可复用事实并入库，原始 transcript 不落库。
+    """把一段刚结束的会话交给后台抽事实。原始 transcript 不落库。
 
-    和 `_distill_group` 的区别：输入是原始对话而不是已存 episode，所以不需要
-    先写一条 episode 再排队 distill；抽出来的每条直接以 `kind=fact` 写入，
-    既跳过后续 distill，也让散文类检索按事实加权。
+    正文够长时写入 SQLite 后立刻返回 `queued=true`。模型和入库仍由
+    `_absorb_transcript` 完成，后台循环调用它。`dry_run` 仍在这次调用里出预览。
+    短文本不入队。
 
     provenance_writer 默认 `hook`（内置低信誉）。历史导入传 `import`：这一次
     写入会把该名字并进低信誉名单，事实进 staging，不改进程启动时的名单。
@@ -1319,6 +1415,38 @@ def memory_absorb(
         return rt._finish(result, started, "memory_absorb")
     if len(text) > ABSORB_MAX_TRANSCRIPT:
         text = text[-ABSORB_MAX_TRANSCRIPT:]
+    if dry_run:
+        return _absorb_transcript(
+            text,
+            project,
+            source,
+            max_facts,
+            provenance_writer,
+            dry_run=True,
+            started=started,
+        )
+    try:
+        _enqueue_absorb(text, project, source, max_facts, provenance_writer)
+    except Exception:
+        rt.logger.exception("absorb enqueue failed")
+        result.update(ok=False, error="absorb queue failed")
+        return rt._finish(result, started, "memory_absorb")
+    result["queued"] = True
+    return rt._finish(result, started, "memory_absorb")
+
+
+def _absorb_transcript(
+    text: str,
+    project: str | None,
+    source: str,
+    max_facts: int,
+    provenance_writer: str,
+    *,
+    dry_run: bool,
+    started: float,
+) -> dict[str, Any]:
+    """抽可复用事实并入库。调用方已经去掉过短文本并截断到上限。"""
+    result: dict[str, Any] = {"ok": True, "facts": 0, "skipped": 0, "ids": []}
     label = project or "global"
     try:
         raw = rt._llm_summary(
@@ -3335,6 +3463,10 @@ def _distill_loop() -> None:
     next_review_expire = 0.0
     next_triage = 0.0
     while not rt._DISTILL_STOP.is_set():
+        try:
+            drain_absorb_job()
+        except Exception:
+            rt.logger.exception("absorb drain failed")
         next_backfill, next_evolve, next_cold, next_purge, ran_idle = _run_due_maintenance(
             next_backfill=next_backfill,
             next_evolve=next_evolve,

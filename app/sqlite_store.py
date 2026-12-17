@@ -522,6 +522,23 @@ def connect(path: str) -> sqlite3.Connection:
         )
         """
     )
+    # Session-end fact extraction. The request inserts a row and returns; the
+    # parent process runs the model later. A restart keeps the row.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS absorb_job (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            transcript TEXT NOT NULL,
+            project TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL,
+            max_facts INTEGER NOT NULL,
+            provenance_writer TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            not_before REAL NOT NULL DEFAULT 0
+        )
+        """
+    )
     _tighten(file)
     return connection
 

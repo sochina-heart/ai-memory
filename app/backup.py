@@ -827,10 +827,17 @@ def _state_offset(path: Path | None) -> int:
     return raw if isinstance(raw, int) and raw >= 0 else 0
 
 
+def _xml_root(blob: bytes) -> ET.Element:
+    try:
+        return ET.fromstring(blob)
+    except ET.ParseError as exc:
+        raise BackupError("remote storage returned invalid XML") from exc
+
+
 def _xml_texts(blob: bytes, name: str) -> list[str]:
     if not blob:
         return []
-    root = ET.fromstring(blob)
+    root = _xml_root(blob)
     found: list[str] = []
     for element in root.iter():
         if element.tag.endswith(name) and element.text and element.text.strip():
@@ -841,7 +848,7 @@ def _xml_texts(blob: bytes, name: str) -> list[str]:
 def _xml_parts(blob: bytes) -> dict[int, str]:
     if not blob:
         return {}
-    root = ET.fromstring(blob)
+    root = _xml_root(blob)
     found: dict[int, str] = {}
     for part in root.iter():
         if not part.tag.endswith("Part"):
@@ -859,14 +866,15 @@ def _xml_parts(blob: bytes) -> dict[int, str]:
 
 
 def _complete_xml(parts: Mapping[int, str]) -> bytes:
-    lines = ["<CompleteMultipartUpload>"]
+    root = ET.Element("CompleteMultipartUpload")
     for number in sorted(parts):
         etag = parts[number].strip()
         if not etag.startswith('"'):
             etag = f'"{etag}"'
-        lines.append(f"<Part><PartNumber>{number}</PartNumber><ETag>{etag}</ETag></Part>")
-    lines.append("</CompleteMultipartUpload>")
-    return "".join(lines).encode()
+        part = ET.SubElement(root, "Part")
+        ET.SubElement(part, "PartNumber").text = str(number)
+        ET.SubElement(part, "ETag").text = etag
+    return ET.tostring(root, encoding="utf-8")
 
 
 def _abort_s3_multipart(

@@ -165,8 +165,13 @@ def test_absorb_import_writer_stages_fact_and_restores_names(
 
     monkeypatch.setattr(ai_memory_write, "memory_add", spy)
 
-    result = bg.memory_absorb(_long_text(), provenance_writer="import")
+    queued = bg.memory_absorb(_long_text(), provenance_writer="import")
+    assert queued["queued"] is True
+    assert queued["facts"] == 0
+    assert "import" not in seen
+    result = bg.drain_absorb_job()
 
+    assert result is not None
     assert result["facts"] == 1
     assert "import" in seen
     assert "import" not in rt.trust_low_names()
@@ -193,7 +198,12 @@ def test_absorb_default_writer_stays_hook(world: World, monkeypatch: pytest.Monk
 
     monkeypatch.setattr(ai_memory_write, "memory_add", spy)
 
-    bg.memory_absorb(_long_text())
+    queued = bg.memory_absorb(_long_text())
+    assert queued["queued"] is True
+    assert queued["facts"] == 0
+    assert seen == set()
+    drained = bg.drain_absorb_job()
+    assert drained is not None and drained["facts"] == 1
 
     assert "import" not in seen
     stored = next(point for point in world.points.values() if point.get("kind") == "fact")
@@ -222,6 +232,87 @@ def test_absorb_dry_run_previews_without_add_and_caps_prompt(
     assert "preview" in result
     assert "x" * 20000 in prompts[0]
     assert "x" * 20001 not in prompts[0]
+
+
+# --- 入队与后台抽取 --------------------------------------------------------
+
+
+def test_absorb_queues_without_calling_the_model(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(prompt: str, system: str | None = None) -> str:
+        del prompt, system
+        raise AssertionError("memory_absorb must not run the model on the request")
+
+    monkeypatch.setattr(rt, "_llm_summary", refuse)
+
+    result = bg.memory_absorb(_long_text(), source="hook:precompact")
+
+    assert result["ok"] is True
+    assert result["queued"] is True
+    assert result["facts"] == 0
+    assert result["ids"] == []
+    assert world.points == {}
+
+
+def test_drain_writes_the_fact_and_empties_the_queue(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "_llm_summary", lambda prompt, system=None: FACT_LINE)
+
+    assert bg.memory_absorb(_long_text())["queued"] is True
+    assert world.points == {}
+
+    drained = bg.drain_absorb_job()
+
+    assert drained is not None
+    assert drained["ok"] is True and drained["facts"] == 1
+    assert len(drained["ids"]) == 1
+    assert world.points[drained["ids"][0]]["data"].startswith("队列")
+    assert bg.drain_absorb_job() is None
+
+
+def test_short_transcript_is_not_queued(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(prompt: str, system: str | None = None) -> str:
+        del prompt, system
+        raise AssertionError("short transcripts must not reach the model")
+
+    monkeypatch.setattr(rt, "_llm_summary", refuse)
+
+    result = bg.memory_absorb("user: too short")
+
+    assert result["ok"] is True
+    assert result["reason"] == "transcript too short"
+    assert "queued" not in result
+    assert bg.drain_absorb_job() is None
+
+
+def test_absorb_job_is_dropped_after_three_failed_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        bg, "_absorb_transcript", lambda *args, **kwargs: {"ok": False, "facts": 0, "ids": []}
+    )
+    assert bg.memory_absorb(_long_text())["queued"] is True
+
+    for attempt in range(3):
+        drained = bg.drain_absorb_job()
+        assert drained is not None and drained["ok"] is False
+        if attempt < 2:
+            _make_absorb_due()
+
+    assert bg.drain_absorb_job() is None
+
+
+def _make_absorb_due() -> None:
+    """A failed job waits ABSORB_RETRY_S; make the retry due now."""
+    from app import audit_log
+
+    connection = audit_log.connect(rt.BACKUP_HISTORY_DB)
+    try:
+        connection.execute("UPDATE absorb_job SET not_before = 0")
+    finally:
+        connection.close()
 
 
 # --- 批次 ------------------------------------------------------------------

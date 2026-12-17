@@ -84,7 +84,7 @@ ai-memory install-hooks claude codex
 ```sh
 ai-memory health
 tail -20 ~/.ai-memory-hook/hook.log
-tail -20 /tmp/ai-memory-hook-trace.log
+tail -20 ~/.ai-memory-hook/hook-trace.log
 ```
 
 `hook.log` 中 `ok event=SessionStart project=... shown=1/1 chars=797 ms=441` 表示注入成功；`skip (...)` 是去重或跳过，`fail (...)` 才需处理：

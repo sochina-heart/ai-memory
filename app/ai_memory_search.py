@@ -1022,23 +1022,23 @@ def _entity_rrf_ids(
     was disabled or the read failed. Weights discount two-hop and CITES hits;
     a graph without `related_scored` falls back to neutral 1.0 weights.
     """
+    from app import graph_store
+
+    # Graphiti edge search stays on memory_graph. Hybrid ranking does not wait for it.
+    if graph_store.current_name() == "graphiti":
+        return [], True, []
     tokens = [token.lower() for token in rt._tokenize(query)[:_GRAPH_SEED_CAP]]
     seeds = _entity_seed_ids(dense_items, bm25_scores)
     if not tokens and not seeds:
         return [], True, []
     user_ids = [user_id for user_id, _scope in scopes]
-    from app import graph_store, graphiti_memory
-
-    if graph_store.current_name() == "graphiti":
-        found, ok = graphiti_memory.related(user_ids, query, seeds, _ENTITY_RRF_CAP)
-    else:
-        if not rt.GRAPH.enabled:
-            return [], False, []
-        try:
-            found, ok = _related_ids_for_search(user_ids, tokens, seeds)
-        except Exception:
-            rt.logger.warning("graph entity lookup failed", exc_info=True)
-            return [], False, []
+    if not rt.GRAPH.enabled:
+        return [], False, []
+    try:
+        found, ok = _related_ids_for_search(user_ids, tokens, seeds)
+    except Exception:
+        rt.logger.warning("graph entity lookup failed", exc_info=True)
+        return [], False, []
     if not ok:
         return [], False, []
     cleaned: list[str] = []
@@ -1200,6 +1200,10 @@ def _attach_related(
         # An empty page already means "nothing here matches". Graph links without seed
         # hits come from fuzzy entity matching on the query tokens alone, so attaching
         # them would hand the caller the very rows the relevance floor just cut.
+        return payload
+    from app import graph_store
+
+    if graph_store.current_name() == "graphiti":
         return payload
     known = known_ids if known_ids is not None else {str(item.get("id") or "") for item in results}
     related = _graph_related(

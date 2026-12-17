@@ -462,8 +462,9 @@ def test_graphiti_entity_rrf_ignores_the_projection(monkeypatch: pytest.MonkeyPa
         [("global", "global")], "qdrant", [_point("dense-hit")], {}
     )
 
-    assert (ids, ok, weights) == (["fact1"], True, [1.0])
-    assert seen[0][1] == "qdrant"
+    # Graphiti 选中时混合检索没有实体通道：不读投影，也不读边。
+    assert (ids, ok, weights) == ([], True, [])
+    assert seen == []
 
 
 def test_graphiti_graph_related_seeds_from_the_hits(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -486,11 +487,12 @@ def test_graphiti_graph_related_seeds_from_the_hits(monkeypatch: pytest.MonkeyPa
     assert seen[0][2] == ["dense-hit"]
 
 
-# --- Graphiti 一次边搜索（2026-12-13）--------------------------------------
+# --- Graphiti 边搜索 --------------------------------------------------------
 #
-# 混合检索的实体通道和 `related` 共用一次 graphiti.search（num_results=8）。
-# 这些用例打桩 `_GraphitiClient._call`，不连 Graphiti，也不调嵌入或对话模型。
-# 注意不能打桩 `graphiti_memory.related`，否则就绕开了复用本身。
+# `memory_graph` 和裸 `related()` 仍走 graphiti.search；混合 `memory_search`
+# 不读边，也没有实体通道，排序只有 dense + BM25。这些用例打桩
+# `_GraphitiClient._call`，不连 Graphiti，也不调嵌入或对话模型。
+# 注意不能打桩 `graphiti_memory.related`，否则就绕开了要验的路径。
 
 
 class _FakeEdgeCall:
@@ -678,12 +680,9 @@ def test_hybrid_page_shares_one_search_with_related(
 
     assert result["ok"] is True
     assert [item["id"] for item in result["results"]] == ["p1"]
-    # 结果页里的 id 不重复进 related；没进结果页的邻居回填了。
-    assert {item["id"] for item in result["related"]} == {"n1", "n2"}
-    # 实体通道和 related 只做了一次边搜索，num_results=8。
-    assert len(fake.calls) == 1
-    assert fake.calls[0]["limit"] == 8
-    assert fake.calls[0]["query"] == "qdrant"
+    # 排序只有 dense + BM25：不搜边，也没有 related 回填。
+    assert "related" not in result
+    assert fake.calls == []
 
 
 def test_hybrid_related_thread_sees_the_search_pass(
@@ -706,8 +705,10 @@ def test_hybrid_related_thread_sees_the_search_pass(
 
     assert any(name == "ai-memory-related" for name, _slot in seen)
     assert all(slot is not None for _name, slot in seen)
-    assert "related" in result
-    assert len(fake.calls) == 1
+    # 线程还在，但 Graphiti 选中时它不再读边，也不回填 related。
+    assert "related" not in result
+    assert [item["id"] for item in result["results"]] == ["p1"]
+    assert fake.calls == []
 
 
 def test_entity_channel_keeps_its_own_seeds(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -719,12 +720,11 @@ def test_entity_channel_keeps_its_own_seeds(world: World, monkeypatch: pytest.Mo
     result = ai_memory_search.memory_search("qdrant", mode="hybrid", limit=3)
 
     sources = {item["id"]: item["sources"] for item in result["results"]}
-    # 实体通道自己的种子是稠密命中 p1，p1 不能被算成实体命中。
+    # Graphiti 选中时没有实体通道：只有稠密/BM25 命中的 p1 进页。
+    assert set(sources) == {"p1"}
     assert "entity" not in sources["p1"]
-    assert "entity" in sources["e1"]
-    assert "entity" in sources["e2"]
-    assert len(fake.calls) == 1
-    assert fake.calls[0]["limit"] == 8
+    assert "related" not in result
+    assert fake.calls == []
 
 
 def test_empty_page_has_no_related(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -735,9 +735,8 @@ def test_empty_page_has_no_related(world: World, monkeypatch: pytest.MonkeyPatch
     assert result["ok"] is True
     assert result["results"] == []
     assert "related" not in result
-    # 实体通道仍搜了一次，只是没有边。
-    assert len(fake.calls) == 1
-    assert fake.calls[0]["limit"] == 8
+    # 没有实体通道，也就没有边搜索。
+    assert fake.calls == []
 
 
 def test_abstained_page_has_no_related(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -751,8 +750,7 @@ def test_abstained_page_has_no_related(world: World, monkeypatch: pytest.MonkeyP
     assert result["note"] == "no_relevant_match"
     assert result["results"] == []
     assert "related" not in result
-    assert len(fake.calls) == 1
-    assert fake.calls[0]["limit"] == 8
+    assert fake.calls == []
 
 
 @pytest.mark.parametrize("mode", ["semantic", "keyword"])
@@ -767,9 +765,9 @@ def test_non_hybrid_modes_search_once_for_related(
 
     assert result["ok"] is True
     assert result["results"]
-    # 没有实体通道，只有 related 这一次边搜索。
-    assert len(fake.calls) == 1
-    assert {item["id"] for item in result["related"]} == {"n1"}
+    # Graphiti 选中时任何模式都不搜边，也没有 related。
+    assert fake.calls == []
+    assert "related" not in result
 
 
 @pytest.mark.parametrize("mode", ["semantic", "keyword"])
@@ -792,10 +790,10 @@ def test_memory_graph_does_not_consume_the_search_pass(
     world.add("seed", "qdrant vector database notes", score=1.0)
     fake = _use_graphiti(world, monkeypatch, ["seed", "n1"])
 
-    # 一次 hybrid 把 pass 打开又关掉。
+    # 一次 hybrid 把 pass 打开又关掉，但不读边。
     ai_memory_search.memory_search("qdrant", mode="hybrid", limit=1)
     before = len(fake.calls)
-    assert before == 1
+    assert before == 0
 
     graph_result = ai_memory_search.memory_graph()
 

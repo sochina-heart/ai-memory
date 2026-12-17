@@ -102,7 +102,7 @@ ai-memory health
 tail -20 ~/.ai-memory-hook/hook.log
 
 # 3. payload 到底传了什么（找不到 cwd / transcript 时才需要）
-tail -20 /tmp/ai-memory-hook-trace.log
+tail -20 ~/.ai-memory-hook/hook-trace.log
 ```
 
 健康日志形如 `ok event=SessionStart project=... shown=3/3 chars=693 ms=480` 或 `ok event=SessionEnd project=... chars=2841 facts=3 skipped=0 ms=4120`。异常对照：

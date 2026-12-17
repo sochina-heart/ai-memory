@@ -18,7 +18,9 @@ from app import review_queue
 from tests.fakes import World
 
 ROOT = Path(__file__).resolve().parents[1]
-_spec = importlib.util.spec_from_file_location("ai_memory_cli_precompact", ROOT / "cli" / "ai-memory.py")
+_spec = importlib.util.spec_from_file_location(
+    "ai_memory_cli_precompact", ROOT / "cli" / "ai-memory.py"
+)
 assert _spec and _spec.loader
 cli = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cli)
@@ -51,6 +53,8 @@ def hook_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespac
     monkeypatch.setattr(cli, "HOOK_BASE", base)
     monkeypatch.setattr(cli, "HOOK_LOG", base / "hook.log")
     monkeypatch.setattr(cli, "HOOK_STATE", base / "state")
+    monkeypatch.setattr(cli, "HOOK_CACHE", base / "hook-cache.json")
+    monkeypatch.setattr(cli, "HOOK_TRACE", base / "hook-trace.log")
     return SimpleNamespace(base=base, state=base / "state", outbox=base / "outbox.jsonl")
 
 
@@ -69,7 +73,11 @@ def _run_precompact_hook(
     monkeypatch.setattr(cli, "load_config", lambda: {})
     fake = _FakeRPC(outcome)
     monkeypatch.setattr(cli, "Client", lambda cfg: fake)
-    payload = {"transcript_path": path, "session_id": session} if session is not None else {"transcript_path": path}
+    payload = (
+        {"transcript_path": path, "session_id": session}
+        if session is not None
+        else {"transcript_path": path}
+    )
     result = cli._hook_stop(
         "claude",
         "PreCompact",
@@ -161,7 +169,10 @@ def test_precompact_skips_without_transcript_short_text_or_done_key(
     monkeypatch.setattr(cli, "Client", lambda cfg: fake)
 
     # 没有 transcript
-    assert cli._hook_stop("claude", "PreCompact", {}, "/cwd", "s1", time.perf_counter(), "precompact") == 0
+    assert (
+        cli._hook_stop("claude", "PreCompact", {}, "/cwd", "s1", time.perf_counter(), "precompact")
+        == 0
+    )
     # 正文不足 120 字
     monkeypatch.setattr(cli, "_transcript_tail", lambda file, limit=12000: "x" * 119)
     assert (
@@ -237,9 +248,15 @@ def test_absorb_from_precompact_stages_and_queues_without_storing_transcript(
         source="host:ws-test;hook:precompact;client:claude",
     )
 
-    assert result["ok"] is True and result["facts"] == 1
-    assert len(result["ids"]) == 1
-    point_id = result["ids"][0]
+    assert result["ok"] is True
+    assert result["queued"] is True
+    assert result["facts"] == 0
+    assert result["ids"] == []
+    drained = bg.drain_absorb_job()
+    assert drained is not None
+    assert drained["ok"] is True and drained["facts"] == 1
+    assert len(drained["ids"]) == 1
+    point_id = drained["ids"][0]
     payload = world.points[point_id]
     assert payload["provenance_writer"] == "hook"
     assert "staging" in payload

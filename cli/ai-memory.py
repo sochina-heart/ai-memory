@@ -36,6 +36,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import http.client
 import json
@@ -43,6 +44,7 @@ import os
 import re
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import threading
@@ -83,8 +85,10 @@ OUTBOX_MIN_BUDGET = 4.0  # 剩下的时间不够一次抽取就留给下一次 h
 _HOOK_BUDGET = {"SessionStart": 18.0, "UserPromptSubmit": 12.0}
 
 # hook 召回：跨机器标注、prompt 去重、trace。与薄包装配套，逻辑只在这里一份。
-HOOK_CACHE = Path("/tmp/ai-memory-hook-cache.json")
-HOOK_TRACE = Path("/tmp/ai-memory-hook-trace.log")
+# 缓存和 trace 跟 state 一样留在 ~/.ai-memory-hook，不进 /tmp。
+HOOK_CACHE = HOOK_BASE / "hook-cache.json"
+HOOK_TRACE = HOOK_BASE / "hook-trace.log"
+_TRACE_MAX = 256 * 1024
 CACHE_TTL = 90  # 秒；同一 prompt 90s 内不重复召回
 MAX_CONTEXT_CHARS = 1800
 WIN_ONLY = re.compile(
@@ -505,9 +509,108 @@ def _write_wrapper(client: str) -> Path:
     return path
 
 
+def _ensure_hook_dir() -> None:
+    HOOK_BASE.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        try:
+            os.chmod(HOOK_BASE, 0o700)
+        except OSError:
+            pass
+
+
+def _drop_legacy_tmp() -> None:
+    """删掉旧的 /tmp 固定文件。只删自己拥有的普通文件，不跟随符号链接。"""
+    if os.name == "nt" or HOOK_BASE != HOME / ".ai-memory-hook":
+        return
+    for name in ("ai-memory-hook-cache.json", "ai-memory-hook-trace.log"):
+        path = Path("/tmp") / name
+        try:
+            info = path.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            continue
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def _open_private(path: Path, flags: int) -> int:
+    """打开 hook 文件。不跟随符号链接；新建或已有文件都收成 0600。"""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    mode_flags = flags | nofollow
+    try:
+        fd = os.open(path, mode_flags, 0o600)
+    except OSError as exc:
+        if not (nofollow and exc.errno == errno.ELOOP and path.is_symlink()):
+            raise
+        path.unlink()
+        fd = os.open(path, mode_flags, 0o600)
+    if os.name != "nt":
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            os.close(fd)
+            raise
+    return fd
+
+
+def _read_private(path: Path) -> str:
+    try:
+        fd = _open_private(path, os.O_RDONLY)
+    except OSError:
+        return ""
+    try:
+        fh = os.fdopen(fd, "r", encoding="utf-8")
+    except OSError:
+        os.close(fd)
+        return ""
+    with fh:
+        return fh.read()
+
+
+def _write_private(path: Path, text: str, *, append: bool) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append else os.O_TRUNC)
+    fd = _open_private(path, flags)
+    try:
+        fh = os.fdopen(fd, "a" if append else "w", encoding="utf-8")
+    except OSError:
+        os.close(fd)
+        raise
+    with fh:
+        fh.write(text)
+
+
+def _read_cache() -> dict:
+    try:
+        raw = _read_private(HOOK_CACHE)
+        loaded = json.loads(raw) if raw else {}
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _rotate_trace() -> None:
+    if HOOK_TRACE.is_symlink():
+        return
+    try:
+        if HOOK_TRACE.stat().st_size <= _TRACE_MAX:
+            return
+    except OSError:
+        return
+    previous = HOOK_TRACE.with_name(HOOK_TRACE.name + ".1")
+    os.replace(HOOK_TRACE, previous)
+    if os.name != "nt":
+        try:
+            os.chmod(previous, 0o600)
+        except OSError:
+            pass
+
+
 def _log(client: str, message: str) -> None:
     try:
-        HOOK_BASE.mkdir(parents=True, exist_ok=True)
+        _ensure_hook_dir()
         if HOOK_LOG.is_file() and HOOK_LOG.stat().st_size > 256 * 1024:
             HOOK_LOG.write_text("", encoding="utf-8")
         stamp = (
@@ -707,34 +810,40 @@ def _clip_ctx(text: str) -> str:
 def _is_duplicate(prompt: str) -> bool:
     key = hashlib.sha1(prompt.encode()).hexdigest()[:16]
     now = time.time()
-    cache: dict = {}
+    cache = _read_cache()
     try:
-        cache = json.loads(HOOK_CACHE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        pass
-    return now - float(cache.get(key, 0)) < CACHE_TTL
+        seen = float(cache.get(key, 0))
+    except (TypeError, ValueError):
+        return False
+    return now - seen < CACHE_TTL
 
 
 def _cache_write(prompt: str) -> None:
     key = hashlib.sha1(prompt.encode()).hexdigest()[:16]
     now = time.time()
-    cache: dict = {}
+    kept: dict = {}
+    for item_key, seen_at in _read_cache().items():
+        try:
+            if now - float(seen_at) < CACHE_TTL * 4:
+                kept[item_key] = seen_at
+        except (TypeError, ValueError):
+            continue
+    kept[key] = now
     try:
-        cache = json.loads(HOOK_CACHE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        pass
-    cache = {k: v for k, v in cache.items() if now - float(v) < CACHE_TTL * 4}
-    cache[key] = now
-    try:
-        HOOK_CACHE.write_text(json.dumps(cache), encoding="utf-8")
+        _ensure_hook_dir()
+        _drop_legacy_tmp()
+        _write_private(HOOK_CACHE, json.dumps(kept), append=False)
     except OSError:
         pass
 
 
 def _trace(line: str) -> None:
     try:
-        with HOOK_TRACE.open("a", encoding="utf-8") as fh:
-            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {line}\n")
+        _ensure_hook_dir()
+        _drop_legacy_tmp()
+        _rotate_trace()
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
+        _write_private(HOOK_TRACE, f"{stamp} {line}\n", append=True)
     except OSError:
         pass
 
@@ -780,7 +889,7 @@ class _OutboxLock:
         self._fh = None
 
     def __enter__(self) -> _OutboxLock:
-        HOOK_BASE.mkdir(parents=True, exist_ok=True)
+        _ensure_hook_dir()
         fh = open(HOOK_BASE / "outbox.lock", "a+b")  # noqa: SIM115 —— 关掉放在 __exit__
         try:
             if fh.seek(0, os.SEEK_END) == 0:
@@ -876,7 +985,7 @@ def _outbox_store(rows: list[dict]) -> None:
         except OSError:
             pass
         return
-    HOOK_BASE.mkdir(parents=True, exist_ok=True)
+    _ensure_hook_dir()
     tmp = path.with_suffix(".jsonl.tmp")
     payload = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -1294,8 +1403,9 @@ def cmd_hook(client: str, force_event: str | None = None) -> int:
         payload.get("session_id") or payload.get("sessionId") or payload.get("conversation_id")
     )
     if not any(isinstance(payload.get(k), str) and payload.get(k).strip() for k in _CWD_KEYS):
-        # payload 没带工作目录，说明客户端字段名还没对齐；留一份快照方便下次直接看。
-        _trace(f"payload_no_cwd={json.dumps(payload, ensure_ascii=False)[:1000]}")
+        # payload 没带工作目录，说明客户端字段名还没对齐。只记字段名，不把 prompt 写进 trace。
+        names = sorted(str(key) for key in payload)[:12]
+        _trace(f"payload_no_cwd keys={names}")
 
     if event in _STOP_EVENTS or event == "PreCompact":
         kind = "precompact" if event == "PreCompact" else "stop"

@@ -276,20 +276,28 @@ def test_absorb_queues_only_new_added_ids(review_db: Path, world: World) -> None
     )
     world.memory.llm.responses = [f"FACT fact {PLAIN}"]
 
-    first = bg.memory_absorb(transcript)
-    assert first["facts"] == 1
+    queued = bg.memory_absorb(transcript)
+    assert queued["queued"] is True
+    assert queued["facts"] == 0
+    assert _rows(review_db) == []
+    first = bg.drain_absorb_job()
+    assert first is not None and first["facts"] == 1
     assert [row["tool"] for row in _rows(review_db)] == ["absorb"]
+    assert bg.drain_absorb_job() is None
 
     world.memory.llm.responses = [f"FACT fact {PLAIN}"]
     bg.memory_absorb(transcript)
+    assert bg.drain_absorb_job() is not None
     assert len(_rows(review_db)) == 1  # 重复 id 不新增队列行
 
     world.memory.llm.responses = ["FACT command systemctl restart ai-memory"]
     bg.memory_absorb(transcript)
+    assert bg.drain_absorb_job() is not None
     assert len(_rows(review_db)) == 1
 
     world.memory.llm.responses = [f"FACT fact {PLAIN}"]
     bg.memory_absorb(transcript, source="document")
+    assert bg.drain_absorb_job() is not None
     assert len(_rows(review_db)) == 1
     assert all("user: we decided" not in repr(tuple(row)) for row in _rows(review_db))
 

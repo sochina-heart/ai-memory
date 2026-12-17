@@ -140,7 +140,7 @@ SessionStart / UserPromptSubmit 输出 `{"hookSpecificOutput":{"additionalContex
 Stop 不输出任何内容。异常一律静默 `exit 0`，绝不弄坏客户端。
 机器标签来自 `local_host()`（`ws-` 工作站 / `srv-` 服务器）；他机条目标注 `[他机:…]` 并限量，
 远程服务器条目标注 `[远程主机:…]` 但保留。日志 `~/.ai-memory-hook/hook.log`（>256KB 自截断），
-trace `/tmp/ai-memory-hook-trace.log`，prompt 缓存 `/tmp/ai-memory-hook-cache.json`。
+trace `~/.ai-memory-hook/hook-trace.log`（超过 256KB 轮转到 `hook-trace.log.1`），prompt 缓存 `~/.ai-memory-hook/hook-cache.json`。两者都是 `0600`，不记录原始 payload。
 
 `cli/windows/hooks/installed/` 与 `cli/linux/hooks/installed/` 提供脱敏示例副本；真实 token 与运行时日志 / state 只留在 `~/.ai-memory-hook/`，不入库。
 
