@@ -13,7 +13,7 @@ multi-tenant SaaS.
 - **Machine-independent scopes**: pass a git remote or a stable slug as `project`, so the same
   memory is used across machines and operating systems. Old path-based scopes can be migrated with
   `memory_migrate_project`.
-- **Hybrid retrieval**: dense + in-process BM25 + an optional Graphiti entity channel, with
+- **Hybrid retrieval**: dense + BM25 in the in-process extension `ai_memory_retrieval` + an optional Graphiti entity channel, with
   weighted RRF for fusion and MMR for near-duplicate removal; low scores reject the whole page
   (`no_relevant_match`), and retrieval gaps are recorded in `GET /dashboard/search-gaps`.
 - **Three core slots**: each scope has a `who` / `where` / `task` block (2000 characters total by
@@ -60,12 +60,16 @@ in each session. See [docs/guides/cli.md](docs/guides/cli.md).
 
 ## Quick start
 
-You need Python 3.14, `uv`, a Qdrant instance, and OpenAI-compatible LLM and embedding endpoints.
-Using the default redaction mode `both` / `model` / `reject` also requires a local AstrLink Guard
-int8 model directory (`model_int8.onnx`, `tokenizer.json`, `labels.json`).
+You need Python 3.14, `uv`, a Rust toolchain, a Qdrant instance, and OpenAI-compatible LLM and
+embedding endpoints. Using the default redaction mode `both` / `model` / `reject` also requires a
+local AstrLink Guard int8 model directory (`model_int8.onnx`, `tokenizer.json`, `labels.json`).
+Tokenization and BM25 live in the `ai_memory_retrieval` extension; importing `app.retrieval` fails
+until that extension is built into the virtual environment.
 
 **Containers** (ships with a local Qdrant; start with zero secrets and fill in config in the UI —
-see [docs/guides/docker.md](docs/guides/docker.md)):
+see [docs/guides/docker.md](docs/guides/docker.md)). The current `Dockerfile` does not build
+`ai_memory_retrieval`; a retrieval-capable image needs the same `maturin develop` during the image
+build:
 
 ```bash
 docker compose up -d --build
@@ -76,6 +80,8 @@ docker compose up -d --build
 ```bash
 git clone <your-fork-url> ai-memory && cd ai-memory
 uv sync --frozen
+uv pip install 'maturin>=1.8,<2'
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_retrieval/Cargo.toml
 cp .env.example .env    # at minimum set LLM, embedding and Qdrant; see .env.example for all variables
 uv run ai-memory-mcp         # listens on 127.0.0.1:8765, MCP endpoint /mcp
 ```
@@ -161,12 +167,16 @@ In production Garnet is the default embedding cache, NATS the async consolidatio
 Graphiti a separate graph store. When these are absent, the cache and queue fall back to
 in-process memory and graph features are disabled; Qdrant reads and writes continue normally.
 Back up `app/`, `data/` and the config before deploying; sync only code and config — do not upload
-`docs/`, `tests/` or the virtual environment.
+`docs/`, `tests/` or the virtual environment. Build `ai_memory_retrieval` again on the target
+machine with its own Python 3.14. The extension lives in the virtual environment and does not
+travel with `app/`.
 
 ## Development
 
 ```bash
 uv sync --frozen --group dev
+uv pip install 'maturin>=1.8,<2'
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_retrieval/Cargo.toml
 uv run ruff check && uv run ruff format --check
 uv run pytest
 ```

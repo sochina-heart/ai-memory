@@ -63,6 +63,9 @@ Thumbs.db
 # local-only evaluation reports (generated from production memory)
 docs/testing/eval-recall-*.json
 
+# Rust extension build
+target/
+
 # frontend (web/) build output and dependencies
 node_modules/
 .vite/

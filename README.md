@@ -12,7 +12,7 @@
 
 - **写入即入库**：`memory_add` 原样保存，不经 LLM 改写；后台再抽事实、补核心槽、写实体关系，路径和命令不交给模型。
 - **scope 与机器无关**：`project` 传 git remote 或稳定 slug，换机器、换系统都落同一份记忆；旧路径 scope 用 `memory_migrate_project` 迁走。
-- **混合检索**：dense + 进程内 BM25 + 可选 Graphiti 实体通道，加权 RRF + MMR 去近重；低分整页拒答（`no_relevant_match`），检索缺口记入 `GET /dashboard/search-gaps`。
+- **混合检索**：dense + 同进程扩展 `ai_memory_retrieval` 里的 BM25 + 可选 Graphiti 实体通道，加权 RRF + MMR 去近重；低分整页拒答（`no_relevant_match`），检索缺口记入 `GET /dashboard/search-gaps`。
 - **核心记忆三槽**：每个 scope 一块 `who` / `where` / `task`（合计默认 2000 字），`memory_brief` 每次带上；替换留旧版，可 `memory_core_restore` 回退。
 - **时间与版本**：`valid_from` / `invalid_at` / `as_of`、`expiration_date`、`supersedes`；`memory_get` 看过期和被取代条目，`memory_history` 展开版本链。
 - **衰减与冷藏**：命中改排序权重，长期未用的非核心记忆标 `cold`（默认检索跳过，命中回热），不物理删除。
@@ -44,9 +44,9 @@ Codex / Claude Code / 其他 MCP 客户端
 
 ## 快速开始
 
-需要 Python 3.14、`uv`、一个 Qdrant 实例、OpenAI 兼容 LLM 与 embedding 端点；用默认脱敏档 `both` / `model` / `reject` 时还要本地 AstrLink Guard int8 模型目录（`model_int8.onnx`、`tokenizer.json`、`labels.json`）。
+需要 Python 3.14、`uv`、Rust 工具链、一个 Qdrant 实例、OpenAI 兼容 LLM 与 embedding 端点；用默认脱敏档 `both` / `model` / `reject` 时还要本地 AstrLink Guard int8 模型目录（`model_int8.onnx`、`tokenizer.json`、`labels.json`）。分词和 BM25 在扩展 `ai_memory_retrieval` 里，不编进虚拟环境的话服务导入 `app.retrieval` 会失败。
 
-**容器**（带本地 Qdrant，零密钥起服务，配置在页面填；见 [docs/guides/docker.md](docs/guides/docker.md)）：
+**容器**（带本地 Qdrant，零密钥起服务，配置在页面填；见 [docs/guides/docker.md](docs/guides/docker.md)）。当前 `Dockerfile` 还没有编入 `ai_memory_retrieval`，镜像里的检索要在构建阶段执行同样的 `maturin develop`：
 
 ```bash
 docker compose up -d --build
@@ -57,6 +57,8 @@ docker compose up -d --build
 ```bash
 git clone <your-fork-url> ai-memory && cd ai-memory
 uv sync --frozen
+uv pip install 'maturin>=1.8,<2'
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_retrieval/Cargo.toml
 cp .env.example .env    # 至少填 LLM、embedding、Qdrant，变量说明见 .env.example
 uv run ai-memory-mcp         # 监听 127.0.0.1:8765，MCP 端点 /mcp
 ```
@@ -113,12 +115,14 @@ npm ci && npm run dev      # 另有 lint / build / preview
 
 systemd 单元、TLS、证书、缓存与队列后端、备份、迁移和排障见 [docs/operations/operations.md](docs/operations/operations.md)。版本发布用 `scripts/release.py`，只在 `master` 上打 tag。
 
-生产默认用 Garnet 做嵌入缓存、NATS 做异步整理队列、Graphiti 单独跑图库；缺这些服务时缓存和队列退回进程内存，图能力关闭，Qdrant 读写照常。部署前备份 `app/`、`data/` 和配置；只同步代码与配置，不要上传 `docs/`、`tests/` 或虚拟环境。
+生产默认用 Garnet 做嵌入缓存、NATS 做异步整理队列、Graphiti 单独跑图库；缺这些服务时缓存和队列退回进程内存，图能力关闭，Qdrant 读写照常。部署前备份 `app/`、`data/` 和配置；只同步代码与配置，不要上传 `docs/`、`tests/` 或虚拟环境。目标机器要用它自己的 Python 3.14 再编一次 `ai_memory_retrieval`，扩展在虚拟环境里，不会跟着 `app/` 过去。
 
 ## 开发
 
 ```bash
 uv sync --frozen --group dev
+uv pip install 'maturin>=1.8,<2'
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_retrieval/Cargo.toml
 uv run ruff check && uv run ruff format --check
 uv run pytest
 ```

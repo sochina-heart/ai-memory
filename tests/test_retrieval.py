@@ -1,3 +1,8 @@
+import math
+
+import pytest
+
+from app import retrieval_legacy
 from app.retrieval import BM25Index, tokenize
 
 
@@ -17,6 +22,46 @@ def test_tokenize_uses_cjk_bigrams_and_optional_unigrams() -> None:
     assert "混" in tokenize("混合检索", cjk_unigram=True)
 
 
+def test_tokenize_empty_text_returns_empty_list() -> None:
+    assert tokenize("") == []
+    assert tokenize("", cjk_unigram=True) == []
+
+
+def test_tokenize_drops_stopwords() -> None:
+    assert "the" not in tokenize("the")
+    assert "的" not in tokenize("的", cjk_unigram=True)
+
+
+def test_tokenize_keeps_underscore_inside_identifier() -> None:
+    tokens = tokenize("a_b")
+
+    assert "a_b" in tokens
+    assert "a" not in tokens
+    assert "b" not in tokens
+
+
+def test_tokenize_requires_cjk_unigram_keyword() -> None:
+    with pytest.raises(TypeError):
+        tokenize("混合检索", True)  # type: ignore[misc]
+
+
+def test_tokenize_matches_legacy_for_sample_texts() -> None:
+    texts = [
+        "服务监听 192.0.2.10:8765，文件 app/ai_memory_mcp.py",
+        "混合检索",
+        "",
+        "the 的 a_b 和与",
+        "TLS 8765",
+        "Hello, World! foo-bar/baz.qux:123",
+    ]
+
+    for cjk_unigram in (False, True):
+        for text in texts:
+            assert tokenize(text, cjk_unigram=cjk_unigram) == retrieval_legacy.tokenize(
+                text, cjk_unigram=cjk_unigram
+            )
+
+
 def test_bm25_prefers_document_with_more_query_terms() -> None:
     index = BM25Index(
         {
@@ -32,27 +77,66 @@ def test_bm25_prefers_document_with_more_query_terms() -> None:
     assert "other" not in scores
 
 
-def test_bm25_with_upsert_is_incremental_and_noop_safe() -> None:
+def test_bm25_with_upsert_of_same_tokens_returns_same_object() -> None:
     base = BM25Index(
         {
             "a": tokenize("qdrant listens on 6333"),
             "b": tokenize("neo4j bolt on 7687"),
         }
     )
-    same = base.with_upsert("a", tokenize("qdrant listens on 6333"))
-    assert same is base
+
+    assert base.with_upsert("a", tokenize("qdrant listens on 6333")) is base
+
+
+def test_bm25_upsert_and_remove_update_count_and_keep_parent() -> None:
+    base = BM25Index(
+        {
+            "a": tokenize("qdrant listens on 6333"),
+            "b": tokenize("neo4j bolt on 7687"),
+        }
+    )
+    parent_scores = base.scores(tokenize("qdrant"))
 
     updated = base.with_upsert("c", tokenize("redis distill queue"))
-    assert "c" in updated.scores(tokenize("redis"))
-    assert "a" in updated.scores(tokenize("qdrant"))
+
     assert base.n == 2
     assert updated.n == 3
+    assert "c" in updated.scores(tokenize("redis"))
+    assert base.scores(tokenize("qdrant")) == parent_scores
 
-    parent_score = base.scores(tokenize("qdrant"))["a"]
     removed = updated.with_remove("b")
-    assert "b" not in removed.scores(tokenize("neo4j"))
+
     assert removed.n == 2
-    # Terms the edit does not touch keep the original posting list, and the
-    # parent index is not mutated by the child.
-    assert updated.postings["7687"] is base.postings["7687"]
-    assert base.scores(tokenize("qdrant"))["a"] == parent_score
+    assert "b" not in removed.scores(tokenize("neo4j"))
+    assert updated.n == 3
+
+
+def test_bm25_with_remove_missing_id_returns_same_object() -> None:
+    base = BM25Index({"a": tokenize("qdrant listens on 6333")})
+
+    assert base.with_remove("missing") is base
+
+
+def test_bm25_empty_index_has_zero_docs_and_no_scores() -> None:
+    index = BM25Index({})
+
+    assert index.n == 0
+    assert index.scores(tokenize("anything")) == {}
+
+
+def test_bm25_matches_legacy_scores() -> None:
+    docs = {
+        "ports": tokenize("服务使用 8765 端口和 Qdrant"),
+        "deployment": tokenize("部署前检查 TLS 和 8765 端口"),
+        "other": tokenize("无关的普通说明"),
+    }
+    query = tokenize("TLS 8765 端口")
+    current = BM25Index(docs)
+    legacy = retrieval_legacy.BM25Index(docs)
+
+    current_scores = current.scores(query)
+    legacy_scores = legacy.scores(query)
+
+    assert set(current_scores) == set(legacy_scores)
+    for doc_id, expected in legacy_scores.items():
+        assert math.isclose(current_scores[doc_id], expected)

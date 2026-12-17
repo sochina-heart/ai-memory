@@ -1,78 +1,30 @@
-"""Pure, dependency-free retrieval primitives used by the MCP service.
+"""Retrieval primitives.
 
-Keeping tokenization and BM25 here makes relevance behavior testable without
-starting the service or connecting to Qdrant.
+Tokenization and BM25 live in the in-process extension ``ai_memory_retrieval``.
+Posting lists stay there. The old Python bodies are in ``app.retrieval_legacy``
+and are obsolete. MMR, cosine, and token Jaccard stay here.
 """
 
 from __future__ import annotations
 
 import math
-import re
-from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 
-CJK = r"\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af"
-CJK_RE = re.compile(f"[{CJK}]")
-CJK_RUN_RE = re.compile(f"[{CJK}]{{2,}}")
-TOKEN_RE = re.compile(f"[A-Za-z0-9_]+(?:[.\\-/:][A-Za-z0-9_]+)*|[{CJK}]")
-SPLIT_RE = re.compile(r"[.\-/:]+")
-STOPWORDS = {
-    "the",
-    "a",
-    "an",
-    "and",
-    "or",
-    "of",
-    "to",
-    "in",
-    "on",
-    "for",
-    "is",
-    "are",
-    "be",
-    "with",
-    "at",
-    "by",
-    "from",
-    "as",
-    "that",
-    "this",
-    "it",
-    "其",
-    "的",
-    "了",
-    "和",
-    "与",
-    "在",
-    "是",
-    "有",
-    "用",
-    "个",
-    "中",
-    "对",
-    "为",
-}
+try:
+    from ai_memory_retrieval import BM25Index, tokenize
+except ImportError as exc:  # pragma: no cover
+    raise ImportError(
+        "ai_memory_retrieval is missing. Build it with the project venv: "
+        "maturin develop --release --manifest-path native/ai_memory_retrieval/Cargo.toml"
+    ) from exc
 
-
-def tokenize(text: str, *, cjk_unigram: bool = False) -> list[str]:
-    """Preserve code-like identifiers while indexing CJK adjacent bigrams."""
-    if not text:
-        return []
-    lowered = text.lower()
-    tokens: list[str] = []
-    for piece in TOKEN_RE.findall(lowered):
-        if CJK_RE.match(piece):
-            if cjk_unigram and piece not in STOPWORDS:
-                tokens.append(piece)
-            continue
-        if len(piece) >= 2 and piece not in STOPWORDS:
-            tokens.append(piece)
-        parts = SPLIT_RE.split(piece)
-        if len(parts) > 1:
-            tokens.extend(part for part in parts if len(part) >= 2 and part not in STOPWORDS)
-    for run in CJK_RUN_RE.findall(lowered):
-        tokens.extend(run[index : index + 2] for index in range(len(run) - 1))
-    return tokens
+__all__ = [
+    "BM25Index",
+    "cosine_similarity",
+    "mmr_select",
+    "token_jaccard",
+    "tokenize",
+]
 
 
 def token_jaccard(left: Sequence[str], right: Sequence[str]) -> float:
@@ -148,144 +100,3 @@ def cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float | 
     if left_norm <= 0.0 or right_norm <= 0.0:
         return None
     return dot / math.sqrt(left_norm * right_norm)
-
-
-class BM25Index:
-    """BM25 index keyed by document id.
-
-    Readers treat instances as immutable: writers call `with_upsert` /
-    `with_remove` to obtain a new snapshot. Those helpers update postings in
-    place for the changed document instead of re-tokenizing the whole corpus.
-    """
-
-    __slots__ = (
-        "doc_ids",
-        "n",
-        "avg_len",
-        "k1",
-        "b",
-        "postings",
-        "idf",
-        "norm",
-        "doc_tokens",
-        "doc_len",
-    )
-
-    def __init__(self, docs: Mapping[str, Sequence[str]], k1: float = 1.5, b: float = 0.75):
-        self.k1 = k1
-        self.b = b
-        self.doc_tokens = {doc_id: tuple(tokens) for doc_id, tokens in docs.items()}
-        self._recompute()
-
-    def _recompute(self) -> None:
-        self.doc_ids = list(self.doc_tokens.keys())
-        self.n = len(self.doc_ids)
-        self.doc_len = {doc_id: (len(tokens) or 1) for doc_id, tokens in self.doc_tokens.items()}
-        total = sum(self.doc_len.values())
-        self.avg_len = (total / self.n) if self.n else 1.0
-        postings: dict[str, list[tuple[str, int]]] = defaultdict(list)
-        df: dict[str, int] = {}
-        for doc_id, tokens in self.doc_tokens.items():
-            for term, tf in Counter(tokens).items():
-                postings[term].append((doc_id, tf))
-                df[term] = df.get(term, 0) + 1
-        self.postings = dict(postings)
-        self.idf = {
-            term: math.log(1 + (self.n - freq + 0.5) / (freq + 0.5)) for term, freq in df.items()
-        }
-        self.norm = {
-            doc_id: self.k1 * (1 - self.b + self.b * (length / self.avg_len))
-            for doc_id, length in self.doc_len.items()
-        }
-
-    def _clone_shell(self) -> BM25Index:
-        clone = BM25Index.__new__(BM25Index)
-        clone.k1 = self.k1
-        clone.b = self.b
-        return clone
-
-    def with_upsert(self, doc_id: str, tokens: Sequence[str]) -> BM25Index:
-        """Return a new index with one document added or replaced."""
-        new_tokens = tuple(tokens)
-        previous = self.doc_tokens.get(doc_id)
-        if previous == new_tokens:
-            return self
-        clone = self._clone_shell()
-        clone.doc_tokens = dict(self.doc_tokens)
-        clone.doc_tokens[doc_id] = new_tokens
-        # Share posting lists the edit does not touch. Copy a list only when this
-        # document is added to or removed from that term, so one write stays
-        # proportional to the document instead of the whole corpus.
-        clone.postings = dict(self.postings)
-        if previous is not None:
-            _drop_doc_from_postings(clone.postings, doc_id, previous)
-        previous_terms = set(previous or ())
-        for term, tf in Counter(new_tokens).items():
-            existing = clone.postings.get(term)
-            if existing is None:
-                clone.postings[term] = [(doc_id, tf)]
-                continue
-            if term not in previous_terms:
-                existing = list(existing)
-                clone.postings[term] = existing
-            existing.append((doc_id, tf))
-        clone._finalize_from_postings()
-        return clone
-
-    def with_remove(self, doc_id: str) -> BM25Index:
-        """Return a new index without one document."""
-        previous = self.doc_tokens.get(doc_id)
-        if previous is None:
-            return self
-        clone = self._clone_shell()
-        clone.doc_tokens = dict(self.doc_tokens)
-        clone.doc_tokens.pop(doc_id, None)
-        clone.postings = dict(self.postings)
-        _drop_doc_from_postings(clone.postings, doc_id, previous)
-        clone._finalize_from_postings()
-        return clone
-
-    def _finalize_from_postings(self) -> None:
-        self.doc_ids = list(self.doc_tokens.keys())
-        self.n = len(self.doc_ids)
-        self.doc_len = {doc_id: (len(tokens) or 1) for doc_id, tokens in self.doc_tokens.items()}
-        total = sum(self.doc_len.values())
-        self.avg_len = (total / self.n) if self.n else 1.0
-        # Drop empty posting lists left behind by removals.
-        self.postings = {term: pairs for term, pairs in self.postings.items() if pairs}
-        df = {term: len(pairs) for term, pairs in self.postings.items()}
-        self.idf = {
-            term: math.log(1 + (self.n - freq + 0.5) / (freq + 0.5)) for term, freq in df.items()
-        }
-        self.norm = {
-            doc_id: self.k1 * (1 - self.b + self.b * (length / self.avg_len))
-            for doc_id, length in self.doc_len.items()
-        }
-
-    def scores(self, query_tokens: Sequence[str]) -> dict[str, float]:
-        if not self.n:
-            return {}
-        accumulated: dict[str, float] = defaultdict(float)
-        for term in set(query_tokens):
-            idf = self.idf.get(term)
-            if idf is None:
-                continue
-            for doc_id, tf in self.postings[term]:
-                accumulated[doc_id] += idf * tf * (self.k1 + 1) / (tf + self.norm[doc_id])
-        return dict(accumulated)
-
-
-def _drop_doc_from_postings(
-    postings: dict[str, list[tuple[str, int]]],
-    doc_id: str,
-    tokens: Sequence[str],
-) -> None:
-    for term in set(tokens):
-        pairs = postings.get(term)
-        if not pairs:
-            continue
-        kept = [pair for pair in pairs if pair[0] != doc_id]
-        if kept:
-            postings[term] = kept
-        else:
-            postings.pop(term, None)

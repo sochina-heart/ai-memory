@@ -1,0 +1,13 @@
+[package]
+name = "ai_memory_retrieval"
+version = "0.1.0"
+edition = "2021"
+description = "In-process tokenization and BM25 for ai-memory"
+publish = false
+
+[lib]
+name = "ai_memory_retrieval"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.26", features = ["extension-module"] }
