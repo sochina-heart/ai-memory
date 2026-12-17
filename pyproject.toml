@@ -49,6 +49,9 @@ packages = ["app"]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra"
+filterwarnings = [
+  "ignore:Support for class-based `config` is deprecated:DeprecationWarning:graphiti_core.driver.search_interface.search_interface",
+]
 markers = [
   "integration: live Qdrant tests against a dedicated *_test collection (AI_MEMORY_INTEGRATION=1)",
   "eval: fixed retrieval ruler; prints top1, recall@5 and MRR",

@@ -261,7 +261,7 @@ def test_queue_depth_gauges_only_present_for_numeric_depths(
     monkeypatch.setattr(rt, "_DISTILL_QUEUE", SimpleNamespace(depth=lambda: 3))
     monkeypatch.setattr(review_queue, "pending_count", lambda path: None)
     monkeypatch.setattr(bg, "graphiti_queue_health", lambda: {"depth": "not a number"})
-    setattr(rt, "GRAPH", SimpleNamespace(circuit_open=lambda: False))
+    monkeypatch.setattr(rt, "GRAPH", SimpleNamespace(circuit_open=lambda: False))
 
     gauges = metrics.collect_gauges()
     assert gauges["distill"] == 3.0

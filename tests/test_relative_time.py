@@ -164,39 +164,44 @@ def _store(world: World, text: str, expiration: str | None) -> str:
 
 
 def test_reusing_a_fact_id_only_tightens_its_expiration(world: World) -> None:
+    today = datetime.now(UTC).date()
+
+    def day(offset: int) -> str:
+        return (today + timedelta(days=offset)).isoformat()
+
     world.add("fill", "明天体检", kind="fact", source="distilled_fact")
-    assert _store(world, "明天体检", "2026-12-25") == "fill"
-    assert world.points["fill"]["expiration_date"] == "2026-12-25"
+    assert _store(world, "明天体检", day(10)) == "fill"
+    assert world.points["fill"]["expiration_date"] == day(10)
 
     world.add(
         "tighten",
         "后天发布",
         kind="fact",
         source="distilled_fact",
-        expiration_date="2026-12-20",
+        expiration_date=day(20),
     )
-    assert _store(world, "后天发布", "2026-12-09") == "tighten"
-    assert world.points["tighten"]["expiration_date"] == "2026-12-09"
+    assert _store(world, "后天发布", day(2)) == "tighten"
+    assert world.points["tighten"]["expiration_date"] == day(2)
 
     world.add(
         "same",
         "下周复查",
         kind="fact",
         source="distilled_fact",
-        expiration_date="2026-12-14",
+        expiration_date=day(5),
     )
-    assert _store(world, "下周复查", "2026-12-14") == "same"
-    assert world.points["same"]["expiration_date"] == "2026-12-14"
+    assert _store(world, "下周复查", day(5)) == "same"
+    assert world.points["same"]["expiration_date"] == day(5)
 
     world.add(
         "later",
         "明天开工",
         kind="fact",
         source="distilled_fact",
-        expiration_date="2026-12-25",
+        expiration_date=day(20),
     )
-    assert _store(world, "明天开工", "2026-12-30") == "later"
-    assert world.points["later"]["expiration_date"] == "2026-12-25"
+    assert _store(world, "明天开工", day(30)) == "later"
+    assert world.points["later"]["expiration_date"] == day(20)
 
     world.add(
         "odd",
@@ -205,7 +210,7 @@ def test_reusing_a_fact_id_only_tightens_its_expiration(world: World) -> None:
         source="distilled_fact",
         expiration_date="2026/12/08",
     )
-    assert _store(world, "下个月搬家", "2027-01-07") == "odd"
+    assert _store(world, "下个月搬家", day(40)) == "odd"
     assert world.points["odd"]["expiration_date"] == "2026/12/08"
 
     # Reuse keeps the same point: nothing new is written.
