@@ -3,7 +3,7 @@ import math
 import pytest
 
 from app import retrieval_legacy
-from app.retrieval import BM25Index, tokenize
+from app.retrieval import BM25Index, cosine_similarity, mmr_select, token_jaccard, tokenize
 
 
 def test_tokenize_preserves_and_splits_code_identifiers() -> None:
@@ -140,3 +140,119 @@ def test_bm25_matches_legacy_scores() -> None:
     assert set(current_scores) == set(legacy_scores)
     for doc_id, expected in legacy_scores.items():
         assert math.isclose(current_scores[doc_id], expected)
+
+def _close_or_none(left: float | None, right: float | None) -> bool:
+    if left is None or right is None:
+        return left is right
+    return math.isclose(left, right, rel_tol=1e-9, abs_tol=1e-12)
+
+
+def test_token_jaccard_matches_legacy_on_overlap_and_empty_sets() -> None:
+    cases = [
+        (["a", "b"], ["b", "c"]),
+        (["a"], []),
+        ([], ["a"]),
+        ([], []),
+        (["a", "a", "b"], ["a", "b", "b"]),
+    ]
+    for left, right in cases:
+        expected = retrieval_legacy.token_jaccard(left, right)
+        assert token_jaccard(left, right) == expected
+        assert token_jaccard(right, left) == expected
+    assert token_jaccard([], []) == 0.0
+    assert token_jaccard(["a"], []) == 0.0
+
+
+def test_cosine_similarity_matches_legacy_and_rejects_invalid_vectors() -> None:
+    cases = [
+        ([1.0, 0.0], [1.0, 0.0]),
+        ([1.0, 0.0], [0.0, 1.0]),
+        ([1.0, 0.0], [0.6, 0.8]),
+        ([1.0, 0.0], [1.0, 0.0, 0.0]),
+        ([], []),
+        ([], [1.0]),
+        ([0.0, 0.0], [1.0, 0.0]),
+        ([1.0, 0.0], [0.0, 0.0]),
+    ]
+    for left, right in cases:
+        expected = retrieval_legacy.cosine_similarity(left, right)
+        actual = cosine_similarity(left, right)
+        assert _close_or_none(actual, expected), (left, right, actual, expected)
+    assert math.isclose(cosine_similarity([1.0, 0.0], [1.0, 0.0]), 1.0)
+    assert math.isclose(cosine_similarity([1.0, 0.0], [0.0, 1.0]), 0.0)
+    assert cosine_similarity([1.0, 0.0], [1.0]) is None
+    assert cosine_similarity([0.0, 0.0], [1.0, 0.0]) is None
+    assert cosine_similarity([], []) is None
+
+
+_CASE_IDS = ["a", "b", "c"]
+_CASE_SCORES = {"a": 0.2, "b": 0.9, "c": 0.5}
+_CASE_TOKENS = {"a": ["one"], "b": ["two"], "c": ["three"]}
+
+
+def test_mmr_lambda_one_matches_legacy_and_keeps_earlier_on_ties() -> None:
+    ids = ["a", "b", "c", "d"]
+    scores = {"a": 0.9, "b": 0.9, "c": 0.5, "d": 0.5}
+    tokens = {"a": ["one"], "b": ["two"], "c": ["three"], "d": ["four"]}
+    expected = retrieval_legacy.mmr_select(ids, scores, tokens, 4, lam=1.0)
+    actual = mmr_select(ids, scores, tokens, 4, lam=1.0)
+    assert actual == expected
+    assert actual == ["a", "b", "c", "d"]
+
+
+def test_mmr_lambda_point_seven_demotes_near_copy_like_legacy() -> None:
+    copy = ["qdrant", "listens", "port", "6333", "nas"]
+    other = ["nightly", "backup", "webdav"]
+    ids = ["dup-a", "dup-b", "other"]
+    scores = {"dup-a": 0.99, "dup-b": 0.981, "other": 0.98}
+    tokens = {"dup-a": copy, "dup-b": [*copy, "box"], "other": other}
+    expected = retrieval_legacy.mmr_select(ids, scores, tokens, 2, lam=0.7)
+    actual = mmr_select(ids, scores, tokens, 2, lam=0.7)
+    assert actual == expected
+    assert actual == ["dup-a", "other"]
+
+
+def test_mmr_lambda_two_matches_lambda_one_and_legacy() -> None:
+    expected = retrieval_legacy.mmr_select(_CASE_IDS, _CASE_SCORES, _CASE_TOKENS, 3, lam=2.0)
+    one = mmr_select(_CASE_IDS, _CASE_SCORES, _CASE_TOKENS, 3, lam=1.0)
+    actual = mmr_select(_CASE_IDS, _CASE_SCORES, _CASE_TOKENS, 3, lam=2.0)
+    assert actual == expected
+    assert actual == one
+
+
+def test_mmr_negative_lambda_matches_lambda_zero_and_legacy() -> None:
+    expected = retrieval_legacy.mmr_select(_CASE_IDS, _CASE_SCORES, _CASE_TOKENS, 3, lam=-1.0)
+    zero = mmr_select(_CASE_IDS, _CASE_SCORES, _CASE_TOKENS, 3, lam=0.0)
+    actual = mmr_select(_CASE_IDS, _CASE_SCORES, _CASE_TOKENS, 3, lam=-1.0)
+    assert actual == expected
+    assert actual == zero
+
+
+def test_mmr_treats_missing_scores_as_zero_and_missing_tokens_as_empty() -> None:
+    ids = ["a", "b", "c"]
+    scores = {"a": 0.5, "c": 0.5}
+    tokens = {"a": ["x"], "c": ["y"]}
+    for lam in (0.7, 1.0, 0.0):
+        expected = retrieval_legacy.mmr_select(ids, scores, tokens, 3, lam=lam)
+        actual = mmr_select(ids, scores, tokens, 3, lam=lam)
+        assert actual == expected, lam
+
+
+def test_mmr_duplicate_ids_keep_first_position() -> None:
+    ids = ["a", "b", "a", "c", "b"]
+    expected = retrieval_legacy.mmr_select(ids, _CASE_SCORES, _CASE_TOKENS, 3, lam=0.7)
+    actual = mmr_select(ids, _CASE_SCORES, _CASE_TOKENS, 3, lam=0.7)
+    assert actual == expected
+    assert len(actual) == len(set(actual))
+
+
+def test_mmr_empty_ids_or_nonpositive_k_returns_empty() -> None:
+    assert mmr_select([], _CASE_SCORES, _CASE_TOKENS, 3, lam=0.7) == []
+    assert mmr_select(_CASE_IDS, _CASE_SCORES, _CASE_TOKENS, 0, lam=0.7) == []
+    assert mmr_select(_CASE_IDS, _CASE_SCORES, _CASE_TOKENS, -1, lam=0.7) == []
+
+
+def test_mmr_lambda_is_keyword_only() -> None:
+    with pytest.raises(TypeError):
+        mmr_select(_CASE_IDS, _CASE_SCORES, _CASE_TOKENS, 2, 0.7)  # type: ignore[misc]
+

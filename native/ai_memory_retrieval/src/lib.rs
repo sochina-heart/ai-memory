@@ -1,4 +1,5 @@
-//! Tokenization and BM25. Posting lists stay in this extension.
+//! Tokenization, BM25, MMR, cosine, and token Jaccard.
+//! Posting lists stay in this extension.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -365,15 +366,149 @@ impl BM25Index {
     }
 }
 
+fn token_jaccard_sets(left: &[String], right: &[String]) -> f64 {
+    let left_set: HashSet<&str> = left.iter().map(String::as_str).collect();
+    let right_set: HashSet<&str> = right.iter().map(String::as_str).collect();
+    if left_set.is_empty() || right_set.is_empty() {
+        return 0.0;
+    }
+    let overlap = left_set.intersection(&right_set).count() as f64;
+    let union = left_set.union(&right_set).count() as f64;
+    overlap / union
+}
+
+fn cosine_pair(left: &[f64], right: &[f64]) -> Option<f64> {
+    if left.len() != right.len() || left.is_empty() {
+        return None;
+    }
+    let mut dot = 0.0;
+    let mut left_norm = 0.0;
+    let mut right_norm = 0.0;
+    for (left_value, right_value) in left.iter().zip(right) {
+        dot += left_value * right_value;
+        left_norm += left_value * left_value;
+        right_norm += right_value * right_value;
+    }
+    if left_norm <= 0.0 || right_norm <= 0.0 {
+        return None;
+    }
+    Some(dot / (left_norm * right_norm).sqrt())
+}
+
+fn unit_weight(value: f64) -> f64 {
+    if value.is_nan() || value < 0.0 {
+        0.0
+    } else if value > 1.0 {
+        1.0
+    } else {
+        value
+    }
+}
+
+fn mmr_ids(
+    ids: Vec<String>,
+    scores: &HashMap<String, f64>,
+    tokens: &HashMap<String, Vec<String>>,
+    k: i64,
+    lam: f64,
+) -> Vec<String> {
+    let mut ordered = Vec::new();
+    let mut seen = HashSet::new();
+    for id in ids {
+        if seen.insert(id.clone()) {
+            ordered.push(id);
+        }
+    }
+    if k <= 0 || ordered.is_empty() {
+        return Vec::new();
+    }
+    let keep = usize::try_from(k).unwrap_or(usize::MAX);
+    let weight = unit_weight(lam);
+    if weight >= 1.0 {
+        ordered.sort_by(|left, right| {
+            let right_score = scores.get(right).copied().unwrap_or(0.0);
+            let left_score = scores.get(left).copied().unwrap_or(0.0);
+            right_score.total_cmp(&left_score)
+        });
+        ordered.truncate(keep);
+        return ordered;
+    }
+    let mut low = f64::INFINITY;
+    let mut high = f64::NEG_INFINITY;
+    for item in &ordered {
+        let score = scores.get(item).copied().unwrap_or(0.0);
+        low = low.min(score);
+        high = high.max(score);
+    }
+    let span = high - low;
+    let mut remaining = ordered;
+    let mut selected = Vec::new();
+    while !remaining.is_empty() && selected.len() < keep {
+        let mut best_at = 0;
+        let mut best_value: Option<f64> = None;
+        for (index, item) in remaining.iter().enumerate() {
+            let penalty = if selected.is_empty() {
+                0.0
+            } else {
+                let mut highest: f64 = 0.0;
+                for chosen in &selected {
+                    let left = tokens.get(item).map(Vec::as_slice).unwrap_or(&[]);
+                    let right = tokens.get(chosen).map(Vec::as_slice).unwrap_or(&[]);
+                    highest = highest.max(token_jaccard_sets(left, right));
+                }
+                highest
+            };
+            let relevance = if span <= 0.0 {
+                1.0
+            } else {
+                (scores.get(item).copied().unwrap_or(0.0) - low) / span
+            };
+            let value = weight * relevance - (1.0 - weight) * penalty;
+            if best_value.is_none_or(|current| value > current) {
+                best_value = Some(value);
+                best_at = index;
+            }
+        }
+        selected.push(remaining.remove(best_at));
+    }
+    selected
+}
+
 #[pyfunction]
 #[pyo3(signature = (text, *, cjk_unigram=false))]
 fn tokenize(py: Python<'_>, text: String, cjk_unigram: bool) -> Vec<String> {
     py.detach(move || tokenize_text(&text, cjk_unigram))
 }
 
+#[pyfunction]
+fn token_jaccard(left: Vec<String>, right: Vec<String>) -> f64 {
+    token_jaccard_sets(&left, &right)
+}
+
+#[pyfunction]
+fn cosine_similarity(left: Vec<f64>, right: Vec<f64>) -> Option<f64> {
+    cosine_pair(&left, &right)
+}
+
+#[pyfunction]
+#[pyo3(signature = (ids, scores, tokens, k, *, lam=0.7))]
+fn mmr_select(
+    py: Python<'_>,
+    ids: Vec<String>,
+    scores: HashMap<String, f64>,
+    tokens: HashMap<String, Vec<String>>,
+    k: i64,
+    lam: f64,
+) -> Vec<String> {
+    py.detach(move || mmr_ids(ids, &scores, &tokens, k, lam))
+}
+
 #[pymodule]
 fn ai_memory_retrieval(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(tokenize, module)?)?;
+    module.add_function(wrap_pyfunction!(token_jaccard, module)?)?;
+    module.add_function(wrap_pyfunction!(cosine_similarity, module)?)?;
+    module.add_function(wrap_pyfunction!(mmr_select, module)?)?;
     module.add_class::<BM25Index>()?;
     Ok(())
 }
