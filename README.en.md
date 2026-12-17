@@ -60,16 +60,16 @@ in each session. See [docs/guides/cli.md](docs/guides/cli.md).
 
 ## Quick start
 
-You need Python 3.14, `uv`, a Rust toolchain, a Qdrant instance, and OpenAI-compatible LLM and
-embedding endpoints. Using the default redaction mode `both` / `model` / `reject` also requires a
-local AstrLink Guard int8 model directory (`model_int8.onnx`, `tokenizer.json`, `labels.json`).
-Tokenization and BM25 live in the `ai_memory_retrieval` extension; importing `app.retrieval` fails
-until that extension is built into the virtual environment.
+You need Python 3.14, `uv`, a Qdrant instance, and OpenAI-compatible LLM and embedding endpoints.
+Using the default redaction mode `both` / `model` / `reject` also requires a local AstrLink Guard
+int8 model directory (`model_int8.onnx`, `tokenizer.json`, `labels.json`). Tokenization and BM25
+live in `ai_memory_retrieval`. Document packing lives in `ai_memory_document`. Legacy SM3 / SM4
+lives in `ai_memory_gm`. The container image builds all three. On bare metal, install a Rust
+toolchain and build them into the virtual environment; otherwise importing `app.retrieval`,
+`app.document_parser`, or `app.gm_cipher` fails.
 
 **Containers** (ships with a local Qdrant; start with zero secrets and fill in config in the UI —
-see [docs/guides/docker.md](docs/guides/docker.md)). The current `Dockerfile` does not build
-`ai_memory_retrieval`; a retrieval-capable image needs the same `maturin develop` during the image
-build:
+see [docs/guides/docker.md](docs/guides/docker.md)):
 
 ```bash
 docker compose up -d --build
@@ -82,6 +82,8 @@ git clone <your-fork-url> ai-memory && cd ai-memory
 uv sync --frozen
 uv pip install 'maturin>=1.8,<2'
 .venv/bin/maturin develop --release --manifest-path native/ai_memory_retrieval/Cargo.toml
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_document/Cargo.toml
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_gm/Cargo.toml
 cp .env.example .env    # at minimum set LLM, embedding and Qdrant; see .env.example for all variables
 uv run ai-memory-mcp         # listens on 127.0.0.1:8765, MCP endpoint /mcp
 ```
@@ -167,9 +169,9 @@ In production Garnet is the default embedding cache, NATS the async consolidatio
 Graphiti a separate graph store. When these are absent, the cache and queue fall back to
 in-process memory and graph features are disabled; Qdrant reads and writes continue normally.
 Back up `app/`, `data/` and the config before deploying; sync only code and config — do not upload
-`docs/`, `tests/` or the virtual environment. Build `ai_memory_retrieval` again on the target
-machine with its own Python 3.14. The extension lives in the virtual environment and does not
-travel with `app/`.
+`docs/`, `tests/` or the virtual environment. Build `ai_memory_retrieval`, `ai_memory_document`,
+and `ai_memory_gm` again on the target machine with its own Python 3.14. The extensions live in
+the virtual environment and do not travel with `app/`.
 
 ## Development
 
@@ -177,6 +179,8 @@ travel with `app/`.
 uv sync --frozen --group dev
 uv pip install 'maturin>=1.8,<2'
 .venv/bin/maturin develop --release --manifest-path native/ai_memory_retrieval/Cargo.toml
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_document/Cargo.toml
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_gm/Cargo.toml
 uv run ruff check && uv run ruff format --check
 uv run pytest
 ```

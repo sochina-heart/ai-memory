@@ -6,6 +6,9 @@
 !app/**
 !scripts
 !scripts/container-entrypoint.py
+!native
+!native/**
+native/**/target
 !web
 !web/**
 web/node_modules

@@ -99,15 +99,19 @@ Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选�
 
 没配 `doc_dir` 只影响文档入库，不影响服务启动；`bootstrap()` 会注册内置策略并选中 `heading`。配置页保存后立即调用 `_reload_parser()`，目录无效则保留旧配置。也可运行 `scripts/seed_doc_parser_profile.py <绝对目录>` 写入选中档案（幂等，目录必须存在）。
 
-解析依赖 `markdown-it-py`、`mdit-py-plugins`、`mdurl`，已进 `uv.lock`。写入的记忆带 `document_path` 来源，切块按 `路径#标题#序号` 生成 `provenance_ref`；历史从 `GET /dashboard/doc-ingests` 查，单条为 `GET /dashboard/doc-ingests/{id}`，沿用 `AI_MEMORY_ACCESS_TOKEN`。
+Markdown 解析依赖 `markdown-it-py`、`mdit-py-plugins`、`mdurl`，已进 `uv.lock`；切块打包由同进程扩展 `ai_memory_document` 完成，需按 README 编进虚拟环境。写入的记忆带 `document_path` 来源，切块按 `路径#标题#序号` 生成 `provenance_ref`；历史从 `GET /dashboard/doc-ingests` 查，单条为 `GET /dashboard/doc-ingests/{id}`，沿用 `AI_MEMORY_ACCESS_TOKEN`。
 
 ## 本地开发
 
-只用 `uv`：
+需要 Rust 工具链编三个同进程扩展：分词和 BM25 在 `ai_memory_retrieval`，文档切块在 `ai_memory_document`，旧密钥库的 SM3 / SM4 在 `ai_memory_gm`（见 [README](../../README.md)）。
 
 ```bash
 uv python install 3.14.10
 uv sync
+uv pip install 'maturin>=1.8,<2'
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_retrieval/Cargo.toml
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_document/Cargo.toml
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_gm/Cargo.toml
 uv run pytest -q
 uv run ruff check .
 uv run ruff format --check .
@@ -151,7 +155,7 @@ ExecStart=<app-dir>/.runtime/venv/bin/python -m app.ai_memory_mcp
    mkdir -p "$BAK"
    cp -a "$APP/.env" "$APP/app" "$APP/data/secrets.sqlite" "$APP/data/secrets.key" "$BAK/"
    ```
-3. 依赖变化先准备 wheel：本地 `python -m pip download --no-deps -d <目录> <包>==<版本>`，传到正式环境后用 `.runtime/venv/bin/python -m pip install --no-index --find-links <目录> <包列表>`。例：文档解析需要 `markdown-it-py`、`mdit-py-plugins`、`mdurl`。离线环境不要在正式环境上在线 `uv sync`。
+3. 依赖变化先准备 wheel：本地 `python -m pip download --no-deps -d <目录> <包>==<版本>`，传到正式环境后用 `.runtime/venv/bin/python -m pip install --no-index --find-links <目录> <包列表>`。例：文档解析需要 `markdown-it-py`、`mdit-py-plugins`、`mdurl`。离线环境不要在正式环境上在线 `uv sync`。三个同进程扩展 `ai_memory_retrieval`、`ai_memory_document`、`ai_memory_gm` 在虚拟环境里，不随 `app/` 同步；首次部署或扩展变更时，要在目标机用 Python 3.14 按 README 的 `maturin develop --release` 命令重新编进 `.runtime/venv`。
 4. 同步代码：用 `rsync -av app/ <target>:$APP/app/`，脚本有变更再同步 `scripts/`；逐个写文件后用 `sha256sum` 核对。`scripts/deploy-backend.sh` 会备份、上传、重启并验证，部署目标等参数通过环境变量提供。
 5. 迁移空跑再正式：`.runtime/venv/bin/python -m app.migrate_secrets --dry-run`，输出「密钥已经在库里」即可；`.env` 里出现新密钥时去掉 `--dry-run`。
 6. 需要补齐缓存 / 队列备选时运行 `python scripts/seed_cache_queue_profiles.py`（幂等，只插入非默认行）；预设文档目录用 `python scripts/seed_doc_parser_profile.py <绝对目录>`。

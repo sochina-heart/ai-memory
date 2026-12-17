@@ -1,6 +1,6 @@
 # 容器运行
 
-一条命令起服务、管理界面和 Qdrant。前端在 `web/`，构建阶段打进镜像，由后端在 `8765` 同端口托管。服务**不需要预先填 LLM / 嵌入 / Qdrant 密钥**：缺配置时照常监听，记忆工具返回不可用；在页面填好并选中 profile 后生效。密钥写进 `data/secrets.sqlite`，挂卷后重启不丢。
+一条命令起服务、管理界面和 Qdrant。前端在 `web/`，构建阶段打进镜像，由后端在 `8765` 同端口托管。同一次构建把 `ai_memory_retrieval`、`ai_memory_document`、`ai_memory_gm` 编进镜像里的虚拟环境。服务**不需要预先填 LLM / 嵌入 / Qdrant 密钥**：缺配置时照常监听，记忆工具返回不可用；在页面填好并选中 profile 后生效。密钥写进 `data/secrets.sqlite`，挂卷后重启不丢。
 
 ## 起服务
 

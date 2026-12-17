@@ -44,9 +44,9 @@ Codex / Claude Code / 其他 MCP 客户端
 
 ## 快速开始
 
-需要 Python 3.14、`uv`、Rust 工具链、一个 Qdrant 实例、OpenAI 兼容 LLM 与 embedding 端点；用默认脱敏档 `both` / `model` / `reject` 时还要本地 AstrLink Guard int8 模型目录（`model_int8.onnx`、`tokenizer.json`、`labels.json`）。分词和 BM25 在扩展 `ai_memory_retrieval` 里，不编进虚拟环境的话服务导入 `app.retrieval` 会失败。
+需要 Python 3.14、`uv`、一个 Qdrant 实例、OpenAI 兼容 LLM 与 embedding 端点；用默认脱敏档 `both` / `model` / `reject` 时还要本地 AstrLink Guard int8 模型目录（`model_int8.onnx`、`tokenizer.json`、`labels.json`）。分词和 BM25 在扩展 `ai_memory_retrieval` 里，文档切块在 `ai_memory_document` 里，旧密钥库的 SM3 / SM4 在 `ai_memory_gm` 里。容器镜像构建时会编进这三个扩展。裸机要自备 Rust 工具链并编进虚拟环境，否则导入 `app.retrieval`、`app.document_parser` 或 `app.gm_cipher` 会失败。
 
-**容器**（带本地 Qdrant，零密钥起服务，配置在页面填；见 [docs/guides/docker.md](docs/guides/docker.md)）。当前 `Dockerfile` 还没有编入 `ai_memory_retrieval`，镜像里的检索要在构建阶段执行同样的 `maturin develop`：
+**容器**（带本地 Qdrant，零密钥起服务，配置在页面填；见 [docs/guides/docker.md](docs/guides/docker.md)）：
 
 ```bash
 docker compose up -d --build
@@ -59,6 +59,8 @@ git clone <your-fork-url> ai-memory && cd ai-memory
 uv sync --frozen
 uv pip install 'maturin>=1.8,<2'
 .venv/bin/maturin develop --release --manifest-path native/ai_memory_retrieval/Cargo.toml
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_document/Cargo.toml
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_gm/Cargo.toml
 cp .env.example .env    # 至少填 LLM、embedding、Qdrant，变量说明见 .env.example
 uv run ai-memory-mcp         # 监听 127.0.0.1:8765，MCP 端点 /mcp
 ```
@@ -115,7 +117,7 @@ npm ci && npm run dev      # 另有 lint / build / preview
 
 systemd 单元、TLS、证书、缓存与队列后端、备份、迁移和排障见 [docs/operations/operations.md](docs/operations/operations.md)。版本发布用 `scripts/release.py`，只在 `master` 上打 tag。
 
-生产默认用 Garnet 做嵌入缓存、NATS 做异步整理队列、Graphiti 单独跑图库；缺这些服务时缓存和队列退回进程内存，图能力关闭，Qdrant 读写照常。部署前备份 `app/`、`data/` 和配置；只同步代码与配置，不要上传 `docs/`、`tests/` 或虚拟环境。目标机器要用它自己的 Python 3.14 再编一次 `ai_memory_retrieval`，扩展在虚拟环境里，不会跟着 `app/` 过去。
+生产默认用 Garnet 做嵌入缓存、NATS 做异步整理队列、Graphiti 单独跑图库；缺这些服务时缓存和队列退回进程内存，图能力关闭，Qdrant 读写照常。部署前备份 `app/`、`data/` 和配置；只同步代码与配置，不要上传 `docs/`、`tests/` 或虚拟环境。目标机器要用它自己的 Python 3.14 再编一次 `ai_memory_retrieval`、`ai_memory_document` 和 `ai_memory_gm`。扩展在虚拟环境里，不会跟着 `app/` 过去。
 
 ## 开发
 
@@ -123,6 +125,8 @@ systemd 单元、TLS、证书、缓存与队列后端、备份、迁移和排障
 uv sync --frozen --group dev
 uv pip install 'maturin>=1.8,<2'
 .venv/bin/maturin develop --release --manifest-path native/ai_memory_retrieval/Cargo.toml
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_document/Cargo.toml
+.venv/bin/maturin develop --release --manifest-path native/ai_memory_gm/Cargo.toml
 uv run ruff check && uv run ruff format --check
 uv run pytest
 ```

@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[project]
+name = "ai-memory-document"
+version = "0.1.0"
+description = "In-process document chunk packing for ai-memory."
+requires-python = ">=3.14,<3.15"
+
+[tool.maturin]
+module-name = "ai_memory_document"
+features = ["pyo3/extension-module"]

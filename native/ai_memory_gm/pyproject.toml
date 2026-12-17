@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[project]
+name = "ai-memory-gm"
+version = "0.1.0"
+description = "In-process SM3 and SM4 for legacy ai-memory secrets."
+requires-python = ">=3.14,<3.15"
+
+[tool.maturin]
+module-name = "ai_memory_gm"
+features = ["pyo3/extension-module"]

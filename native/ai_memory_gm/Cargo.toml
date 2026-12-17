@@ -1,0 +1,13 @@
+[package]
+name = "ai_memory_gm"
+version = "0.1.0"
+edition = "2021"
+description = "In-process SM3 and SM4 for legacy ai-memory secrets"
+publish = false
+
+[lib]
+name = "ai_memory_gm"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.26", features = ["extension-module"] }

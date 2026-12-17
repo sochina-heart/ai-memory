@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from app import aead_cipher, gm_cipher, secret_store
+from app import aead_cipher, gm_cipher, gm_cipher_legacy, secret_store
 from app.activity import ActivityLog
 from app.dashboard import handle, methods_for
 from app.gm_cipher import CryptoError
@@ -558,3 +558,97 @@ def test_dashboard_config_hides_the_secret_and_can_select_another_profile(
     assert methods_for("/dashboard/config/select") == "POST, OPTIONS"
     assert methods_for("/dashboard/config/delete") == "POST, OPTIONS"
     assert methods_for("/dashboard/config/crypto") == "POST, OPTIONS"
+
+def test_gm_primitives_match_the_legacy_implementation() -> None:
+    samples = [b"", b"abc", b"abcd" * 16, "中文".encode(), b"\x00\xff" * 37]
+    for data in samples:
+        assert gm_cipher.sm3(data) == gm_cipher_legacy.sm3(data)
+    for key in (b"", b"k", b"k" * 64, b"k" * 65, b"k" * 130):
+        for data in samples:
+            assert gm_cipher.hmac_sm3(key, data) == gm_cipher_legacy.hmac_sm3(key, data)
+    for wrapping_key, salt in (
+        (b"wrapping-key", b"salt-value"),
+        (b"w" * 80, b"\x01" * 32),
+    ):
+        assert gm_cipher.derive_keys(wrapping_key, salt) == gm_cipher_legacy.derive_keys(
+            wrapping_key, salt
+        )
+    key = bytes(range(16))
+    block = bytes(range(16, 32))
+    for decrypt in (False, True):
+        assert gm_cipher._sm4_rounds(key, block, decrypt=decrypt) == (
+            gm_cipher_legacy._sm4_rounds(key, block, decrypt=decrypt)
+        )
+
+
+def test_gm_derive_keys_rejects_an_empty_wrapping_key_or_salt() -> None:
+    for wrapping_key, salt in ((b"", b"salt"), (b"key", b""), (b"", b"")):
+        with pytest.raises(CryptoError) as caught:
+            gm_cipher.derive_keys(wrapping_key, salt)
+        assert str(caught.value) == "wrapping key is missing"
+
+
+def test_gm_sm4_rounds_requires_16_byte_key_and_block() -> None:
+    for key, block in (
+        (b"k" * 15, b"b" * 16),
+        (b"k" * 17, b"b" * 16),
+        (b"k" * 16, b"b" * 15),
+        (b"k" * 16, b"b" * 17),
+    ):
+        for decrypt in (False, True):
+            with pytest.raises(CryptoError) as caught:
+                gm_cipher._sm4_rounds(key, block, decrypt=decrypt)
+            assert str(caught.value) == "SM4 expects 16-byte blocks"
+
+
+def test_gm_seal_matches_legacy_with_a_fixed_iv_and_cross_opens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    iv = bytes(range(16))
+    monkeypatch.setattr(os, "urandom", lambda size: iv[:size])
+    wrapping_key = b"wrapping-key-for-tests"
+    salt = b"0123456789abcdef"
+    plaintext = "秘密 payload\nsecond line".encode()
+    aad = b"llm\ndemo\n{}"
+
+    native = gm_cipher.seal(wrapping_key, salt, plaintext, aad)
+    legacy = gm_cipher_legacy.seal(wrapping_key, salt, plaintext, aad)
+
+    assert native == legacy
+    assert native[0] == iv
+    assert gm_cipher.open_sealed(wrapping_key, salt, *legacy, aad) == plaintext
+    assert gm_cipher_legacy.open_sealed(wrapping_key, salt, *native, aad) == plaintext
+
+
+def test_gm_open_sealed_rejects_tampered_mac_or_aad_without_plaintext() -> None:
+    wrapping_key = b"wrapping-key-for-tests"
+    salt = b"0123456789abcdef"
+    plaintext = b"sk-test-value"
+    aad = b"llm\ndemo\n{}"
+    iv, ciphertext, mac = gm_cipher.seal(wrapping_key, salt, plaintext, aad)
+    bad_mac = bytearray(mac)
+    bad_mac[-1] ^= 0x01
+
+    for tampered in (
+        (iv, ciphertext, bytes(bad_mac), aad),
+        (iv, ciphertext, mac, aad + b"x"),
+    ):
+        with pytest.raises(CryptoError) as caught:
+            gm_cipher.open_sealed(wrapping_key, salt, *tampered)
+        assert str(caught.value) == "record failed the SM3 check"
+        assert "sk-test-value" not in str(caught.value)
+
+
+def test_gm_derived_key_labels_are_stable() -> None:
+    wrapping_key = b"wrapping-key-for-tests"
+    salt = b"0123456789abcdef"
+    material = gm_cipher_legacy.hmac_sm3(salt, wrapping_key)
+    expected = (
+        gm_cipher_legacy.hmac_sm3(material, b"ai-memory-secrets-v1-enc\x01")[:16],
+        gm_cipher_legacy.hmac_sm3(material, b"ai-memory-secrets-v1-mac\x01"),
+    )
+
+    assert gm_cipher.derive_keys(wrapping_key, salt) == expected
+    assert len(expected[0]) == 16
+    assert len(expected[1]) == 32
+

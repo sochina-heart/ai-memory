@@ -8,6 +8,38 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
+FROM python:3.14-slim AS native-builder
+
+ENV RUSTUP_DIST_SERVER=https://mirrors.aliyun.com/rustup \
+    RUSTUP_UPDATE_ROOT=https://mirrors.aliyun.com/rustup
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential ca-certificates curl pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
+
+WORKDIR /src
+COPY native ./native
+
+RUN uv venv /opt/maturin \
+    && uv pip install --python /opt/maturin/bin/python 'maturin>=1.8,<2' \
+    && mkdir -p /root/.cargo \
+    && printf '%s\n' \
+        '[source.crates-io]' \
+        'replace-with = "aliyun"' \
+        '[source.aliyun]' \
+        'registry = "sparse+https://mirrors.aliyun.com/crates.io-index/"' \
+        > /root/.cargo/config.toml \
+    && curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+        | sh -s -- -y --profile minimal --default-toolchain stable \
+    && . /root/.cargo/env \
+    && export PATH="/opt/maturin/bin:${PATH}" \
+    && maturin build --release -o /out --interpreter python3 --manifest-path native/ai_memory_retrieval/Cargo.toml \
+    && maturin build --release -o /out --interpreter python3 --manifest-path native/ai_memory_document/Cargo.toml \
+    && maturin build --release -o /out --interpreter python3 --manifest-path native/ai_memory_gm/Cargo.toml
+
 FROM python:3.14-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -26,6 +58,10 @@ COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
 
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
+
+COPY --from=native-builder /out /tmp/wheels
+RUN uv pip install --python /app/.venv/bin/python /tmp/wheels/*.whl \
+    && rm -rf /tmp/wheels
 
 COPY app ./app
 COPY scripts/container-entrypoint.py ./scripts/container-entrypoint.py
