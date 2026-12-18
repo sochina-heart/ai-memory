@@ -18,6 +18,8 @@ from typing import Any
 import httpx
 from qdrant_client import models
 
+from app import embed_lane
+
 logger = logging.getLogger("ai-memory-mcp")
 
 _HTTP_CLIENT: httpx.Client | None = None
@@ -56,6 +58,10 @@ class OpenAICompatEmbedder:
 
     def embed(self, text: str, action: str = "search") -> list[float]:
         del action  # kept for call-site compatibility
+        with embed_lane.hold():
+            return self._embed_request(text)
+
+    def _embed_request(self, text: str) -> list[float]:
         body = {"model": self.model, "input": text, "dimensions": self.dims}
         # Some providers ignore dimensions; others require it. Retry without if rejected.
         try:
@@ -86,19 +92,20 @@ class OpenAICompatEmbedder:
 
     def embed_many(self, texts: Sequence[str], action: str = "add") -> list[list[float]]:
         """Embed a batch. One failed batch falls back to per-text calls."""
-        del action
         rows = [text for text in texts]
         if not rows:
             return []
         vectors: list[list[float]] = []
         for start in range(0, len(rows), _EMBED_BATCH):
             chunk = rows[start : start + _EMBED_BATCH]
+            # Release between chunks so a waiting foreground embed can cut in.
             try:
-                vectors.extend(self._embed_batch(chunk))
+                with embed_lane.hold():
+                    vectors.extend(self._embed_batch(chunk))
             except Exception:
                 logger.warning("batch embed failed; embedding one by one", exc_info=True)
                 for text in chunk:
-                    vectors.append(self.embed(text))
+                    vectors.append(self.embed(text, action))
         return vectors
 
     def _embed_batch(self, texts: Sequence[str]) -> list[list[float]]:

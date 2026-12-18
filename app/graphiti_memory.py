@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import graph_circuit
+from app import embed_lane, graph_circuit
 from app.relink import neo4j_host
 
 _GROUP_ID = re.compile(r"[^A-Za-z0-9_-]+")
@@ -163,7 +163,7 @@ class _GraphitiClient:
     async def _build(self, driver: Any) -> Any:
         from graphiti_core import Graphiti
         from graphiti_core.cross_encoder.openai_reranker_client import OpenAIRerankerClient
-        from graphiti_core.embedder.openai import OpenAIEmbedder, OpenAIEmbedderConfig
+        from graphiti_core.embedder.openai import OpenAIEmbedderConfig
         from graphiti_core.llm_client.config import LLMConfig
         from graphiti_core.llm_client.openai_client import OpenAIClient
 
@@ -176,17 +176,7 @@ class _GraphitiClient:
             base_url=rt.BASE_URL,
         )
 
-        class _ChunkedEmbedder(OpenAIEmbedder):
-            """The embedding gateway rejects batches above ten inputs."""
-
-            async def create_batch(self, input_data_list: list[str]) -> list[list[float]]:
-                rows: list[list[float]] = []
-                for start in range(0, len(input_data_list), _EMBED_BATCH):
-                    chunk = input_data_list[start : start + _EMBED_BATCH]
-                    rows.extend(await super().create_batch(chunk))
-                return rows
-
-        embedder = _ChunkedEmbedder(
+        embedder = _chunked_embedder_type()(
             config=OpenAIEmbedderConfig(
                 api_key=rt.EMBED_API_KEY,
                 embedding_model=rt.EMBED_MODEL,
@@ -213,10 +203,15 @@ class _GraphitiClient:
         if loop is None:
             coro.close()
             raise RuntimeError("graphiti loop is missing")
+        lane = embed_lane.current()
         with self._call_lock:
             task_box: dict[str, asyncio.Task[Any]] = {}
 
             async def _run() -> Any:
+                # The coroutine runs on the Graphiti loop. Copy the caller's lane
+                # here; create() reads it, and create_batch stays background.
+                if lane == "background":
+                    embed_lane.use_background()
                 task = asyncio.current_task()
                 if task is not None:
                     task_box["task"] = task
@@ -408,6 +403,41 @@ class _GraphitiClient:
             if name:
                 names.append(name)
         return names
+
+
+def _chunked_embedder_type() -> type:
+    """Graphiti embedder that shares the process lane. Built on first use."""
+    from graphiti_core.embedder.openai import OpenAIEmbedder
+
+    class _ChunkedEmbedder(OpenAIEmbedder):
+        """The embedding gateway rejects batches above ten inputs.
+
+        ``create`` follows the caller copied onto this loop. ``create_batch``
+        is extraction and always takes the background lane. The lock stops two
+        coroutines on this loop from walking through the lane together.
+        """
+
+        def __init__(self, config: Any, client: Any = None) -> None:
+            super().__init__(config=config, client=client)
+            self._lane_lock = asyncio.Lock()
+
+        async def create(self, input_data: Any) -> list[float]:
+            async with self._lane_lock:
+                with embed_lane.hold():
+                    return await super().create(input_data)
+
+        async def create_batch(self, input_data_list: list[str]) -> list[list[float]]:
+            if not input_data_list:
+                return []
+            rows: list[list[float]] = []
+            for start in range(0, len(input_data_list), _EMBED_BATCH):
+                chunk = input_data_list[start : start + _EMBED_BATCH]
+                async with self._lane_lock:
+                    with embed_lane.hold("background"):
+                        rows.extend(await super().create_batch(chunk))
+            return rows
+
+    return _ChunkedEmbedder
 
 
 _CLIENT = _GraphitiClient()

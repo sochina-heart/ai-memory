@@ -17,7 +17,7 @@ from typing import Any
 from app import activity as activity_lib
 from app import ai_memory_runtime as rt
 from app import ai_memory_write as write
-from app import backup_history, http_limits, policy, schedule_state
+from app import backup_history, embed_lane, http_limits, policy, schedule_state
 from app import consolidate as consolidate_lib
 from app import distill_queue as distill_queue_lib
 from app import embed_cache as embed_cache_lib
@@ -2211,12 +2211,17 @@ def _graphiti_loop() -> None:
     due yet sit in memory, so they do not stand in front of a task that can
     run. The journal is what a restart reads back.
     """
+    embed_lane.use_background()
     _recover_graphiti_inflight()
     pending: list[tuple[float, str, str]] = []
     while not rt._GRAPHITI_STOP.is_set():
+        if embed_lane.pause_for_foreground(rt._GRAPHITI_STOP):
+            return
         now = time.time()
         due_index = next((index for index, item in enumerate(pending) if item[0] <= now), None)
         if due_index is not None:
+            if embed_lane.pause_for_foreground(rt._GRAPHITI_STOP):
+                return
             _due_at, user_id, payload = pending.pop(due_index)
             _consume_graphiti_task(user_id, payload, pending)
             continue
@@ -2245,6 +2250,8 @@ def _graphiti_loop() -> None:
         if due_at > time.time():
             pending.append((due_at, user_id, payload))
             continue
+        if embed_lane.pause_for_foreground(rt._GRAPHITI_STOP):
+            return
         _consume_graphiti_task(user_id, payload, pending)
 
 
@@ -3456,6 +3463,7 @@ def _distill_loop() -> None:
     Maintenance is checked every loop turn, not only when the queue is empty, so a
     busy distill queue cannot starve cold / purge / evolve forever.
     """
+    embed_lane.use_background()
     next_backfill = 0.0
     next_evolve = 0.0
     next_cold = 0.0
@@ -3463,6 +3471,8 @@ def _distill_loop() -> None:
     next_review_expire = 0.0
     next_triage = 0.0
     while not rt._DISTILL_STOP.is_set():
+        if embed_lane.pause_for_foreground(rt._DISTILL_STOP):
+            return
         try:
             drain_absorb_job()
         except Exception:
@@ -3480,6 +3490,8 @@ def _distill_loop() -> None:
             triage_ran, delay = _run_triage_if_due()
             next_triage = time.monotonic() + delay
             ran_idle = triage_ran or ran_idle
+        if embed_lane.pause_for_foreground(rt._DISTILL_STOP):
+            return
         batch: list[tuple[str, str]] = []
         # After idle work, poll briefly so the next due stamp is not delayed 20s.
         try:
@@ -3523,9 +3535,12 @@ def _summary_slot(now: datetime) -> datetime:
 def _daily_summary_loop() -> None:
     """Digest the last complete local day at the summary clock.
 
+    Embeds from this thread stay behind a waiting foreground write.
+
     The switch is re-read each minute, so turning it off on the settings page
     stops the next run instead of needing a restart.
     """
+    embed_lane.use_background()
     slot = _summary_slot(datetime.now().astimezone())
     while True:
         now = datetime.now().astimezone()
@@ -4721,6 +4736,7 @@ def _doc_ingest_loop() -> None:
     """Write queued document files. The scan call returns before this finishes."""
     from app import document_ingest
 
+    embed_lane.use_background()
     rt._DOC_INGEST_ASYNC = True
     while not rt._DOC_INGEST_STOP.is_set():
         try:

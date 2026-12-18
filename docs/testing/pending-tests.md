@@ -6,7 +6,7 @@
 
 ## 跑法
 
-解释器用 `.venv/bin/python`（3.14.10）。系统 `python3` 是 3.13，项目限定 `>=3.14,<3.15`。首次运行前按 [README](../../README.md) 把 `ai_memory_retrieval`、`ai_memory_document`、`ai_memory_gm` 三个同进程扩展编进 `.venv`，否则导入 `app.retrieval`、`app.document_parser` 或 `app.gm_cipher` 会失败。
+解释器用 `.venv/bin/python`（mise 的 Python 3.14.10）。项目限定 `>=3.14,<3.15`。Debian 自带的 `/usr/bin/python3` 是 3.13，有的 shell 里 `python3` 还可能是 mise 装的 3.11，都不要用来跑项目。首次运行前按 [README](../../README.md) 把 `ai_memory_retrieval`、`ai_memory_document`、`ai_memory_gm` 三个同进程扩展编进 `.venv`，否则导入 `app.retrieval`、`app.document_parser` 或 `app.gm_cipher` 会失败。
 
 ```text
 .venv/bin/python -m pytest
