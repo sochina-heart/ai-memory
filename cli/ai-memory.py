@@ -8,7 +8,7 @@
     ~/.ai-memory-hook/config.json
         url          MCP 端点，默认 https://memory.example.com:8765/mcp
         token        Bearer token
-        ca           内部 CA 证书路径；不存在则退化为「跳过校验 + 固定指纹」
+        ca           内部 CA 证书路径；文件不存在且 pin_sha256 为空则拒绝连接
         pin_sha256   叶证书 SHA-256（无冒号、大写），固定值，防止中间人
         timeout      秒，默认 8
     环境变量：AI_MEMORY_MCP_URL / AI_MEMORY_TOKEN / AI_MEMORY_CA / AI_MEMORY_PIN / AI_MEMORY_TIMEOUT
@@ -67,7 +67,7 @@ _PLATFORM_CA = str(HOOK_BASE / "ai-memory-ca.crt")
 
 DEFAULTS = {
     "url": "https://memory.example.com:8765/mcp",
-    # 叶证书 SHA-256 指纹；服务端使用自签证书时填写，留空则只做链校验
+    # 叶证书 SHA-256。有 CA 文件时可留空；没有 CA 时必须填写，否则拒绝连接。
     "pin_sha256": "",
     "timeout": 8.0,
     "ca": _PLATFORM_CA,
@@ -159,11 +159,14 @@ class Client:
             return None
         ca = self.cfg.get("ca")
         if ca and Path(ca).is_file():
-            ctx = ssl.create_default_context(cafile=str(ca))
-        else:
-            # 内部 CA 不在系统库时的兜底：跳过链校验，改用下方固定指纹兜住安全。
-            ctx = ssl._create_unverified_context()  # noqa: S323
-        return ctx
+            return ssl.create_default_context(cafile=str(ca))
+        if not self.cfg.get("pin_sha256"):
+            raise TransportError(
+                "HTTPS 没有可用 CA，且 pin_sha256 为空，已拒绝连接。"
+                "请放置 CA 文件，或设置 pin_sha256 / AI_MEMORY_PIN 核对叶证书"
+            )
+        # 内部 CA 不在系统库：跳过链校验，只认固定指纹。指纹在 _pin 里核对。
+        return ssl._create_unverified_context()  # noqa: S323
 
     def _connect(self) -> http.client.HTTPConnection:
         if self._conn is not None:

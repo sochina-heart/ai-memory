@@ -58,7 +58,7 @@ Hook 共用 `~/.ai-memory-hook/config.json`，模板在 `cli/linux/hooks/install
 TLS 两层：
 
 - `ca` 指向的文件存在 → 严格链校验（含 SAN 主机名校验）。
-- 文件不存在 → 跳过链校验，核对叶证书 `pin_sha256`，不匹配直接断开。
+- 文件不存在 → 必须提供叶证书 `pin_sha256`。指纹为空或不匹配都直接断开。
 
 直接挂 MCP 的客户端各自写端点（`~/.grok/config.toml` 的 `[mcp_servers.ai-memory]`、`~/.codex/config.toml` 的 `[mcp_servers.ai-memory]`、`~/.cursor/mcp.json` 或 `~/.config/Trae CN/User/mcp.json` 的 `mcpServers.ai-memory`）。token 只留在本机文件里，不写入仓库。
 

@@ -571,6 +571,11 @@ def _open_qdrant() -> Any:
         grpc_options = {"root_certificates": Path(QDRANT_CA).read_bytes()}
         verify = ssl.create_default_context(cafile=QDRANT_CA)
         if not QDRANT_TLS_VERIFY_HOSTNAME:
+            logger.warning(
+                "Qdrant TLS hostname verification is disabled "
+                "(AI_MEMORY_QDRANT_TLS_VERIFY_HOSTNAME=false); "
+                "a certificate for another name from this CA will be accepted"
+            )
             verify.check_hostname = False
     qdrant_client = QdrantClient(
         host=QDRANT_HOST,

@@ -63,7 +63,7 @@ EVENT_TIMEOUT = {"SessionStart": 20, "Stop": 30, "SessionEnd": 30, "UserPromptSu
 TLS 分两层：
 
 - 有 `ca` 文件 → 严格链校验（含 SAN 主机名）。
-- 没有 CA → 跳过链校验，但必须核对叶证书 `pin_sha256`，不匹配直接断开。
+- 没有 CA → 必须提供叶证书 `pin_sha256`。指纹为空或不匹配都直接断开。
 
 ## 安装
 

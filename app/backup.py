@@ -28,6 +28,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from defusedxml.common import DefusedXmlException
+from defusedxml.ElementTree import fromstring as _defused_fromstring
+
 logger = logging.getLogger("ai-memory-mcp")
 
 _TARGETS = {
@@ -829,8 +832,8 @@ def _state_offset(path: Path | None) -> int:
 
 def _xml_root(blob: bytes) -> ET.Element:
     try:
-        return ET.fromstring(blob)
-    except ET.ParseError as exc:
+        return _defused_fromstring(blob)
+    except (ET.ParseError, DefusedXmlException) as exc:
         raise BackupError("remote storage returned invalid XML") from exc
 
 

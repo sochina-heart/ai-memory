@@ -77,6 +77,8 @@ python cli/ai-memory.py brief
 python cli/ai-memory.py add "项目决定用 git remote 做 scope" --project github.com/org/repo
 ```
 
+没有 CA 文件时，CLI 必须配置叶证书 `pin_sha256`（或环境变量 `AI_MEMORY_PIN`），为空则拒绝连接。
+
 直接挂 MCP 的客户端指向 `/mcp`，带 `Authorization: Bearer <token>`；改过工具签名后要完全重启客户端。
 
 ## 日常使用约定
@@ -117,7 +119,7 @@ npm ci && npm run dev      # 另有 lint / build / preview
 
 systemd 单元、TLS、证书、缓存与队列后端、备份、迁移和排障见 [docs/operations/operations.md](docs/operations/operations.md)。版本发布用 `scripts/release.py`，只在 `master` 上打 tag。
 
-生产默认用 Garnet 做嵌入缓存、NATS 做异步整理队列、Graphiti 单独跑图库；缺这些服务时缓存和队列退回进程内存，图能力关闭，Qdrant 读写照常。部署前备份 `app/`、`data/` 和配置；只同步代码与配置，不要上传 `docs/`、`tests/` 或虚拟环境。目标机器要用它自己的 Python 3.14 再编一次 `ai_memory_retrieval`、`ai_memory_document` 和 `ai_memory_gm`。扩展在虚拟环境里，不会跟着 `app/` 过去。
+生产默认用 Garnet 做嵌入缓存、NATS 做异步整理队列、Graphiti 单独跑图库；缺这些服务时缓存和队列退回进程内存，图能力关闭，Qdrant 读写照常。部署前备份 `app/`、`data/` 和配置；只同步代码与配置，不要上传 `docs/`、`tests/` 或虚拟环境。目标机器要用它自己的 Python 3.14 再编一次 `ai_memory_retrieval`、`ai_memory_document` 和 `ai_memory_gm`。扩展在虚拟环境里，不会跟着 `app/` 过去。只拷 `app/` 时，目标环境还要已安装 `defusedxml`（`uv sync --frozen` 会装），备份用它解析远端 XML。Qdrant 主机名校验默认开启；设 `AI_MEMORY_QDRANT_TLS_VERIFY_HOSTNAME=false` 后，同 CA 签发的其他名字也会被接受，启动日志会打 warning。
 
 ## 开发
 

@@ -3,6 +3,68 @@ revision = 3
 requires-python = "==3.14.*"
 
 [[package]]
+name = "ai-memory-shared-memory"
+version = "0.0.1"
+source = { editable = "." }
+dependencies = [
+    { name = "cryptography" },
+    { name = "defusedxml" },
+    { name = "granian" },
+    { name = "graphiti-core" },
+    { name = "httpx" },
+    { name = "markdown-it-py" },
+    { name = "mcp" },
+    { name = "mdit-py-plugins" },
+    { name = "nats-py" },
+    { name = "neo4j" },
+    { name = "onnxruntime" },
+    { name = "python-dotenv" },
+    { name = "qdrant-client" },
+    { name = "redis" },
+    { name = "tokenizers" },
+]
+
+[package.optional-dependencies]
+analyze = [
+    { name = "duckdb" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "duckdb" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cryptography", specifier = ">=43" },
+    { name = "defusedxml", specifier = ">=0.7,<1" },
+    { name = "duckdb", marker = "extra == 'analyze'", specifier = ">=2,<3" },
+    { name = "granian", specifier = ">=2.8,<3" },
+    { name = "graphiti-core", specifier = ">=0.30,<0.31" },
+    { name = "httpx", specifier = ">=0.27,<1" },
+    { name = "markdown-it-py", specifier = ">=3,<4" },
+    { name = "mcp", specifier = ">=2.3,<3" },
+    { name = "mdit-py-plugins", specifier = ">=0.4,<1" },
+    { name = "nats-py", specifier = ">=2.9,<3" },
+    { name = "neo4j", specifier = ">=5,<7" },
+    { name = "onnxruntime", specifier = ">=1.20,<2" },
+    { name = "python-dotenv", specifier = ">=1.0,<2" },
+    { name = "qdrant-client", specifier = ">=1.20,<2" },
+    { name = "redis", specifier = ">=5,<8" },
+    { name = "tokenizers", specifier = ">=0.20,<1" },
+]
+provides-extras = ["analyze"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "duckdb", specifier = ">=2,<3" },
+    { name = "pytest", specifier = ">=9,<10" },
+    { name = "ruff", specifier = ">=0.9,<1" },
+]
+
+[[package]]
 name = "annotated-types"
 version = "0.8.0"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
@@ -221,6 +283,15 @@ wheels = [
     { url = "https://pypi.tuna.tsinghua.edu.cn/packages/1d/41/a023ddc5f0578156e21cf6de822b2bad3b1afd659727271cc5e9a1982442/cryptography-51.0.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:a1c141af084c6db07111b95bd923e41176888ed190310b2d71d725dd78605e54", size = 5038862, upload-time = "2026-12-02T00:10:37.798Z" },
     { url = "https://pypi.tuna.tsinghua.edu.cn/packages/33/55/a9844617de84a4d4f039855382eae115a8bde341f32aba2e663c37668240/cryptography-51.0.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:929ff8f2db503e280c3bc051deb6c191cd16a37bcf4389f8535ed8e663fca062", size = 5227481, upload-time = "2026-12-02T00:10:39.446Z" },
     { url = "https://pypi.tuna.tsinghua.edu.cn/packages/23/18/48626670443c0cef54923ff5a6175a1a10c6a4bd19d4125d06580c1aa440/cryptography-51.0.0-cp39-abi3-win_amd64.whl", hash = "sha256:16ac4f6d99bc5d1c5f21c37414b0c2feedc0fc6db8c8121f58a14941b8796e28", size = 3998403, upload-time = "2026-12-02T00:10:41.632Z" },
+]
+
+[[package]]
+name = "defusedxml"
+version = "0.7.1"
+source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
+sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/0f/d5/c66da9b79e5bdb124974bfe172b4daf3c984ebd9c2a06e2b8a4dc7331c72/defusedxml-0.7.1.tar.gz", hash = "sha256:1bb3032db185915b62d7c6209c5a8792be6a32ab2fedacc84e01b52c51aa3e69" }
+wheels = [
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl", hash = "sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61" },
 ]
 
 [[package]]
@@ -648,66 +719,6 @@ source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
 sdist = { url = "https://pypi.tuna.tsinghua.edu.cn/packages/d6/54/cfe61301667036ec958cb99bd3efefba235e65cdeb9c84d24a8293ba1d90/mdurl-0.1.2.tar.gz", hash = "sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba", size = 8729, upload-time = "2022-08-14T12:40:10.846Z" }
 wheels = [
     { url = "https://pypi.tuna.tsinghua.edu.cn/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl", hash = "sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8", size = 9979, upload-time = "2022-08-14T12:40:09.779Z" },
-]
-
-[[package]]
-name = "ai-memory-shared-memory"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "cryptography" },
-    { name = "granian" },
-    { name = "graphiti-core" },
-    { name = "httpx" },
-    { name = "markdown-it-py" },
-    { name = "mcp" },
-    { name = "mdit-py-plugins" },
-    { name = "nats-py" },
-    { name = "neo4j" },
-    { name = "onnxruntime" },
-    { name = "python-dotenv" },
-    { name = "qdrant-client" },
-    { name = "redis" },
-    { name = "tokenizers" },
-]
-
-[package.optional-dependencies]
-analyze = [
-    { name = "duckdb" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "duckdb" },
-    { name = "pytest" },
-    { name = "ruff" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "cryptography", specifier = ">=43" },
-    { name = "duckdb", marker = "extra == 'analyze'", specifier = ">=2,<3" },
-    { name = "granian", specifier = ">=2.8,<3" },
-    { name = "graphiti-core", specifier = ">=0.30,<0.31" },
-    { name = "httpx", specifier = ">=0.27,<1" },
-    { name = "markdown-it-py", specifier = ">=3,<4" },
-    { name = "mcp", specifier = ">=2.3,<3" },
-    { name = "mdit-py-plugins", specifier = ">=0.4,<1" },
-    { name = "nats-py", specifier = ">=2.9,<3" },
-    { name = "neo4j", specifier = ">=5,<7" },
-    { name = "onnxruntime", specifier = ">=1.20,<2" },
-    { name = "python-dotenv", specifier = ">=1.0,<2" },
-    { name = "qdrant-client", specifier = ">=1.20,<2" },
-    { name = "redis", specifier = ">=5,<8" },
-    { name = "tokenizers", specifier = ">=0.20,<1" },
-]
-provides-extras = ["analyze"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "duckdb", specifier = ">=2,<3" },
-    { name = "pytest", specifier = ">=9,<10" },
-    { name = "ruff", specifier = ">=0.9,<1" },
 ]
 
 [[package]]

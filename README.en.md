@@ -106,6 +106,9 @@ python cli/ai-memory.py brief
 python cli/ai-memory.py add "Project decided to use git remote for scope" --project github.com/org/repo
 ```
 
+Without a CA file the CLI requires the leaf-certificate `pin_sha256` (or `AI_MEMORY_PIN`).
+An empty pin refuses the connection.
+
 Clients that mount MCP directly should point at `/mcp` with `Authorization: Bearer <token>`;
 restart the client completely after any tool-signature change.
 
@@ -171,7 +174,11 @@ in-process memory and graph features are disabled; Qdrant reads and writes conti
 Back up `app/`, `data/` and the config before deploying; sync only code and config — do not upload
 `docs/`, `tests/` or the virtual environment. Build `ai_memory_retrieval`, `ai_memory_document`,
 and `ai_memory_gm` again on the target machine with its own Python 3.14. The extensions live in
-the virtual environment and do not travel with `app/`.
+the virtual environment and do not travel with `app/`. Copying only `app/` still requires
+`defusedxml` in that environment (`uv sync --frozen` installs it); backups use it to parse remote
+XML. Qdrant hostname verification stays on by default. Setting
+`AI_MEMORY_QDRANT_TLS_VERIFY_HOSTNAME=false` accepts another name from the same CA and logs a
+warning at startup.
 
 ## Development
 

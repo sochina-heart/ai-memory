@@ -31,5 +31,5 @@ ai-memory install-hooks claude codex
 - `UserPromptSubmit`：不默认注册；需要时 `ai-memory install-hooks <client> --events UserPromptSubmit`。
 
 `config.example.json` 是脱敏模板，真实配置只留在 `~/.ai-memory-hook/config.json`（含 token，不入库）。
-CA 文件不存在时退化为「跳过链校验 + 固定指纹」，`pin_sha256` 必须填。
+CA 文件不存在且 `pin_sha256` 为空时拒绝连接；填了指纹才跳过链校验并核对叶证书。
 `hook.log`、`state/`、缓存/trace 属于运行时文件，未复制进仓库。

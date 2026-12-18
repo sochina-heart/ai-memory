@@ -25,6 +25,8 @@ AI_MEMORY_QDRANT_CA=/path/to/certs/qdrant-ca.pem
 AI_MEMORY_QDRANT_TLS_VERIFY_HOSTNAME=false
 ```
 
+`AI_MEMORY_QDRANT_TLS_VERIFY_HOSTNAME` 默认 `true`。设为 `false` 只校验这条 CA 签发的证书，不核对主机名：同 CA 下换成另一张名字的证书也会被接受。只在证书 SAN 对不上 `AI_MEMORY_QDRANT_HOST`、并且网络路径可信时关闭。关闭后进程启动和配置页连通性探测都会打 warning。
+
 `6333/6334` 使用 TLS。当前集合 `ai-memory-v4`（2048 维）。混合检索在服务层做，不依赖 Qdrant 稀疏向量槽。向量宽度和 `AI_MEMORY_EMBED_DIMS` 不一致时拒绝启动，需换 `AI_MEMORY_COLLECTION` 并重灌。
 
 启动时会读取 `AI_MEMORY_EMBED_MODEL`、`AI_MEMORY_EMBED_DIMS`，与 `data/embed.json` 记录的模型、维度比对。一致就直接监听；不一致或文件不存在且集合已有点时，先按正文重算向量，成功后把模型和维度写入 `.env` 与 `data/embed.json`。进度在 `data/reembed.json`，中断后再次启动从剩余点继续；嵌入按 32 条一批请求，落库逐点写。新向量长度和 `AI_MEMORY_EMBED_DIMS` 不一致会停下并报错。也可单独执行 `python -m app.ai_memory_mcp --reembed`。

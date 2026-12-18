@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import ftplib
+import logging
 import socket
 import ssl
 import threading
@@ -22,6 +23,7 @@ from typing import Any
 
 TIMEOUT_S = 4.0
 _MODEL_KINDS = frozenset({"llm", "embedding", "rerank"})
+logger = logging.getLogger("ai-memory-mcp")
 
 
 class ProbeError(Exception):
@@ -104,6 +106,11 @@ def _qdrant(public: Mapping[str, Any], secret: Mapping[str, str]) -> str:
     if https and ca:
         context = ssl.create_default_context(cafile=ca)
         if not _as_bool(public, "tls_verify_hostname", True):
+            logger.warning(
+                "Qdrant probe disabled TLS hostname verification "
+                "(tls_verify_hostname=false); "
+                "a certificate for another name from this CA will be accepted"
+            )
             context.check_hostname = False
     request = urllib.request.Request(f"{base}/collections", headers=headers)
     try:
