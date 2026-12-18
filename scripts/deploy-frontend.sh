@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# ai-memory 前端部署脚本（部署目标：正式环境）
-# 构建 → 备份远端旧版 → scp 上传（先 assets 再 index.html）→ 正式环境验证
+# ai-memory 前端部署脚本（部署目标：NAS 正式环境）
+# 构建 web/ → 备份远端旧版 → scp 上传（先 assets 再 index.html）→ 线上验证
 # 用法：scripts/deploy-frontend.sh [--skip-build] [--skip-backup]
-# 环境变量：DEPLOY_HOST DEPLOY_USER WEB_URL（必填）；DEPLOY_PORT WEB_ROOT SSH_KEY
+# 环境变量（均有默认值，可覆盖）：DEPLOY_HOST DEPLOY_PORT DEPLOY_USER WEB_ROOT WEB_URL SSH_KEY
+# 远端 web/dist 由后端 StaticSite（8765 端口）直接 serve，不要部署到旧的 ai-memory-web 目录。
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DIST="$ROOT/dist"
+WEB_DIR="$ROOT/web"
+DIST="$WEB_DIR/dist"
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 
-DEPLOY_HOST="${DEPLOY_HOST:-}"
-DEPLOY_PORT="${DEPLOY_PORT:-22}"
-DEPLOY_USER="${DEPLOY_USER:-}"
-WEB_ROOT="${WEB_ROOT:-/opt/ai-memory-web}"
-WEB_URL="${WEB_URL:-}"
+DEPLOY_HOST="${DEPLOY_HOST:-10.147.17.23}"
+DEPLOY_PORT="${DEPLOY_PORT:-53201}"
+DEPLOY_USER="${DEPLOY_USER:-18574262289}"
+WEB_ROOT="${WEB_ROOT:-/tmp/zfsv3/sata11/18574262289/data/document/ai-memory/web/dist}"
+WEB_URL="${WEB_URL:-https://10.147.17.23:8765}"
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
 
 [ -n "$DEPLOY_HOST" ] || { echo "错误：请设置 DEPLOY_HOST（部署目标主机）"; exit 1; }
@@ -52,12 +54,16 @@ echo "  SSH OK"
 if [ "$SKIP_BUILD" -eq 0 ]; then
     echo
     echo "[1/5] 构建前端..."
-    cd "$ROOT"
-    command -v npm >/dev/null 2>&1 || {
-        echo "  错误：未找到 npm。若用 mise 安装 node，先执行："
-        echo "    export PATH=\"\$HOME/.local/share/mise/shims:\$PATH\""
-        exit 1
-    }
+    cd "$WEB_DIR"
+    if ! command -v npm >/dev/null 2>&1; then
+        MISE_SHIMS="$HOME/.local/share/mise/shims"
+        if [ -x "$MISE_SHIMS/npm" ]; then
+            export PATH="$MISE_SHIMS:$PATH"
+        else
+            echo "  错误：未找到 npm（mise shims 里也没有）。请安装 node 或配置 PATH。"
+            exit 1
+        fi
+    fi
     [ -d node_modules ] || { echo "  node_modules 不存在，先 npm install..."; npm install; }
     rm -rf "$DIST"
     npm run build 2>&1 | tail -20
