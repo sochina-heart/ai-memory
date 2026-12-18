@@ -92,6 +92,7 @@ KINDS: dict[str, KindSpec] = {
         (
             _field("model", "模型", "AI_MEMORY_LLM_MODEL"),
             _field("base_url", "接口地址", "AI_MEMORY_BASE_URL"),
+            FieldSpec("eval_generate", "测评造题", input="bool", optional=True),
         ),
         (_field("api_key", "密钥", "AI_MEMORY_API_KEY"),),
     ),
@@ -466,6 +467,34 @@ KINDS: dict[str, KindSpec] = {
                 input="int",
                 low=3600,
                 high=31622400,
+                optional=True,
+                group="定时任务",
+            ),
+            FieldSpec(
+                "eval_recall",
+                "召回测评",
+                "AI_MEMORY_EVAL_RECALL",
+                input="bool",
+                optional=True,
+                group="定时任务",
+            ),
+            FieldSpec(
+                "eval_recall_interval",
+                "召回测评间隔秒数（默认 86400）",
+                "AI_MEMORY_EVAL_RECALL_INTERVAL",
+                input="int",
+                low=3600,
+                high=31622400,
+                optional=True,
+                group="定时任务",
+            ),
+            FieldSpec(
+                "eval_recall_questions",
+                "造题条数（默认 200）",
+                "AI_MEMORY_EVAL_RECALL_QUESTIONS",
+                input="int",
+                low=20,
+                high=400,
                 optional=True,
                 group="定时任务",
             ),
@@ -1516,6 +1545,8 @@ class SecretStore:
                 raise SecretError("地址里的密码还是 ***，请填写真实密码")
             merged_secret[key] = restored
         checked_public, checked_secret = _validate(spec, kind, name, public, merged_secret)
+        if kind == "llm" and checked_public.get("eval_generate") is not True:
+            checked_public.pop("eval_generate", None)
         if kind == "access":
             _rotate_access_token(stored, stored_public, checked_public, checked_secret)
         payload = json.dumps(
@@ -1574,6 +1605,8 @@ class SecretStore:
                         stamp,
                     ),
                 )
+                if kind == "llm" and checked_public.get("eval_generate") is True:
+                    _clear_other_eval_generate(self, name)
                 self._conn.execute("COMMIT")
             except Exception:
                 self._conn.execute("ROLLBACK")
@@ -1897,6 +1930,77 @@ def _default_group(kind: str) -> tuple[str, ...]:
         if kind in group:
             return group
     return (kind,)
+
+
+def _clear_other_eval_generate(store: SecretStore, keep: str) -> None:
+    """One llm row is the question-generation model. Drop the mark on the others.
+
+    The public fields are part of the encryption tag, so a cleared row is sealed again.
+    """
+    rows = store._conn.execute(
+        """
+        SELECT name, public_json, suite, salt, iv, ciphertext, mac
+        FROM profile
+        WHERE kind = 'llm' AND name != ? AND deleted_at = ''
+        """,
+        (keep,),
+    ).fetchall()
+    stamp = _now()
+    for row in rows:
+        public, secret = _open_row(store, "llm", row)
+        if public.get("eval_generate") is not True:
+            continue
+        public.pop("eval_generate", None)
+        payload = json.dumps(
+            secret, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode()
+        suite = _row_suite(row)
+        record_salt, iv, ciphertext, mac = _seal_bytes(
+            suite, store._key, store._salt, "llm", str(row["name"]), public, payload
+        )
+        store._conn.execute(
+            """
+            UPDATE profile
+            SET public_json = ?, suite = ?, salt = ?, iv = ?, ciphertext = ?, mac = ?,
+                updated_at = ?
+            WHERE kind = 'llm' AND name = ? AND deleted_at = ''
+            """,
+            (
+                _canonical(public),
+                suite,
+                record_salt,
+                iv,
+                ciphertext,
+                mac,
+                stamp,
+                str(row["name"]),
+            ),
+        )
+
+
+def eval_generate_profile() -> tuple[str, dict[str, Any], dict[str, str]] | None:
+    """The llm row marked for question generation. None means use the default llm."""
+    store = open_default()
+    try:
+        with store._lock:
+            rows = store._conn.execute(
+                """
+                SELECT name, public_json, suite, salt, iv, ciphertext, mac, updated_at
+                FROM profile
+                WHERE kind = 'llm' AND deleted_at = ''
+                ORDER BY updated_at DESC, name
+                """
+            ).fetchall()
+        marked: list[tuple[str, dict[str, Any], dict[str, str]]] = []
+        for row in rows:
+            public, secret = _open_row(store, "llm", row)
+            if public.get("eval_generate") is True:
+                marked.append((str(row["name"]), public, secret))
+        if not marked:
+            return None
+        return marked[0]
+    finally:
+        store.close()
 
 
 def _clear_selected(connection: sqlite3.Connection, kind: str) -> None:

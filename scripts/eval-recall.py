@@ -4,6 +4,8 @@
 不是 CI 用例，所以放在 scripts/ 而不是 tests/：它会连真 Qdrant、调嵌入网关和
 对话模型。题面固定落盘，换题就是新实验，不能和旧结果比。
 
+系统页「召回测评」调用同一份造题和跑分。定时只重跑 data/eval-questions.json，不重新造题。
+
 两步（题面 JSON 由生产记忆反向生成，含内部数据，只留本地、不进仓库；路径自行指定）：
 
     .runtime/venv/bin/python scripts/eval-recall.py generate --limit 200 \\
@@ -211,9 +213,35 @@ def _write(path: Path, body: dict[str, Any]) -> None:
     path.write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _question_model(fallback: Any) -> tuple[Any, str, str] | None:
+    """LLM for question writing. A marked profile wins; otherwise the default llm."""
+    from app import secret_store
+    from app.store import OpenAICompatLLM
+
+    try:
+        marked = secret_store.eval_generate_profile()
+    except secret_store.SecretError as exc:
+        print(f"测评造题配置读不到，改用默认语言模型：{exc}", file=sys.stderr)
+        return fallback, rt.LLM_MODEL, "默认"
+    if marked is None:
+        return fallback, rt.LLM_MODEL, "默认"
+    name, public, secret = marked
+    model = str(public.get("model") or "").strip()
+    base = str(public.get("base_url") or "").strip()
+    key = str(secret.get("api_key") or "").strip()
+    if not model or not base or not key:
+        print(f"测评造题模型「{name}」缺少模型、接口或密钥", file=sys.stderr)
+        return None
+    return OpenAICompatLLM(base_url=base, api_key=key, model=model), model, name
+
+
 def generate(limit: int, seed: int, out: Path) -> int:
     rt._connect_memory()
     store = rt.memory._ensure()
+    resolved = _question_model(store.llm)
+    if resolved is None:
+        return 1
+    question_llm, llm_model, llm_label = resolved
     rows = _scroll_all()
     groups = _candidates(rows)
     picked = _stratified(groups, limit, seed)
@@ -223,9 +251,10 @@ def generate(limit: int, seed: int, out: Path) -> int:
     usable = sum(len(bucket) for bucket in groups.values())
     print(f"集合 {len(rows)} 条，可用样本 {usable} 条，取样 {len(picked)} 条")
 
+    print(f"造题用 {llm_label}（{llm_model}）")
     started = time.perf_counter()
     with ThreadPoolExecutor(max_workers=_LLM_WORKERS) as pool:
-        results = list(pool.map(lambda row: _question_for(store.llm, row), picked))
+        results = list(pool.map(lambda row: _question_for(question_llm, row), picked))
     elapsed = time.perf_counter() - started
 
     items: list[dict[str, Any]] = []
@@ -252,7 +281,8 @@ def generate(limit: int, seed: int, out: Path) -> int:
         "seed": seed,
         "limit": limit,
         "embed_model": rt.EMBED_MODEL,
-        "llm_model": rt.LLM_MODEL,
+        "llm_model": llm_model,
+        "llm_profile": llm_label,
         "overlap_violations": printed.get(True, 0),
         "items": items,
         "abstain": _ABSTAIN,

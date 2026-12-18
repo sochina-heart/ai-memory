@@ -64,7 +64,7 @@ export const ROUTES = [
     path: '/config/system',
     label: '系统设置',
     group: '服务配置',
-    keywords: '加密 字典 定时 任务 应用配置 crypto dict schedule config',
+    keywords: '加密 字典 定时 任务 应用配置 测评 召回 eval crypto dict schedule config',
   },
 ] as const
 

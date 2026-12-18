@@ -763,6 +763,85 @@ export function runSchedule(key: string, token: string): Promise<SchedulesView> 
   )
 }
 
+export type EvalRecallQuestionFile = {
+  generated_at?: string
+  collection?: string
+  points?: number
+  seed?: number
+  limit?: number
+  embed_model?: string
+  llm_model?: string
+  llm_profile?: string
+  overlap_violations?: number
+  count?: number
+}
+
+export type EvalRecallReport = {
+  ran_at?: string
+  collection?: string
+  points_live?: number
+  embed_model?: string
+  llm_model?: string
+  mode?: string
+  limit?: number
+  queries?: number
+  answered?: number
+  recall_at_5?: number
+  top1?: number
+  misses?: number
+  median_ms?: number
+  p99_ms?: number
+  abstain_queries?: number
+  abstain_empty?: number
+  abstain_failed?: number
+  overlap_violations?: number
+}
+
+export type EvalRecallView = {
+  ok: boolean
+  enabled: boolean
+  interval: number
+  questions_limit: number
+  running: boolean
+  phase: 'idle' | 'run' | 'generate' | string
+  questions: EvalRecallQuestionFile | null
+  report: EvalRecallReport | null
+  history: ScheduleRun[]
+  last: ScheduleRun | null
+  text?: string
+  restart_required?: boolean
+  apply_error?: string
+}
+
+export function loadEvalRecall(token: string, signal?: AbortSignal): Promise<EvalRecallView> {
+  return expectOk(send('/dashboard/eval-recall', { token, signal, timeoutMs: 20_000 }))
+}
+
+export function saveEvalRecall(
+  values: { eval_recall?: boolean; eval_recall_interval?: number; eval_recall_questions?: number },
+  token: string,
+): Promise<EvalRecallView> {
+  return expectOk(
+    send('/dashboard/eval-recall', {
+      method: 'POST',
+      body: { action: 'save', values },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export function startEvalRecall(action: 'run' | 'generate', token: string): Promise<EvalRecallView> {
+  return expectOk(
+    send('/dashboard/eval-recall', {
+      method: 'POST',
+      body: { action },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
 export type ParserLastRun = {
   id: number
   status: string

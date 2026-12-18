@@ -656,11 +656,13 @@ label.day {
   align-items: end;
 }
 
-/* 表格行操作统一贴右下角、按钮间距收窄：顺序约定 危险操作 → 主操作 → 编辑 */
+/* 表格行操作统一贴右下角、按钮间距收窄：顺序约定 危险操作 → 主操作 → 编辑
+   不换行：flex-wrap 会让自动表格布局只按「单个按钮」算最小宽度，把整组挤到多行 */
 td .row-actions {
   justify-content: flex-end;
   align-items: center;
   gap: 6px;
+  flex-wrap: nowrap;
 }
 
 .toolbar {
@@ -3164,11 +3166,12 @@ p.empty {
   text-overflow: ellipsis;
 }
 
-/* 类型/维度/默认这类窄内容列给小宽度；名字、模型、接口地址给宽一点 */
+/* 类型/维度/默认这类窄内容列给小宽度；名字、模型、接口地址给宽一点。
+   操作列要横排放下「立即解析/删除/测试连接/编辑」四个按钮，不能写死 180px 那么窄。 */
 .config-rows-table th:first-child,
 .config-rows-table td:first-child { width: 90px; }
 .config-rows-table th:last-child,
-.config-rows-table td:last-child { width: 180px; }
+.config-rows-table td:last-child { width: 320px; }
 
 .models-table .url-col {
   width: 240px;
@@ -3230,6 +3233,24 @@ p.empty {
   font-variant-numeric: tabular-nums;
 }
 
+.model-form-body .eval-switch-hint {
+  margin: 0;
+}
+
+.models-table .eval-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid #f3e2c4;
+  border-radius: 4px;
+  background: #fdf6ec;
+  color: #b88230;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .models-table .default-badge {
   display: inline-flex;
   align-items: center;
@@ -3267,6 +3288,8 @@ p.empty {
   gap: 6px;
   align-items: center;
   white-space: nowrap;
+  /* 固定列宽下不让按钮组收缩，否则会被挤窄、裁切或换行 */
+  flex: none;
 }
 
 /* ---------- 空态 ---------- */
@@ -4110,6 +4133,10 @@ label.switch .switch-state {
   gap: 8px;
 }
 
+.eval-toolbar {
+  margin: 12px 0 16px;
+}
+
 .schedule-history {
   list-style: none;
   margin: 6px 0 0;
@@ -4566,6 +4593,15 @@ p.empty {
   flex-direction: row;
   align-items: center;
   gap: 6px;
+}
+
+/* 审核归档表只有「删除/恢复」两个按钮，横排一行；
+   它同样带 models-table 类，否则会被上面的 column 布局压成竖排。 */
+.review-archive-table .row-actions {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 /* 页级动作（例如健康页的刷新）靠右，不和标题抢位置 */

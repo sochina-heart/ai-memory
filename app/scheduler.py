@@ -335,6 +335,18 @@ def _summary(_manual: bool) -> Outcome:
     )
 
 
+def _eval_recall(manual: bool) -> Outcome:
+    from app import eval_recall
+
+    if not manual:
+        eval_recall.maybe_due()
+        return Outcome(record=False)
+    result = eval_recall.start("run")
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "测评失败"), record=False)
+    return Outcome(text=str(result.get("text") or "测评已开始"), record=False)
+
+
 def _backup(_manual: bool) -> Outcome:
     # The backup loop records its own sentence. The button only needs a short result.
     ok = bool(_bg()._scheduled_backup("manual"))
@@ -372,6 +384,7 @@ JOBS: dict[str, Job] = {
         Job("triage", _triage),
         Job("summary", _summary),
         Job("backup", _backup),
+        Job("eval_recall", _eval_recall, enabled=_flag("EVAL_RECALL")),
     )
 }
 
@@ -484,6 +497,12 @@ def run_due(
         health_report.maybe_refresh()
     except Exception:
         rt.logger.exception("health report pass failed")
+    try:
+        from app import eval_recall
+
+        eval_recall.maybe_due()
+    except Exception:
+        rt.logger.exception("eval recall pass failed")
     return (
         deadlines["backfill"],
         deadlines["evolve"],

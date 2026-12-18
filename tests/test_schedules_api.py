@@ -33,6 +33,7 @@ def test_all_eight_jobs_are_listed(db: Path) -> None:
         "triage",
         "summary",
         "backup",
+        "eval_recall",
     ]
 
 

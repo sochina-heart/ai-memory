@@ -56,7 +56,12 @@ function ModelFormModal({
   token: string
   availableKinds: ConfigKind[]
   onClose: () => void
-  onSubmit: (kind: ConfigKind, draft: Draft, asDefault: boolean) => Promise<boolean>
+  onSubmit: (
+    kind: ConfigKind,
+    draft: Draft,
+    asDefault: boolean,
+    forEval: boolean,
+  ) => Promise<boolean>
 }) {
   const isNew = !editing
   // 新增默认类型 LLM, 直接展示完整表单; 编辑时固定为原类型
@@ -86,6 +91,9 @@ function ModelFormModal({
   const [asDefault, setAsDefault] = useState(
     editing ? editing.selected : kind.profiles.length === 0,
   )
+  const [forEval, setForEval] = useState(
+    editing ? editing.public.eval_generate === true : false,
+  )
   const [submitting, setSubmitting] = useState(false)
   const { states, run: runTest } = useConnectionTest(token)
 
@@ -114,6 +122,7 @@ function ModelFormModal({
     setDraft(blank())
     const nextKind = availableKinds.find((item) => item.kind === next)
     setAsDefault(!nextKind || nextKind.profiles.length === 0)
+    setForEval(false)
   }
 
   async function submit() {
@@ -135,7 +144,7 @@ function ModelFormModal({
       return
     }
     setSubmitting(true)
-    const ok = await onSubmit(kind, draft, asDefault)
+    const ok = await onSubmit(kind, draft, asDefault, kind.kind === 'llm' && forEval)
     setSubmitting(false)
     if (ok) onClose()
   }
@@ -230,6 +239,20 @@ function ModelFormModal({
         disabled={locked}
         onChange={setAsDefault}
       />
+
+      {kind.kind === 'llm' ? (
+        <>
+          <SwitchField
+            label="测评造题"
+            checked={forEval}
+            disabled={locked}
+            onChange={setForEval}
+          />
+          <p className="muted-hint span-2 eval-switch-hint">
+            只给造题脚本用。勾上后，其他语言模型的这项会取消，默认模型不变。
+          </p>
+        </>
+      ) : null}
     </ConfigFormModal>
   )
 }
@@ -313,12 +336,13 @@ export function ModelsPage() {
     )
   }
 
-  async function onSave(kind: ConfigKind, draft: Draft, asDefault: boolean) {
-    const publicFields: Record<string, string | number> = {
+  async function onSave(kind: ConfigKind, draft: Draft, asDefault: boolean, forEval: boolean) {
+    const publicFields: Record<string, string | number | boolean> = {
       model: draft.model.trim(),
       base_url: draft.base_url.trim(),
     }
     if (kind.kind === 'embedding') publicFields.dims = Number(draft.dims)
+    if (kind.kind === 'llm' && forEval) publicFields.eval_generate = true
 
     const hasSecret = !!draft.api_key.trim()
     const secret = hasSecret ? { api_key: draft.api_key } : undefined
@@ -389,6 +413,7 @@ export function ModelsPage() {
             { key: 'base_url', label: '接口地址', className: 'url-col' },
             { key: 'dims', label: '维度' },
             { key: 'default', label: '默认' },
+            { key: 'eval', label: '测评造题' },
             { key: 'actions', label: '操作', align: 'right' },
           ]}
           rows={filtered.map((row) => {
@@ -420,6 +445,11 @@ export function ModelsPage() {
                       : () => setConfirmingRow(row)
                   }
                 />,
+                row.kind.kind === 'llm' && row.profile.public.eval_generate === true ? (
+                  <span className="eval-badge">造题</span>
+                ) : (
+                  <span className="muted-cell">—</span>
+                ),
               ],
               actions: (
                 <ConfigRowActions

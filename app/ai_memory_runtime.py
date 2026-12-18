@@ -267,6 +267,7 @@ def reload_operator_switches() -> None:
     global WORKFLOW_REVIEW_SWEEP, WORKFLOW_REVIEW_SWEEP_INTERVAL
     global WORKFLOW_REVIEW_TTL_DAYS, WORKFLOW_REVIEW_BATCH
     global SCAN_PAGE, SCAN_PAGES, SCAN_GAP, TALLY, TALLY_INTERVAL, HEALTH_REPORT_INTERVAL
+    global EVAL_RECALL, EVAL_RECALL_INTERVAL, EVAL_RECALL_QUESTIONS
     global LOG_LEVEL, WRITE_LOCK_TIMEOUT, WRITE_LOCK_WARN_S
     global HYBRID_RRF_K, HYBRID_W_DENSE, HYBRID_W_BM25, HYBRID_W_ENTITY
     global MMR_LAMBDA, DENSE_MIN_SCORE, ABSTAIN_COSINE_MIN, MAX_QUERY_CHARS
@@ -328,6 +329,12 @@ def reload_operator_switches() -> None:
     HEALTH_REPORT_INTERVAL = _bounded_switch(
         "AI_MEMORY_HEALTH_REPORT_INTERVAL", 86400, 3600, 31622400
     )
+    # Off until the page turns it on. The clock reruns saved questions only.
+    EVAL_RECALL = _env_bool("AI_MEMORY_EVAL_RECALL", False)
+    EVAL_RECALL_INTERVAL = _bounded_switch(
+        "AI_MEMORY_EVAL_RECALL_INTERVAL", 86400, 3600, 31622400
+    )
+    EVAL_RECALL_QUESTIONS = _bounded_switch("AI_MEMORY_EVAL_RECALL_QUESTIONS", 200, 20, 400)
     summary_raw = _env("AI_MEMORY_SUMMARY_AT", "")
     SUMMARY_AT = policy.parse_clock(summary_raw, (0, 0))
     if summary_raw.strip() and policy.parse_clock(summary_raw, (-1, -1)) == (-1, -1):
@@ -713,6 +720,9 @@ SCAN_GAP = _bounded_switch("AI_MEMORY_SCAN_GAP", 2, 0, 300)
 TALLY = _env_bool("AI_MEMORY_TALLY", True)
 TALLY_INTERVAL = _bounded_switch("AI_MEMORY_TALLY_INTERVAL", 3600, 300, 86400)
 HEALTH_REPORT_INTERVAL = _bounded_switch("AI_MEMORY_HEALTH_REPORT_INTERVAL", 86400, 3600, 31622400)
+EVAL_RECALL = _env_bool("AI_MEMORY_EVAL_RECALL", False)
+EVAL_RECALL_INTERVAL = _bounded_switch("AI_MEMORY_EVAL_RECALL_INTERVAL", 86400, 3600, 31622400)
+EVAL_RECALL_QUESTIONS = _bounded_switch("AI_MEMORY_EVAL_RECALL_QUESTIONS", 200, 20, 400)
 VERSION_CHAIN_MAX = 32
 _COLD_SCROLL_OFFSET: Any = None
 # Backfill and evolve resume here so a quiet collection is not reread from the first id.

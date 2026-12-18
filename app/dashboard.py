@@ -372,6 +372,8 @@ def methods_for(path: str) -> str | None:
         return "GET, POST, OPTIONS"
     if path == "/dashboard/schedules/run":
         return _POST
+    if path == "/dashboard/eval-recall":
+        return "GET, POST, OPTIONS"
     if path == "/dashboard/tokens":
         return "GET, POST, OPTIONS"
     if path in {"/dashboard/tokens/rotate", "/dashboard/tokens/revoke"}:
@@ -457,6 +459,10 @@ def handle(
         return _schedules_read()
     if path == "/dashboard/schedules/run":
         return _schedules_run(body or {})
+    if path == "/dashboard/eval-recall":
+        if _method == "POST":
+            return _eval_recall_post(body or {})
+        return _eval_recall_read()
     if path == "/dashboard/graph":
         return _graph(query)
     if path == "/dashboard/graph/view":
@@ -927,6 +933,13 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
         "switch": None,
         "fields": ("backup_at", "backup_interval"),
     },
+    {
+        "key": "eval_recall",
+        "label": "召回测评",
+        "group": "测评",
+        "switch": "eval_recall",
+        "fields": ("eval_recall_interval", "eval_recall_questions"),
+    },
 )
 _SCHEDULE_BY_KEY = {job["key"]: job for job in _SCHEDULE_JOBS}
 
@@ -993,6 +1006,11 @@ def _schedule_values(key: str) -> dict[str, Any]:
     if key == "backup":
         interval = getattr(rt.BACKUP, "interval", 0)
         return {"backup_at": _clock_text(rt.BACKUP_AT), "backup_interval": interval}
+    if key == "eval_recall":
+        return {
+            "eval_recall_interval": rt.EVAL_RECALL_INTERVAL,
+            "eval_recall_questions": rt.EVAL_RECALL_QUESTIONS,
+        }
     return {}
 
 
@@ -1021,6 +1039,8 @@ def _schedule_enabled(key: str) -> bool:
         return bool(rt.DAILY_SUMMARY)
     if key == "backup":
         return rt.BACKUP_AT is not None or getattr(rt.BACKUP, "interval", 0) > 0
+    if key == "eval_recall":
+        return bool(rt.EVAL_RECALL)
     return False
 
 
@@ -1058,6 +1078,8 @@ def _schedule_cadence(key: str) -> str:
             return f"每天 {_clock_text(rt.BACKUP_AT)} · 24h 追赶"
         interval = getattr(rt.BACKUP, "interval", 0)
         return f"每 {_duration(interval)}" if interval > 0 else "已关闭"
+    if key == "eval_recall":
+        return f"每 {_duration(rt.EVAL_RECALL_INTERVAL)} · 重跑已有题面"
     return ""
 
 
@@ -1073,6 +1095,8 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         return _next_clock(now, rt.BACKUP_AT[0], rt.BACKUP_AT[1]).isoformat(timespec="minutes")
     if key == "review":
         return ""
+    if key == "eval_recall" and not last_at:
+        return now.isoformat(timespec="minutes")
     interval = {
         "backfill": rt.BACKFILL_INTERVAL,
         "evolve": rt.EVOLVE_INTERVAL,
@@ -1083,6 +1107,7 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "health_report": rt.HEALTH_REPORT_INTERVAL,
         "triage": rt.TRIAGE_INTERVAL,
         "backup": getattr(rt.BACKUP, "interval", 0),
+        "eval_recall": rt.EVAL_RECALL_INTERVAL,
     }.get(key, 0)
     if interval <= 0:
         return ""
@@ -1176,6 +1201,61 @@ def _schedules_run(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     payload = _schedules_payload()
     payload["ran"] = {"key": key, **result}
     payload["ok"] = bool(result.get("ok"))
+    if not result.get("ok"):
+        payload["error"] = str(result.get("text") or "运行失败")
+    return 200, payload
+
+
+def _eval_recall_payload() -> dict[str, Any]:
+    """Latest scores and the question-file summary. Hit text stays on disk."""
+    from app import ai_memory_runtime as rt
+    from app import eval_recall, schedule_state
+
+    view = eval_recall.snapshot()
+    history = schedule_state.snapshot().get("eval_recall", [])
+    return {
+        "ok": True,
+        "enabled": bool(rt.EVAL_RECALL),
+        "interval": rt.EVAL_RECALL_INTERVAL,
+        "questions_limit": rt.EVAL_RECALL_QUESTIONS,
+        "running": view["running"],
+        "phase": view["phase"],
+        "questions": view["questions"],
+        "report": view["report"],
+        "history": history,
+        "last": history[0] if history else None,
+    }
+
+
+def _eval_recall_read() -> tuple[int, dict[str, Any]]:
+    return 200, _eval_recall_payload()
+
+
+def _eval_recall_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Save the clock, or start a generate / run without waiting for it."""
+    from app import eval_recall
+
+    action = body.get("action")
+    if action == "save":
+        status, saved = _schedules_config(
+            {"key": "eval_recall", "values": body.get("values")}
+        )
+        if status != 200:
+            return status, saved
+        payload = _eval_recall_payload()
+        payload["restart_required"] = saved.get("restart_required")
+        if saved.get("apply_error"):
+            payload["apply_error"] = saved["apply_error"]
+        return 200, payload
+    if action not in {"run", "generate"}:
+        return 400, {"ok": False, "error": "未知动作"}
+    result = eval_recall.start(action)
+    payload = _eval_recall_payload()
+    if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "测评失败"
+        return 409, payload
+    payload["text"] = result.get("text") or ""
     return 200, payload
 
 

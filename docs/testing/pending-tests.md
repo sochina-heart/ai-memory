@@ -2,7 +2,7 @@
 
 已经进套件的行为以 `tests/` 为准。
 
-评测基线在 [eval-history.md](eval-history.md)。协议和重跑脚本是 `scripts/eval-recall.py`。
+评测基线在 [eval-history.md](eval-history.md)。协议和重跑脚本是 `scripts/eval-recall.py`。定时和手动测评在 `tests/test_eval_recall_job.py`。
 
 ## 跑法
 
