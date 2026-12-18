@@ -3152,14 +3152,32 @@ p.empty {
   white-space: nowrap;
 }
 
+/* 配置表用固定布局：长 URL 整串无空格，自动布局下会算出很大的最小宽度、把操作列挤出可视区。
+   fixed 布局下列宽由 width 决定，省略号才能生效。各列给合理宽度，未指定的平分剩余。 */
+.config-rows-table {
+  table-layout: fixed;
+}
+
+.config-rows-table th,
+.config-rows-table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 类型/维度/默认这类窄内容列给小宽度；名字、模型、接口地址给宽一点 */
+.config-rows-table th:first-child,
+.config-rows-table td:first-child { width: 90px; }
+.config-rows-table th:last-child,
+.config-rows-table td:last-child { width: 180px; }
+
 .models-table .url-col {
-  width: 280px;
-  max-width: 280px;
+  width: 240px;
+  max-width: 240px;
 }
 
 .models-table .url-col .url-cell {
   display: block;
-  width: 280px;
+  width: 100%;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
