@@ -10,7 +10,7 @@ import {
   type ScheduleRun,
   type SchedulesView,
 } from "../api.ts";
-import { Banner } from "../components/Banner.tsx";
+import { Banner, FlashBanner } from "../components/Banner.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Modal } from "../components/ui/Modal.tsx";
 import { Tag } from "../components/ui/Tag.tsx";
@@ -278,7 +278,7 @@ export function SchedulesPage() {
   return (
     <div className="page wide">
       {error ? <Banner tone="bad" text={error} /> : null}
-      {notice ? <Banner text={notice} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
 
       <section className="config-block">
         <header className="overview-head">

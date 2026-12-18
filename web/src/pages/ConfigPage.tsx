@@ -8,7 +8,7 @@ import {
   type ConfigKind,
   type ConfigView,
 } from '../api.ts'
-import { Banner } from '../components/Banner.tsx'
+import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Modal } from '../components/ui/Modal.tsx'
 import { Select } from '../components/ui/Select.tsx'
@@ -347,7 +347,7 @@ export function ConfigPage() {
   return (
     <div className="page">
       {error ? <Banner tone="bad" text={error} /> : null}
-      {notice ? <Banner text={notice} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       {view && !view.available ? (
         <Banner tone="bad" text={missing ? `还不能提供记忆服务，缺少${missing}。` : '还不能提供记忆服务。'} />
       ) : null}

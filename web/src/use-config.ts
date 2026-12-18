@@ -38,5 +38,5 @@ export function useConfig() {
     }
   }
 
-  return { token, view, error, setError, notice, busy, run }
+  return { token, view, error, setError, notice, setNotice, busy, run }
 }

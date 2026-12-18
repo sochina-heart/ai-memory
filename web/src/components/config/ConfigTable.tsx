@@ -7,6 +7,7 @@ export type ConfigColumn = {
   key: string
   label: ReactNode
   align?: 'left' | 'right'
+  className?: string
 }
 
 export type ConfigRow = {
@@ -57,6 +58,7 @@ export function ConfigTable({
               {columns.map((column) => (
                 <th
                   key={column.key}
+                  className={column.className}
                   style={column.align === 'right' ? { textAlign: 'right' } : undefined}
                 >
                   {column.label}
@@ -68,7 +70,9 @@ export function ConfigTable({
             {visibleRows.map((row) => (
               <tr key={row.key} className={row.selected ? 'is-default' : undefined}>
                 {row.cells.map((cell, index) => (
-                  <td key={columns[index]?.key ?? index}>{cell}</td>
+                  <td key={columns[index]?.key ?? index} className={columns[index]?.className}>
+                    {cell}
+                  </td>
                 ))}
                 {row.actions ? (
                   <td style={{ textAlign: 'right' }}>

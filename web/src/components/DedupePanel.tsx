@@ -6,7 +6,7 @@ import {
   isAbort,
   loadDedupeCandidates,
 } from '../api.ts'
-import { Banner } from './Banner.tsx'
+import { Banner, FlashBanner } from './Banner.tsx'
 import { Pager } from './Pager.tsx'
 import { Button } from './ui/Button.tsx'
 import { Select } from './ui/Select.tsx'
@@ -175,7 +175,7 @@ export function DedupePanel() {
   return (
     <section className="config-block">
       {error ? <Banner tone="bad" text={error} onClose={() => setError(null)} /> : null}
-      {notice ? <Banner text={notice} onClose={() => setNotice(null)} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <div className="fields review-filters">
         <label>
           状态

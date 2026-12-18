@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { errorText, forgetReview, isAbort, loadReviewArchive, restoreReview } from '../api.ts'
-import { Banner } from './Banner.tsx'
+import { Banner, FlashBanner } from './Banner.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { Pager } from './Pager.tsx'
 import { Button } from './ui/Button.tsx'
@@ -164,7 +164,7 @@ export function ReviewArchivePanel() {
         </div>
       </div>
       {error ? <Banner tone="bad" text={error} /> : null}
-      {notice ? <Banner text={notice} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <div className="table-wrap-new">
         <table className="models-table">
           <thead>

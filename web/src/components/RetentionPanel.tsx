@@ -8,7 +8,7 @@ import {
   saveRetentionRule,
   saveRetentionSettings,
 } from '../api.ts'
-import { Banner } from './Banner.tsx'
+import { Banner, FlashBanner } from './Banner.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { Button } from './ui/Button.tsx'
 import { Select } from './ui/Select.tsx'
@@ -164,7 +164,7 @@ export function RetentionPanel() {
   return (
     <section className="config-block">
       {error ? <Banner tone="bad" text={error} onClose={() => setError(null)} /> : null}
-      {notice ? <Banner text={notice} onClose={() => setNotice(null)} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <p className="help">
         规则按项目、用户和类别匹配，空白表示不限。更具体的规则优先。执行只写入失效时间，不物理删除。受保护的记忆和核心槽不会被选中。已经过期的只列出来，仍由自动清理删除。
       </p>

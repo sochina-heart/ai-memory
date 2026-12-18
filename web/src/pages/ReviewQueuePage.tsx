@@ -9,7 +9,7 @@ import {
   isAbort,
   loadReviewQueue,
 } from '../api.ts'
-import { Banner } from '../components/Banner.tsx'
+import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { Pager } from '../components/Pager.tsx'
 import { ReviewArchivePanel } from '../components/ReviewArchivePanel.tsx'
 import { Button } from '../components/ui/Button.tsx'
@@ -100,13 +100,6 @@ export function ReviewQueuePage() {
   const [batchBusy, setBatchBusy] = useState(false)
   const [batchProgress, setBatchProgress] = useState(0)
   const [batchTotal, setBatchTotal] = useState(0)
-
-  // 成功提示（含批量采纳/驳回结果）几秒后自动消失，也可手动关闭。
-  useEffect(() => {
-    if (!notice) return
-    const timer = window.setTimeout(() => setNotice(null), 8000)
-    return () => window.clearTimeout(timer)
-  }, [notice])
 
   function updateDraft(patch: Partial<Filters>) {
     setDraft((current) => ({ ...current, ...patch }))
@@ -378,7 +371,7 @@ export function ReviewQueuePage() {
           </div>
         </div>
         {error ? <Banner tone="bad" text={error} /> : null}
-        {notice ? <Banner text={notice} onClose={() => setNotice(null)} /> : null}
+        {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
         <div className="batch-toolbar" role="group" aria-label="批量审核">
           <label className="check batch-select-all">
             <input

@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import { deleteConfig, saveConfig, selectConfig, type ConfigKind, type ConfigProfile } from '../api.ts'
-import { Banner } from '../components/Banner.tsx'
+import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
 import { useConnectionTest } from '../components/ConnectionTest.tsx'
 import { ConfigFormModal, FormField, SwitchField } from '../components/config/ConfigForm.tsx'
 import { ConfigRowActions } from '../components/config/ConfigRowActions.tsx'
 import { ConfigTable, DefaultCell, TypeBadge } from '../components/config/ConfigTable.tsx'
 import { ConfigToolbar } from '../components/config/ConfigToolbar.tsx'
+import { HoverText } from '../components/HoverText.tsx'
 import { Select } from '../components/ui/Select.tsx'
 import { validateName, type Draft } from '../components/config/form.ts'
 import { useConfig } from '../use-config.ts'
@@ -236,7 +237,7 @@ function ModelFormModal({
 /* ---------- 主页面 ---------- */
 
 export function ModelsPage() {
-  const { token, view, error, notice, busy, run } = useConfig()
+  const { token, view, error, notice, setNotice, busy, run } = useConfig()
   const { states, run: runTest } = useConnectionTest(token)
   const locked = !view?.key_ready || busy
   const kinds = useMemo(
@@ -347,7 +348,7 @@ export function ModelsPage() {
   return (
     <div className="page">
       {error ? <Banner tone="bad" text={error} /> : null}
-      {notice ? <Banner text={notice} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       {view && !view.key_ready ? (
         <Banner
           tone="bad"
@@ -385,7 +386,7 @@ export function ModelsPage() {
             { key: 'kind', label: '类型' },
             { key: 'name', label: '名字' },
             { key: 'model', label: '模型' },
-            { key: 'base_url', label: '接口地址' },
+            { key: 'base_url', label: '接口地址', className: 'url-col' },
             { key: 'dims', label: '维度' },
             { key: 'default', label: '默认' },
             { key: 'actions', label: '操作', align: 'right' },
@@ -402,7 +403,9 @@ export function ModelsPage() {
                 </TypeBadge>,
                 <span className="mono">{row.profile.name}</span>,
                 row.profile.public.model ?? '',
-                <span className="mono url-cell">{row.profile.public.base_url ?? ''}</span>,
+                <HoverText className="mono url-cell" text={String(row.profile.public.base_url ?? '')}>
+                  {String(row.profile.public.base_url ?? '')}
+                </HoverText>,
                 embedding && row.profile.public.dims != null ? (
                   <span className="dim-tag">{row.profile.public.dims}</span>
                 ) : (

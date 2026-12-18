@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { errorText, isAbort, searchDashboard } from '../api.ts'
-import { Banner } from '../components/Banner.tsx'
+import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { MemoryPanel } from '../components/MemoryPanel.tsx'
 import { MemoryTable } from '../components/MemoryTable.tsx'
 import { PageSizeSelect, Pager } from '../components/Pager.tsx'
@@ -465,7 +465,7 @@ export function SearchPage() {
       ) : null}
       {blocked ? <Banner text={blocked} /> : null}
       {errorNow && !tooLong ? <Banner tone="bad" text={errorNow} /> : null}
-      {notice ? <Banner text={notice} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       {data && view === 'trial' && !fallback ? <TrialExplain data={data} onOpen={(id) => setQuery({ id })} /> : null}
       {data && view !== 'brief' && !fallback ? (
         <p className="help">

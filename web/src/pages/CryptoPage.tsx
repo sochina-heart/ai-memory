@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { saveCrypto } from '../api.ts'
-import { Banner } from '../components/Banner.tsx'
+import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Select } from '../components/ui/Select.tsx'
 import { Tag } from '../components/ui/Tag.tsx'
 import { useConfig } from '../use-config.ts'
 
 export function CryptoPage() {
-  const { token, view, error, setError, notice, busy, run } = useConfig()
+  const { token, view, error, setError, notice, setNotice, busy, run } = useConfig()
   const [suite, setSuite] = useState('')
   const [days, setDays] = useState('90')
 
@@ -40,7 +40,7 @@ export function CryptoPage() {
   return (
     <div className="page">
       {error ? <Banner tone="bad" text={error} /> : null}
-      {notice ? <Banner text={notice} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       {view && !view.key_ready ? (
         <Banner
           tone="bad"

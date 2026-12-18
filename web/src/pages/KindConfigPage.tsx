@@ -14,7 +14,7 @@ import {
   type ParserLastRun,
   type ParserSchedule,
 } from '../api.ts'
-import { Banner } from '../components/Banner.tsx'
+import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
 import { useConnectionTest } from '../components/ConnectionTest.tsx'
 import { ConfigFormModal, FormField, SwitchField } from '../components/config/ConfigForm.tsx'
@@ -990,7 +990,7 @@ export function KindConfigPage({
   hideDefault?: boolean
   trackRuns?: boolean
 }) {
-  const { token, view, error, setError, notice, busy, run } = useConfig()
+  const { token, view, error, setError, notice, setNotice, busy, run } = useConfig()
   const kind = view?.kinds.find((item) => item.kind === kindId)
   const extras = extraKindIds
     .map((id) => view?.kinds.find((item) => item.kind === id))
@@ -1011,7 +1011,7 @@ export function KindConfigPage({
     <div className="page">
       {lede ? <p className="lede">{lede}</p> : null}
       {error ? <Banner tone="bad" text={error} /> : null}
-      {notice ? <Banner text={notice} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       {view && !view.key_ready ? (
         <Banner
           tone="bad"

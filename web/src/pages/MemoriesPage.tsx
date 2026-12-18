@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { errorText, isAbort, listMemories } from '../api.ts'
-import { Banner } from '../components/Banner.tsx'
+import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { MemoryPanel } from '../components/MemoryPanel.tsx'
 import { MemoryTable } from '../components/MemoryTable.tsx'
 import { ProjectField } from '../components/ProjectField.tsx'
@@ -248,7 +248,7 @@ export function MemoriesPage() {
       </section>
       {blocked ? <Banner text={blocked} /> : null}
       {error ? <Banner tone="bad" text={error} /> : null}
-      {notice ? <Banner text={notice} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <MemoryTable
         rows={visibleRows}
         empty={empty}

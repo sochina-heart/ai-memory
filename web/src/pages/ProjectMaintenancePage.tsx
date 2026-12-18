@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ApiError, errorText, postTool } from '../api.ts'
-import { Banner } from '../components/Banner.tsx'
+import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
 import { ProjectField } from '../components/ProjectField.tsx'
 import { Button } from '../components/ui/Button.tsx'
@@ -141,12 +141,22 @@ export function ProjectMaintenancePage() {
     <div className="page">
       <section className="maint maint-compact maint-two">
         <Card title="迁移项目记忆">
-          {migrateError ? <Banner tone="bad" text={migrateError} /> : null}
+          {migrateError ? (
+            <Banner tone="bad" text={migrateError} onClose={() => setMigrateError(null)} />
+          ) : null}
           {migrateResult ? (
-            <Banner
-              tone={migrateResult.ok === false ? 'bad' : 'neutral'}
-              text={migrateText(migrateResult, sourceName, targetName)}
-            />
+            migrateResult.ok === false ? (
+              <Banner
+                tone="bad"
+                text={migrateText(migrateResult, sourceName, targetName)}
+                onClose={() => setMigrateResult(null)}
+              />
+            ) : (
+              <FlashBanner
+                text={migrateText(migrateResult, sourceName, targetName)}
+                onClose={() => setMigrateResult(null)}
+              />
+            )
           ) : null}
           <div className="stack migrate-form">
             <label>
@@ -178,8 +188,12 @@ export function ProjectMaintenancePage() {
           </Button>
         </Card>
         <Card title="删除一个项目的记忆">
-          {deleteError ? <Banner tone="bad" text={deleteError} /> : null}
-          {deleteNotice ? <Banner tone="neutral" text={deleteNotice} /> : null}
+          {deleteError ? (
+            <Banner tone="bad" text={deleteError} onClose={() => setDeleteError(null)} />
+          ) : null}
+          {deleteNotice ? (
+            <FlashBanner text={deleteNotice} onClose={() => setDeleteNotice(null)} />
+          ) : null}
           <div className="stack migrate-form">
             <label>
               项目

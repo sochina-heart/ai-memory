@@ -41,8 +41,10 @@ export function HoverText({
     const node = anchor.current
     const value = text?.trim()
     if (!node || !value) return
-    // 没被截断就不用浮层
-    if (typeof children === 'string' && children.trim() === value) return
+    // 字符没被截短、盒子也没溢出时，正文已经完整可见
+    const clipped =
+      node.scrollWidth - node.clientWidth > 1 || node.scrollHeight - node.clientHeight > 1
+    if (!clipped && typeof children === 'string' && children.trim() === value) return
     const rect = node.getBoundingClientRect()
     const width = Math.min(TIP_WIDTH, window.innerWidth - EDGE * 2)
     const left = Math.max(EDGE, Math.min(rect.left, window.innerWidth - width - EDGE))

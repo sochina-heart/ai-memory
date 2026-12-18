@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ApiError, errorText, postTool } from '../api.ts'
-import { Banner } from './Banner.tsx'
+import { Banner, FlashBanner } from './Banner.tsx'
 import { Button } from './ui/Button.tsx'
 import { Card } from './ui/Card.tsx'
 import { useSession } from '../session.tsx'
@@ -46,7 +46,7 @@ export function SkillDraftsPanel() {
   return (
     <>
       {error ? <Banner tone="bad" text={error} /> : null}
-      {notice ? <Banner tone="neutral" text={notice} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <section className="maint maint-compact">
         <Card title="从稳定流程生成草稿">
           <p className="muted-hint">

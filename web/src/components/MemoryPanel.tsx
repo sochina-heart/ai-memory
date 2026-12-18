@@ -18,7 +18,7 @@ import {
 import { toHash } from '../route.tsx'
 import { useSession } from '../session.tsx'
 import type { MemoryDetail, MemoryItem } from '../types.ts'
-import { Banner } from './Banner.tsx'
+import { Banner, FlashBanner } from './Banner.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { CopyButton } from './CopyButton.tsx'
 import { HoverText } from './HoverText.tsx'
@@ -153,7 +153,7 @@ export function MemoryPanel({
         </div>
       </div>
       {error ? <Banner tone="bad" text={error} /> : null}
-      {notice ? <Banner text={notice} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       {loading && !item ? <p className="empty">正在读取…</p> : null}
       {item ? (
         <DetailBody

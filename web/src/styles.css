@@ -3151,8 +3151,15 @@ p.empty {
   white-space: nowrap;
 }
 
-.models-table .url-cell {
+.models-table .url-col {
+  width: 280px;
   max-width: 280px;
+}
+
+.models-table .url-col .url-cell {
+  display: block;
+  width: 280px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

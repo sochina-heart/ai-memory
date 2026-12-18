@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { deleteConfig, saveConfig, selectConfig, type ConfigField, type ConfigKind, type ConfigProfile } from '../api.ts'
-import { Banner } from '../components/Banner.tsx'
+import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
 import { useConnectionTest } from '../components/ConnectionTest.tsx'
 import { ConfigFormModal, FormField, SwitchField } from '../components/config/ConfigForm.tsx'
@@ -251,7 +251,7 @@ function StorageFormModal({
 /* ---------- 主页面 ---------- */
 
 export function StoragePage() {
-  const { token, view, error, setError, notice, busy, run } = useConfig()
+  const { token, view, error, setError, notice, setNotice, busy, run } = useConfig()
   const { states, run: runTest } = useConnectionTest(token)
   const kind = view?.kinds.find((item) => item.kind === 'storage')
   const legacy = (view?.kinds ?? []).filter(
@@ -322,7 +322,7 @@ export function StoragePage() {
   return (
     <div className="page">
       {error ? <Banner tone="bad" text={error} /> : null}
-      {notice ? <Banner text={notice} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       {view && !view.key_ready ? (
         <Banner
           tone="bad"

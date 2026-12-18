@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { errorText, isAbort, loadCore, postTool } from '../api.ts'
-import { Banner } from '../components/Banner.tsx'
+import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
 import { CopyButton } from '../components/CopyButton.tsx'
 import { HoverText } from '../components/HoverText.tsx'
@@ -124,7 +124,7 @@ export function CorePage() {
       </section>
       {dirty ? <p className="help">项目还没应用，写操作先等这一下。</p> : null}
       {error ? <Banner tone="bad" text={error} /> : null}
-      {notice ? <Banner text={notice} /> : null}
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       {loading && !data ? <p className="empty">正在读取…</p> : null}
       <section className="core-grid">
         {SLOTS.map((slot) => (
