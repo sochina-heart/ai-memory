@@ -761,7 +761,8 @@ td .row-actions {
 
 .fields-trial {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  /* 自适应：够宽排 6 列，变窄自动减列，min(100%,…) 防止极窄屏溢出 */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
   gap: 10px 12px;
   max-width: 56rem;
 }
@@ -781,11 +782,6 @@ td .row-actions {
   min-width: 0;
 }
 
-@media (max-width: 900px) {
-  .fields-trial {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 
 .explain-panel h2 {
   margin-bottom: 0.35rem;
@@ -1532,7 +1528,8 @@ label.check input {
 }
 
 .core-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* 自适应：宽屏 3 列，变窄自动减列，单卡最小 260px */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   margin-top: 16px;
 }
 
@@ -2753,10 +2750,6 @@ p.empty {
   .stats strong {
     font-size: 32px;
   }
-
-  .core-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 768px) {
@@ -2829,8 +2822,7 @@ p.empty {
   }
 
   .top,
-  .stats,
-  .core-grid {
+  .stats {
     grid-template-columns: 1fr;
   }
 
@@ -3310,9 +3302,9 @@ p.empty {
   gap: 16px;
 }
 
-/* 配置弹窗: 一行两列 */
+/* 配置弹窗：够宽两列，窄屏自动单列 */
 .model-form-body--two-col {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   column-gap: 18px;
 }
 
@@ -5050,15 +5042,3 @@ p.empty {
   }
 }
 
-/* 核心记忆三块在中等宽度保持三列，窄屏直接单列，避免 2+1 */
-@media (min-width: 1101px) {
-  .core-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 1100px) {
-  .core-grid {
-    grid-template-columns: 1fr;
-  }
-}
