@@ -42,7 +42,12 @@ from app import ai_memory_runtime as rt  # noqa: E402
 _MIN_CHARS = 30
 _MAX_CHARS = 600
 _OVERLAP_LIMIT = 10
-_LLM_WORKERS = 6
+# 造题会连发 limit 次对话请求，并发太高会被模型网关 429 限流；压低并发，
+# 单条失败由 _question_for 跳过，成功率够就算造题成功。
+_LLM_WORKERS = 2
+_ASK_ATTEMPTS = 4
+_ASK_BACKOFF = 1.5
+_MIN_ITEMS_RATIO = 4  # 题数至少达到 limit/4 才落盘；全失败才算失败
 
 _PROMPT = """你在帮一个人写检索测试题。下面是他之前存下的一条记忆。
 
@@ -195,17 +200,35 @@ def _overlap(question: str, text: str) -> int:
 
 
 def _ask(llm: Any, prompt: str) -> str:
-    answer = llm.generate_response([{"role": "user", "content": prompt}])
-    return (answer or "").strip().strip('"“”').splitlines()[0].strip()
+    """单条造题：429/5xx 重试，其它错误（配置错、解析错）直接抛出。"""
+    for attempt in range(_ASK_ATTEMPTS):
+        try:
+            answer = llm.generate_response([{"role": "user", "content": prompt}])
+            return (answer or "").strip().strip('"“”').splitlines()[0].strip()
+        except Exception as exc:  # noqa: BLE001 - 限流要重试，配置错误要立刻暴露
+            status = getattr(exc, "status_code", None)
+            if not (status == 429 or (isinstance(status, int) and status >= 500)):
+                raise
+            if attempt + 1 >= _ASK_ATTEMPTS:
+                raise
+            delay = _ASK_BACKOFF * (attempt + 1) + random.uniform(0, 0.5)
+            print(f"模型限流（{status}），{delay:.1f}s 后重试 ({attempt + 1}/{_ASK_ATTEMPTS})", file=sys.stderr)
+            time.sleep(delay)
+    return ""
 
 
 def _question_for(llm: Any, row: dict[str, Any]) -> tuple[str, int]:
-    question = _ask(llm, _PROMPT.format(text=row["text"]))
-    overlap = _overlap(question, row["text"])
-    if overlap >= _OVERLAP_LIMIT:
-        question = _ask(llm, _PROMPT_STRICT.format(text=row["text"], question=question))
+    """一条失败只跳过这条，不让整批 200 题一起失败。"""
+    try:
+        question = _ask(llm, _PROMPT.format(text=row["text"]))
         overlap = _overlap(question, row["text"])
-    return question, overlap
+        if overlap >= _OVERLAP_LIMIT:
+            question = _ask(llm, _PROMPT_STRICT.format(text=row["text"], question=question))
+            overlap = _overlap(question, row["text"])
+        return question, overlap
+    except Exception as exc:  # noqa: BLE001 - 单条跳过，失败的条数会统计
+        print(f"跳过一条造题（{row.get('id')}）：{exc}", file=sys.stderr)
+        return "", 0
 
 
 def _write(path: Path, body: dict[str, Any]) -> None:
@@ -272,6 +295,14 @@ def generate(limit: int, seed: int, out: Path) -> int:
                 "overlap": overlap,
             }
         )
+    failed = len(picked) - len(items)
+    minimum = max(1, (limit + _MIN_ITEMS_RATIO - 1) // _MIN_ITEMS_RATIO)
+    if len(items) < minimum:
+        print(
+            f"造题失败：取样 {len(picked)} 条，只成功 {len(items)} 条（至少 {minimum} 条）",
+            file=sys.stderr,
+        )
+        return 1
     printed = Counter(item["overlap"] >= _OVERLAP_LIMIT for item in items)
     body = {
         "generated_at": _now(),
@@ -289,8 +320,8 @@ def generate(limit: int, seed: int, out: Path) -> int:
     }
     _write(out, body)
     print(
-        f"生成 {len(items)} 题，用时 {elapsed:.0f}s，抄原文超限 {printed.get(True, 0)} 条"
-        f"（阈值 {_OVERLAP_LIMIT} 字）"
+        f"生成 {len(items)} 题，用时 {elapsed:.0f}s，失败 {failed} 条，"
+        f"抄原文超限 {printed.get(True, 0)} 条（阈值 {_OVERLAP_LIMIT} 字）"
     )
     print(f"题面已写入 {out}")
     return 0
