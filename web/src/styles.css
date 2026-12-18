@@ -4847,16 +4847,9 @@ p.empty {
   .retention-preview-table td:nth-child(4) { display: none; }
 }
 
-/* 通用配置表（列由调用方决定，按「保留首尾列、隐藏中间列」处理）：
-   ≤1024 隐倒数第二列；≤720 隐掉除首列和末列外的所有中间列。 */
-@container (max-width: 1180px) {
-  .config-rows-table th:nth-last-child(2),
-  .config-rows-table td:nth-last-child(2) { display: none; }
-}
-@container (max-width: 820px) {
-  .config-rows-table th:nth-child(n + 2):nth-last-child(n + 2),
-  .config-rows-table td:nth-child(n + 2):nth-last-child(n + 2) { display: none; }
-}
+/* 通用配置表（列由调用方动态决定，每列都可能是关键信息）：
+   不隐藏任何列——窄屏交给 .table-wrap-new 的横向滚动兜底。
+   之前「隐藏中间列」会把名字/模型/接口地址等重要列藏掉，导致表格只剩首尾两列，已移除。 */
 
 @media (max-width: 768px) {
   .topbar {
