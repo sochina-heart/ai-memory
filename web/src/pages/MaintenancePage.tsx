@@ -508,7 +508,7 @@ export function MaintenancePage() {
         </div>
         {historyError ? <Banner tone="bad" text={historyError} /> : null}
         <div className="table-wrap-new">
-          <table className="models-table">
+          <table className="models-table maintenance-table">
             <thead>
               <tr>
                 <th>ID</th>

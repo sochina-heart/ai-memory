@@ -49,7 +49,7 @@ export function DictionaryPage() {
         <>
           <p className="form-note">{current.description || current.name}</p>
           <div className="table-wrap-new">
-            <table className="models-table">
+            <table className="models-table dictionary-table">
               <thead>
                 <tr>
                   <th>码值</th>

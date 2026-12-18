@@ -166,7 +166,7 @@ export function ReviewArchivePanel() {
       {error ? <Banner tone="bad" text={error} /> : null}
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <div className="table-wrap-new">
-        <table className="models-table">
+        <table className="models-table review-archive-table">
           <thead>
             <tr>
               <th>归档时间</th>

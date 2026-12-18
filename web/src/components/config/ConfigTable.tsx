@@ -52,7 +52,7 @@ export function ConfigTable({
   return (
     <>
       <div className="table-wrap-new">
-        <table className="models-table">
+        <table className="models-table config-rows-table">
           <thead>
             <tr>
               {columns.map((column) => (

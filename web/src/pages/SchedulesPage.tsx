@@ -290,7 +290,7 @@ export function SchedulesPage() {
           </div>
         </header>
         <div className="table-wrap-new">
-          <table className="models-table">
+          <table className="models-table schedules-table">
             <thead>
               <tr>
                 <th>任务</th>

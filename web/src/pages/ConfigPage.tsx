@@ -361,7 +361,7 @@ export function ConfigPage() {
 
       {view ? (
         <div className="table-wrap-new">
-          <table className="models-table">
+          <table className="models-table config-page-table">
             <thead>
               <tr>
                 <th>名称</th>

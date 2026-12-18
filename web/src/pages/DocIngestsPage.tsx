@@ -281,7 +281,7 @@ export function DocIngestsPage() {
         </div>
         {error ? <Banner tone="bad" text={error} /> : null}
         <div className="table-wrap-new">
-          <table className="models-table">
+          <table className="models-table doc-ingests-table">
             <thead>
               <tr>
                 <th>ID</th>
@@ -456,7 +456,7 @@ function DocIngestDetailDialog({
               <p className="empty">这次扫描没有条目。</p>
             ) : (
               <div className="table-wrap-new">
-                <table className="models-table">
+                <table className="models-table doc-chunks-table">
                   <thead>
                     <tr>
                       <th>路径</th>

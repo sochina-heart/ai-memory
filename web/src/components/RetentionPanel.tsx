@@ -257,7 +257,7 @@ export function RetentionPanel() {
             <p className="empty">还没有规则。没有规则时，定时任务只会处理孤立事实。</p>
           ) : (
             <div className="table-wrap-new">
-              <table className="models-table">
+              <table className="models-table retention-policy-table">
                 <thead>
                   <tr>
                     <th>项目</th>
@@ -304,7 +304,7 @@ export function RetentionPanel() {
                 <p className="empty">这一轮没有命中。</p>
               ) : (
                 <div className="table-wrap-new">
-                  <table className="models-table">
+                  <table className="models-table retention-preview-table">
                     <thead>
                       <tr>
                         <th>原因</th>

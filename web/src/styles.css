@@ -4672,6 +4672,189 @@ p.empty {
   white-space: nowrap;
 }
 
+/* 审核表：窄屏按重要性逐级收起次要列，宽屏全部显示。
+   列顺序：1 勾选 / 2 更新时间 / 3 来源 / 4 状态 / 5 正文 / 6 项目 / 7 用户 / 8 操作。
+   勾选、状态、正文、操作是审核所需，任何宽度都保留。 */
+@media (max-width: 1280px) {
+  .review-table th:nth-child(7),
+  .review-table td:nth-child(7) {
+    display: none;
+  }
+}
+@media (max-width: 1024px) {
+  .review-table th:nth-child(6),
+  .review-table td:nth-child(6) {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .review-table th:nth-child(2),
+  .review-table td:nth-child(2),
+  .review-table th:nth-child(3),
+  .review-table td:nth-child(3) {
+    display: none;
+  }
+}
+
+/* ===== 其余表格的响应式列收起 =====
+   统一断点 1280 / 1024 / 720：逐级隐藏次要列，操作列和主信息任意宽度保留。
+   每张表的列顺序写在各自注释里，改列时同步改这里的 nth-child。 */
+
+/* 记忆表：1 正文 / 2 类别 / 3 范围 / 4 状态 / 5 访问 / 6 最近访问 / 7 创建 / 8 更新 / 9 操作 */
+@media (max-width: 1280px) {
+  .memories th:nth-child(8),
+  .memories td:nth-child(8),
+  .memories th:nth-child(7),
+  .memories td:nth-child(7) { display: none; }
+}
+@media (max-width: 1024px) {
+  .memories th:nth-child(6),
+  .memories td:nth-child(6),
+  .memories th:nth-child(5),
+  .memories td:nth-child(5) { display: none; }
+}
+@media (max-width: 720px) {
+  .memories th:nth-child(3),
+  .memories td:nth-child(3),
+  .memories th:nth-child(2),
+  .memories td:nth-child(2) { display: none; }
+}
+
+/* 活动表：1 时间 / 2 工具 / 3 范围 / 4 处理 / 5 耗时 ms（无独立操作列） */
+@media (max-width: 1024px) {
+  .activity th:nth-child(5),
+  .activity td:nth-child(5) { display: none; }
+}
+@media (max-width: 720px) {
+  .activity th:nth-child(3),
+  .activity td:nth-child(3) { display: none; }
+}
+
+/* 配置总览：1 名称 / 2 当前配置 / 3 操作 */
+@media (max-width: 720px) {
+  .config-page-table th:nth-child(2),
+  .config-page-table td:nth-child(2) { display: none; }
+}
+
+/* 维护记录：1 ID / 2 开始时间 / 3 结果 / 4 触发 / 5 目标 / 6 归档文件 / 7 大小 / 8 记忆数 / 9 操作 */
+@media (max-width: 1280px) {
+  .maintenance-table th:nth-child(8),
+  .maintenance-table td:nth-child(8),
+  .maintenance-table th:nth-child(7),
+  .maintenance-table td:nth-child(7) { display: none; }
+}
+@media (max-width: 1024px) {
+  .maintenance-table th:nth-child(6),
+  .maintenance-table td:nth-child(6),
+  .maintenance-table th:nth-child(5),
+  .maintenance-table td:nth-child(5) { display: none; }
+}
+@media (max-width: 720px) {
+  .maintenance-table th:nth-child(1),
+  .maintenance-table td:nth-child(1),
+  .maintenance-table th:nth-child(4),
+  .maintenance-table td:nth-child(4) { display: none; }
+}
+
+/* 计划任务：1 任务 / 2 状态 / 3 节奏 / 4 下次 / 5 最近一次 / 6 操作 */
+@media (max-width: 1024px) {
+  .schedules-table th:nth-child(5),
+  .schedules-table td:nth-child(5) { display: none; }
+}
+@media (max-width: 720px) {
+  .schedules-table th:nth-child(4),
+  .schedules-table td:nth-child(4),
+  .schedules-table th:nth-child(3),
+  .schedules-table td:nth-child(3) { display: none; }
+}
+
+/* 审核归档：1 归档时间 / 2 来源 / 3 项目 / 4 用户 / 5 记忆 id / 6 原因 / 7 操作 */
+@media (max-width: 1280px) {
+  .review-archive-table th:nth-child(5),
+  .review-archive-table td:nth-child(5) { display: none; }
+}
+@media (max-width: 1024px) {
+  .review-archive-table th:nth-child(4),
+  .review-archive-table td:nth-child(4),
+  .review-archive-table th:nth-child(3),
+  .review-archive-table td:nth-child(3) { display: none; }
+}
+@media (max-width: 720px) {
+  .review-archive-table th:nth-child(2),
+  .review-archive-table td:nth-child(2) { display: none; }
+}
+
+/* 文档导入主表：1 ID / 2 开始时间 / 3 结果 / 4 耗时 / 5 策略 / 6 配置 / 7 目录 / 8 项目 / 9 文件 / 10 块动作 / 11 操作 */
+@media (max-width: 1280px) {
+  .doc-ingests-table th:nth-child(6),
+  .doc-ingests-table td:nth-child(6),
+  .doc-ingests-table th:nth-child(7),
+  .doc-ingests-table td:nth-child(7) { display: none; }
+}
+@media (max-width: 1024px) {
+  .doc-ingests-table th:nth-child(8),
+  .doc-ingests-table td:nth-child(8),
+  .doc-ingests-table th:nth-child(9),
+  .doc-ingests-table td:nth-child(9) { display: none; }
+}
+@media (max-width: 720px) {
+  .doc-ingests-table th:nth-child(1),
+  .doc-ingests-table td:nth-child(1),
+  .doc-ingests-table th:nth-child(5),
+  .doc-ingests-table td:nth-child(5),
+  .doc-ingests-table th:nth-child(10),
+  .doc-ingests-table td:nth-child(10) { display: none; }
+}
+
+/* 文档导入明细表：1 路径 / 2 键 / 3 动作 / 4 记忆 / 5 打码 / 6 错误（无独立操作列） */
+@media (max-width: 1024px) {
+  .doc-chunks-table th:nth-child(5),
+  .doc-chunks-table td:nth-child(5) { display: none; }
+}
+@media (max-width: 720px) {
+  .doc-chunks-table th:nth-child(2),
+  .doc-chunks-table td:nth-child(2),
+  .doc-chunks-table th:nth-child(6),
+  .doc-chunks-table td:nth-child(6) { display: none; }
+}
+
+/* 字典表：1 码值 / 2 显示名 / 3 排序 / 4 启用 / 5 操作 */
+@media (max-width: 720px) {
+  .dictionary-table th:nth-child(3),
+  .dictionary-table td:nth-child(3) { display: none; }
+}
+
+/* 留存规则表：1 项目 / 2 用户 / 3 类别 / 4 天数 / 5 操作 */
+@media (max-width: 1024px) {
+  .retention-policy-table th:nth-child(2),
+  .retention-policy-table td:nth-child(2) { display: none; }
+}
+@media (max-width: 720px) {
+  .retention-policy-table th:nth-child(3),
+  .retention-policy-table td:nth-child(3) { display: none; }
+}
+
+/* 留存预览表：1 原因 / 2 正文 / 3 类别 / 4 天数 / 5 处理 */
+@media (max-width: 1024px) {
+  .retention-preview-table th:nth-child(3),
+  .retention-preview-table td:nth-child(3) { display: none; }
+}
+@media (max-width: 720px) {
+  .retention-preview-table th:nth-child(4),
+  .retention-preview-table td:nth-child(4) { display: none; }
+}
+
+/* 通用配置表（列由调用方决定，按「保留首尾列、隐藏中间列」处理）：
+   ≤1024 隐倒数第二列；≤720 隐掉除首列和末列外的所有中间列。 */
+@media (max-width: 1024px) {
+  .config-rows-table th:nth-last-child(2),
+  .config-rows-table td:nth-last-child(2) { display: none; }
+}
+@media (max-width: 720px) {
+  .config-rows-table th:nth-child(n + 2):nth-last-child(n + 2),
+  .config-rows-table td:nth-child(n + 2):nth-last-child(n + 2) { display: none; }
+}
+
 @media (max-width: 768px) {
   .topbar {
     height: 56px;
