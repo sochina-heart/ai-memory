@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# ai-memory 后端部署脚本（部署目标：正式环境）
+# ai-memory 后端部署脚本（部署目标：NAS 正式环境）
 # 远端备份 → 上传 app 代码 → 重启 ai-memory-mcp.service → 验证
 # 默认不跑测试，直接部署；需要本地测试时显式加 --with-test。
 # 用法：scripts/deploy-backend.sh [--with-test] [--skip-backup]
-# 环境变量：DEPLOY_HOST DEPLOY_USER（必填）；DEPLOY_PORT REMOTE_ROOT SSH_KEY API_BASE SERVICE
+# 环境变量（均有默认值，可覆盖）：DEPLOY_HOST DEPLOY_PORT DEPLOY_USER REMOTE_ROOT SSH_KEY API_BASE SERVICE
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/app"
 
-DEPLOY_HOST="${DEPLOY_HOST:-}"
-DEPLOY_PORT="${DEPLOY_PORT:-22}"
-DEPLOY_USER="${DEPLOY_USER:-}"
-REMOTE_ROOT="${REMOTE_ROOT:-/opt/ai-memory}"
+DEPLOY_HOST="${DEPLOY_HOST:-10.147.17.23}"
+DEPLOY_PORT="${DEPLOY_PORT:-53201}"
+DEPLOY_USER="${DEPLOY_USER:-18574262289}"
+REMOTE_ROOT="${REMOTE_ROOT:-/tmp/zfsv3/sata11/18574262289/data/document/ai-memory}"
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
 API_BASE="${API_BASE:-https://127.0.0.1:8765}"
 SERVICE="${SERVICE:-ai-memory-mcp.service}"
