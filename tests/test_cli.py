@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import ssl
 import stat
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -117,6 +119,69 @@ def test_load_config_env_overrides_and_pin_normalised():
     assert cfg["token"] == "tok"
     assert cfg["pin_sha256"] == "ABCDEF"
     assert cfg["url"].endswith("/mcp")
+
+
+# --------------------------------------------------------------------------- TLS
+
+
+def _self_signed_pem(path: Path) -> Path:
+    """写一张最小自签证书，够 create_default_context(cafile=...) 用。"""
+    try:
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.x509.oid import NameOID
+    except ModuleNotFoundError:  # pragma: no cover - 依赖缺失时才跳过
+        pytest.skip("cryptography 不可用，跳过 CA 文件存在的用例")
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ai-memory-cli-test")])
+    now = datetime.now(UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    return path
+
+
+def _https_client(*, ca: str, pin: str):
+    return cli.Client({"url": "https://memory.test:8765/mcp", "ca": ca, "pin_sha256": pin})
+
+
+def test_context_refuses_https_without_ca_or_pin(tmp_path):
+    client = _https_client(ca=str(tmp_path / "missing-ca.pem"), pin="")
+    with pytest.raises(cli.TransportError) as excinfo:
+        client._context()
+    assert "pin" in str(excinfo.value)
+
+
+def test_context_accepts_https_without_ca_when_pin_is_set(tmp_path):
+    client = _https_client(ca=str(tmp_path / "missing-ca.pem"), pin="A" * 64)
+    context = client._context()
+    assert isinstance(context, ssl.SSLContext)
+    # 只认指纹：链校验必须关掉，且不连网。
+    assert context.verify_mode == ssl.CERT_NONE
+
+
+def test_context_uses_a_real_ca_file_without_pinning(tmp_path):
+    ca = _self_signed_pem(tmp_path / "ca.pem")
+    client = _https_client(ca=str(ca), pin="")
+    context = client._context()
+    assert isinstance(context, ssl.SSLContext)
+    assert context.verify_mode == ssl.CERT_REQUIRED
+
+
+def test_context_returns_none_for_http_even_without_pin(tmp_path):
+    client = cli.Client({"url": "http://memory.test:8765/mcp", "ca": "", "pin_sha256": ""})
+    assert client._context() is None
 
 
 def _boom(message):

@@ -12,6 +12,9 @@ from app.backup import (
     BackupError,
     BackupSettings,
     _sha256_hex,
+    _xml_parts,
+    _xml_root,
+    _xml_texts,
     apply_scheme,
     archive_memories,
     archive_name,
@@ -948,3 +951,58 @@ def test_backup_history_write_failure_does_not_raise(tmp_path: Path) -> None:
         error="boom",
     )
     assert written is None
+
+
+def test_remote_xml_still_parses_a_normal_list_parts_response() -> None:
+    payload = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b"<ListPartsResult><Bucket>mem</Bucket><Key>a.tar.gz</Key>"
+        b"<Part><PartNumber>2</PartNumber><ETag>&quot;etag-two&quot;</ETag></Part>"
+        b"<Part><PartNumber>1</PartNumber><ETag>&quot;etag-one&quot;</ETag></Part>"
+        b"</ListPartsResult>"
+    )
+    assert _xml_parts(payload) == {2: '"etag-two"', 1: '"etag-one"'}
+    assert _xml_texts(payload, "Key") == ["a.tar.gz"]
+
+
+def test_remote_xml_reads_a_list_bucket_result() -> None:
+    payload = (
+        b"<ListBucketResult><Contents><Key>ai-memory/a.tar.gz</Key></Contents>"
+        b"<Contents><Key>ai-memory/b.tar.gz</Key></Contents>"
+        b"<IsTruncated>false</IsTruncated></ListBucketResult>"
+    )
+    assert _xml_texts(payload, "Key") == ["ai-memory/a.tar.gz", "ai-memory/b.tar.gz"]
+    assert _xml_texts(payload, "IsTruncated") == ["false"]
+
+
+def test_remote_xml_malformed_document_raises_backup_error() -> None:
+    with pytest.raises(BackupError) as excinfo:
+        _xml_root(b"<ListPartsResult><Part>")
+    assert str(excinfo.value) == "remote storage returned invalid XML"
+
+
+def test_remote_xml_internal_entity_raises_backup_error() -> None:
+    payload = (
+        b'<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">]><lolz>&lol;</lolz>'
+    )
+    with pytest.raises(BackupError) as excinfo:
+        _xml_root(payload)
+    assert str(excinfo.value) == "remote storage returned invalid XML"
+    # The same refusal must reach the helpers that call it.
+    with pytest.raises(BackupError):
+        _xml_texts(payload, "lolz")
+    with pytest.raises(BackupError):
+        _xml_parts(payload)
+
+
+def test_remote_xml_billion_laughs_raises_backup_error() -> None:
+    payload = (
+        b'<?xml version="1.0"?><!DOCTYPE lolz ['
+        b'<!ENTITY lol "lol">'
+        b'<!ENTITY lol2 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">'
+        b'<!ENTITY lol3 "&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;">'
+        b"]><lolz>&lol3;</lolz>"
+    )
+    with pytest.raises(BackupError) as excinfo:
+        _xml_root(payload)
+    assert str(excinfo.value) == "remote storage returned invalid XML"
