@@ -3173,6 +3173,15 @@ p.empty {
 .config-rows-table th:last-child,
 .config-rows-table td:last-child { width: 320px; }
 
+/* 「设为默认」是按钮，不能跟长文本一起被裁成省略号。 */
+.config-rows-table th.default-col,
+.config-rows-table td.default-col {
+  width: 112px;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
 .models-table .url-col {
   width: 240px;
   max-width: 240px;
@@ -4135,6 +4144,25 @@ label.switch .switch-state {
 
 .eval-toolbar {
   margin: 12px 0 16px;
+}
+
+.eval-record-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.eval-record-table th,
+.eval-record-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.eval-record-table td.mono {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 12px;
 }
 
 .schedule-history {

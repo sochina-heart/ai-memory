@@ -2,15 +2,20 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   errorText,
   isAbort,
+  loadEvalQuestions,
   loadEvalRecall,
+  loadEvalRuns,
   saveEvalRecall,
   startEvalRecall,
+  type EvalQuestionRecord,
   type EvalRecallView,
+  type EvalRunRecord,
   type ScheduleRun,
 } from '../api.ts'
 import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Card } from '../components/ui/Card.tsx'
+import { Modal } from '../components/ui/Modal.tsx'
 import { Tag } from '../components/ui/Tag.tsx'
 import { useSession } from '../session.tsx'
 
@@ -56,6 +61,10 @@ export function EvalRecallPage() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [drawer, setDrawer] = useState<'questions' | 'runs' | null>(null)
+  const [questionRows, setQuestionRows] = useState<EvalQuestionRecord[]>([])
+  const [runRows, setRunRows] = useState<EvalRunRecord[]>([])
+  const [recordError, setRecordError] = useState<string | null>(null)
   const dirty = useRef(false)
 
   const apply = useCallback((next: EvalRecallView, syncForm: boolean) => {
@@ -130,6 +139,21 @@ export function EvalRecallPage() {
     }
   }
 
+  function openRecords(kind: 'questions' | 'runs') {
+    setDrawer(kind)
+    setRecordError(null)
+    const done = (reason: unknown) => setRecordError(errorText(reason))
+    if (kind === 'questions') {
+      loadEvalQuestions(token)
+        .then((payload) => setQuestionRows(payload.records))
+        .catch(done)
+      return
+    }
+    loadEvalRuns(token)
+      .then((payload) => setRunRows(payload.records))
+      .catch(done)
+  }
+
   async function onStart(action: 'run' | 'generate') {
     setBusy(true)
     try {
@@ -162,7 +186,7 @@ export function EvalRecallPage() {
         </header>
         <p className="muted-hint">
           定时只重跑已经造好的题面，不调对话模型。打开后，到了间隔就跑；还没有跑过时，打开即算到点。造题用模型页勾选的「测评造题」，没有勾选就用默认语言模型。题面留在服务器的
-          data/eval-questions.json，不进仓库。
+          data/eval-questions.json，不进仓库。每次造题另存 data/questions/编号.json，路径记在库里。
         </p>
         <div className="schedule-switch eval-toolbar">
           <label className="switch">
@@ -221,8 +245,14 @@ export function EvalRecallPage() {
             <Button disabled={busy || !view || running} onClick={() => void onStart('generate')}>
               造题
             </Button>
+            <Button disabled={!view} onClick={() => openRecords('questions')}>
+              造题记录
+            </Button>
             <Button disabled={busy || !view || running || !ready} onClick={() => void onStart('run')}>
               立即测评
+            </Button>
+            <Button disabled={!view} onClick={() => openRecords('runs')}>
+              评测记录
             </Button>
           </div>
         </form>
@@ -271,6 +301,79 @@ export function EvalRecallPage() {
         </header>
         <History runs={view?.history ?? []} />
       </section>
+
+      {drawer ? (
+        <Modal wide title={drawer === 'questions' ? '造题记录' : '评测记录'} onClose={() => setDrawer(null)}>
+          <div className="dialog-body">
+          {recordError ? <Banner tone="bad" text={recordError} /> : null}
+          {drawer === 'questions' ? (
+            questionRows.length === 0 ? (
+              <p className="empty">还没有造题记录。</p>
+            ) : (
+              <div className="table-wrap-new">
+                <table className="eval-record-table">
+                  <thead>
+                    <tr>
+                      <th>编号</th>
+                      <th>时间</th>
+                      <th>题数</th>
+                      <th>模型</th>
+                      <th>超限</th>
+                      <th>文件</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {questionRows.map((row) => (
+                      <tr key={row.id}>
+                        <td>{row.id}</td>
+                        <td>{stampText(row.created_at)}</td>
+                        <td>{row.count}</td>
+                        <td>{row.llm_profile ? `${row.llm_profile}（${row.llm_model || '—'}）` : row.llm_model || '—'}</td>
+                        <td>{row.overlap_violations}</td>
+                        <td className="mono">{row.path}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : runRows.length === 0 ? (
+            <p className="empty">还没有评测记录。</p>
+          ) : (
+            <div className="table-wrap-new">
+              <table className="eval-record-table">
+                <thead>
+                  <tr>
+                    <th>编号</th>
+                    <th>时间</th>
+                    <th>题面</th>
+                    <th>recall@5</th>
+                    <th>top1</th>
+                    <th>未命中</th>
+                    <th>p99</th>
+                    <th>文件</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {runRows.map((row) => (
+                    <tr key={row.id}>
+                      <td>{row.id}</td>
+                      <td>{stampText(row.created_at)}</td>
+                      <td>{row.question_set_id ?? '—'}</td>
+                      <td>{score(row.recall_at_5 ?? undefined)}</td>
+                      <td>{score(row.top1 ?? undefined)}</td>
+                      <td>{whole(row.misses ?? undefined)}</td>
+                      <td>{row.p99_ms == null ? '—' : `${whole(row.p99_ms)} ms`}</td>
+                      <td className="mono">{row.path}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          </div>
+        </Modal>
+      ) : null}
     </div>
   )
 }

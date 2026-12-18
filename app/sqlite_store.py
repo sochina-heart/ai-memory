@@ -116,6 +116,41 @@ def connect(path: str) -> sqlite3.Connection:
         ON schedule_run (job, id)
         """
     )
+    # One row per question-generation. The questions themselves live in a file
+    # named after this id; the row only keeps the path and the list columns.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS eval_question_set (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            path TEXT NOT NULL,
+            count INTEGER NOT NULL,
+            llm_model TEXT NOT NULL DEFAULT '',
+            llm_profile TEXT NOT NULL DEFAULT '',
+            overlap_violations INTEGER NOT NULL DEFAULT 0,
+            collection TEXT NOT NULL DEFAULT '',
+            points INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS eval_recall_run (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            path TEXT NOT NULL,
+            question_set_id INTEGER,
+            recall_at_5 REAL,
+            top1 REAL,
+            misses INTEGER,
+            queries INTEGER,
+            median_ms REAL,
+            p99_ms REAL,
+            abstain_empty INTEGER,
+            abstain_queries INTEGER
+        )
+        """
+    )
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS dict_type (

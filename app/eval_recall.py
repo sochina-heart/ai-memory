@@ -218,6 +218,9 @@ def _run_generate() -> None:
         _finish(False, "造题失败，详见日志", None, arm=False)
         return
     overlap = view.get("overlap_violations") or 0
+    from app import eval_archive
+
+    eval_archive.archive_questions()
     _finish(
         True,
         f"造题 {view.get('count') or 0} 条 · 抄原文超限 {overlap}",
@@ -237,6 +240,9 @@ def _run_score() -> None:
         for key in ("recall_at_5", "top1", "misses", "queries", "p99_ms")
         if key in report
     }
+    from app import eval_archive
+
+    eval_archive.archive_run()
     _finish(True, _score_text(report), stats, arm=True)
 
 

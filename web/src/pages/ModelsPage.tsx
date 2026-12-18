@@ -412,7 +412,7 @@ export function ModelsPage() {
             { key: 'model', label: '模型' },
             { key: 'base_url', label: '接口地址', className: 'url-col' },
             { key: 'dims', label: '维度' },
-            { key: 'default', label: '默认' },
+            { key: 'default', label: '默认', className: 'default-col' },
             { key: 'eval', label: '测评造题' },
             { key: 'actions', label: '操作', align: 'right' },
           ]}

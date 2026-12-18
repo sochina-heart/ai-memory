@@ -374,6 +374,8 @@ def methods_for(path: str) -> str | None:
         return _POST
     if path == "/dashboard/eval-recall":
         return "GET, POST, OPTIONS"
+    if path in {"/dashboard/eval-recall/questions", "/dashboard/eval-recall/runs"}:
+        return _GET
     if path == "/dashboard/tokens":
         return "GET, POST, OPTIONS"
     if path in {"/dashboard/tokens/rotate", "/dashboard/tokens/revoke"}:
@@ -463,6 +465,10 @@ def handle(
         if _method == "POST":
             return _eval_recall_post(body or {})
         return _eval_recall_read()
+    if path == "/dashboard/eval-recall/questions":
+        return _eval_question_sets()
+    if path == "/dashboard/eval-recall/runs":
+        return _eval_runs()
     if path == "/dashboard/graph":
         return _graph(query)
     if path == "/dashboard/graph/view":
@@ -1229,6 +1235,18 @@ def _eval_recall_payload() -> dict[str, Any]:
 
 def _eval_recall_read() -> tuple[int, dict[str, Any]]:
     return 200, _eval_recall_payload()
+
+
+def _eval_question_sets() -> tuple[int, dict[str, Any]]:
+    from app import eval_archive
+
+    return 200, {"ok": True, "records": eval_archive.question_sets()}
+
+
+def _eval_runs() -> tuple[int, dict[str, Any]]:
+    from app import eval_archive
+
+    return 200, {"ok": True, "records": eval_archive.runs()}
 
 
 def _eval_recall_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:

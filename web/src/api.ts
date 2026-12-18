@@ -842,6 +842,41 @@ export function startEvalRecall(action: 'run' | 'generate', token: string): Prom
   )
 }
 
+export type EvalQuestionRecord = {
+  id: number
+  created_at: string
+  path: string
+  count: number
+  llm_model: string
+  llm_profile: string
+  overlap_violations: number
+  collection: string
+  points: number
+}
+
+export type EvalRunRecord = {
+  id: number
+  created_at: string
+  path: string
+  question_set_id: number | null
+  recall_at_5: number | null
+  top1: number | null
+  misses: number | null
+  queries: number | null
+  median_ms: number | null
+  p99_ms: number | null
+  abstain_empty: number | null
+  abstain_queries: number | null
+}
+
+export function loadEvalQuestions(token: string): Promise<{ ok: boolean; records: EvalQuestionRecord[] }> {
+  return expectOk(send('/dashboard/eval-recall/questions', { token, timeoutMs: 20_000 }))
+}
+
+export function loadEvalRuns(token: string): Promise<{ ok: boolean; records: EvalRunRecord[] }> {
+  return expectOk(send('/dashboard/eval-recall/runs', { token, timeoutMs: 20_000 }))
+}
+
 export type ParserLastRun = {
   id: number
   status: string
