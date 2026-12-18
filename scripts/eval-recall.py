@@ -144,6 +144,7 @@ def _scroll_all() -> list[dict[str, Any]]:
                     "category": payload.get("category"),
                     "project": payload.get("project"),
                     "scope": "global" if payload.get("user_id") == "global" else "project",
+                    "payload": payload,
                 }
             )
         if offset is None:
@@ -151,12 +152,26 @@ def _scroll_all() -> list[dict[str, Any]]:
     return rows
 
 
+def _searchable(row: dict[str, Any]) -> bool:
+    """Same gate as memory_search. Staged, hidden, cold, and private facts stay out."""
+    payload = row.get("payload")
+    if not isinstance(payload, dict):
+        payload = row
+    return not rt._skip_for_retrieval(payload, memory_id=str(row.get("id") or ""))
+
+
 def _candidates(rows: list[dict[str, Any]]) -> dict[str | None, list[dict[str, Any]]]:
-    """Usable rows grouped by project label; `None` is the global scope."""
+    """Usable rows grouped by project label; `None` is the global scope.
+
+    Length and exact-text dedupe stay here. Visibility matches memory_search,
+    so a staged, hidden, cold, or private fact is not sampled.
+    """
     groups: dict[str | None, list[dict[str, Any]]] = defaultdict(list)
     seen: set[str] = set()
     for row in rows:
         if row["kind"] != "fact":
+            continue
+        if not _searchable(row):
             continue
         if not _MIN_CHARS <= len(row["text"]) <= _MAX_CHARS:
             continue
@@ -199,20 +214,33 @@ def _overlap(question: str, text: str) -> int:
     return 0
 
 
+def _retryable_status(exc: BaseException) -> int | None:
+    """429/5xx worth another try. httpx stores the code on the response."""
+    for source in (exc, getattr(exc, "response", None)):
+        status = getattr(source, "status_code", None)
+        if isinstance(status, int) and (status == 429 or status >= 500):
+            return status
+    return None
+
+
 def _ask(llm: Any, prompt: str) -> str:
     """单条造题：429/5xx 重试，其它错误（配置错、解析错）直接抛出。"""
     for attempt in range(_ASK_ATTEMPTS):
         try:
             answer = llm.generate_response([{"role": "user", "content": prompt}])
-            return (answer or "").strip().strip('"“”').splitlines()[0].strip()
+            lines = (answer or "").strip().strip('"“”').splitlines()
+            return lines[0].strip() if lines else ""
         except Exception as exc:  # noqa: BLE001 - 限流要重试，配置错误要立刻暴露
-            status = getattr(exc, "status_code", None)
-            if not (status == 429 or (isinstance(status, int) and status >= 500)):
+            status = _retryable_status(exc)
+            if status is None:
                 raise
             if attempt + 1 >= _ASK_ATTEMPTS:
                 raise
             delay = _ASK_BACKOFF * (attempt + 1) + random.uniform(0, 0.5)
-            print(f"模型限流（{status}），{delay:.1f}s 后重试 ({attempt + 1}/{_ASK_ATTEMPTS})", file=sys.stderr)
+            print(
+                f"模型限流（{status}），{delay:.1f}s 后重试 ({attempt + 1}/{_ASK_ATTEMPTS})",
+                file=sys.stderr,
+            )
             time.sleep(delay)
     return ""
 
