@@ -33,7 +33,7 @@ memory_brief（开场）
 | `memory_get` | 按 id 取一条，过期、已被取代和冷藏的也返回，并带 `active`；有版本链时给 `version_prev` / `version_next` |
 | `memory_history` | 沿 `supersedes` / `superseded_by` 展开版本链（最旧→最新），含已失效条目 |
 | `memory_reflect` | 仅失败或意外时收尾调用。Evaluator + Self-Reflection，写入 `__self_evo__` 教训；可传 `cited_ids` 做引用计数。日常沉淀用 `memory_add`，不要每任务都 reflect |
-| `memory_feedback` | 标记一条记忆是 `wrong` 还是 `useful`。`wrong` 增加 `reject_count`，之后排序下降；`useful` 增加 `cite_count`。记忆仍保留，不删除、不隐藏。项目范围和检索一样，能标到本项目和 global |
+| `memory_feedback` | 标记一条记忆是 `wrong` 还是 `useful`。`wrong` 增加 `reject_count`，之后排序下降；`useful` 增加 `cite_count`。记忆仍保留，不删除、不隐藏。项目范围和检索一样，能标到本项目和 global。检索之后标 `wrong` 时带上当时的 `query`，这条问句会另存成回归题；不带 `query` 仍记下反馈，不拿记忆正文编题 |
 | `memory_update` | 改正文、类别或到期日。类别可以单独改。改了仍会蒸馏的经历正文时，清掉整理标记并重新入队。正文里已经带着 `[REDACTED:…]` 时，传 `secret_ref` 可以把指针补上，用来修旧条目 |
 | `memory_delete` | 删一条记忆 |
 | `memory_delete_scope` | 删除一个项目下的全部记忆，包括核心槽。空项目会解析成 global，这个工具拒绝删除 global。不清理嵌入缓存和备份归档 |
@@ -54,7 +54,7 @@ memory_brief（开场）
 | `memory_backup_drill` | 把归档和当前集合比出缺的 id 和正文不同的 id。不写回 |
 | `memory_audit_list` | 按 memory id 看修改记录：时间、机器、客户端（`mcp` 或 `dashboard`）、工具、动作。不存正文 |
 | `memory_import` | 把 `data/exports/` 里的 `memory_export` 文件导回当前集合。先批量重算向量，再在写锁里 upsert；锁忙返回 busy。集合不存在会自动建。gzip 压缩后或展开后超过 32 MiB 会拒绝 |
-| `memory_health` | 健康检查，含混合索引状态、`rrf_k`（权重和拒答门槛没有单独字段）、`neo4j` 是否启用（投影退役后恒为 false，属正常）、`graphiti_queue`、备份目标与上次成功时间 |
+| `memory_health` | 健康检查，含混合索引状态、`rrf_k`（权重和拒答门槛没有单独字段）、`neo4j` 是否启用（投影退役后恒为 false，属正常）、`graphiti_queue`、备份目标与上次成功时间。定时任务页的「服务健康检查」按 `AI_MEMORY_HEALTH_CHECK_INTERVAL`（默认 3600 秒，范围 60–31622400）周期执行，也能点「立即运行」；进程启动后首轮先计时；`GET /dashboard/health-check` 读最近一次结果和历史，`POST /dashboard/health-check` 带 `{"action":"run"}` 立即执行并返回结果 |
 | `memory_import_transcripts` | 把本机上的 Claude Code / Codex transcript（`.jsonl`，也接受 `.json` / `.txt`，或一个目录）读成对话文本，交给 `memory_absorb` 抽 `kind=fact`。原始对话不入库。`provenance_writer` 是 `import`，这一次写入按低信誉进 staging。`dry_run=true` 只返回将要写的条数，不调用 `memory_add`。单文件沿用 absorb 的末尾 20000 字。一个文件失败不影响其余。一次最多 100 个文件 |
 | `memory_absorb` | 从一段刚结束的会话文本里抽 3–6 条可复用事实，直接以 `kind=fact` 写入，原始对话不落库。和后台 distill 的区别是不需要先存 episode。`provenance_writer` 默认 `hook`（内置低信誉，进 staging）；历史导入传 `import`，只在这一次调用里并进低信誉名单。`dry_run=true` 只返回条数。短于 120 字直接跳过 |
 | `memory_ingest_documents` | 按选中的 `parser` 档案扫描 `doc_dir`，把 `source=document` 的记忆对齐到文件现状。`project` 语法同 `memory_add`，不传就是 global。扫描记录只列路径、key 和动作（新增/更新/删除），不含分块正文。**当前没有 `parser` 档案，`doc_dir` 未配，调用会扫不到东西**（见 operations.md） |
@@ -129,6 +129,8 @@ distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决
 
 `memory_review_list` 列出审核行并附上最多 160 字的摘录。`memory_review_decide` 采纳或拒绝一条或一批：采纳走 `useful` 并清 staging，拒绝走 `wrong`，不删点。CLI 的 `ai-memory review` 调这两个工具；`ai-memory archive` 和 PreCompact hook 调 `memory_absorb`（`provenance_writer=hook`）。服务端不读取客户端的 token 预算。
 
+存量近重在审核页的「可合并」。写入时已经按 `AI_MEMORY_DEDUPE_COSINE`（默认 0.92）拦过同 scope 近邻；这一页处理的是当时没对上的旧点，包括核心槽、日终摘要和蒸馏事实之间的近似句。`扫描存量` 只读向量、在 `data/dedupe/` 写报告，不改记忆，也不进候选表。看过报告后再 `写入候选表`。合并把没选中的那条标上 `invalid_at`，不删点。核心槽和受保护记忆不能被合并掉；建议保留会优先留这两类。驳回只关掉这一对。同一套动作也可以跑 `python scripts/dedupe_backfill.py`：默认 dry-run 扫完整库（上限 20000 条），`--write` 才写入候选，`--merge` / `--dismiss` 仍要人指定。对正式库执行前要单独确认。
+
 队列收谁由「审核范围」决定，对应 `AI_MEMORY_REVIEW_SCOPE`，默认 `low_trust`：只有写入时被 `staging` 拦下的产物，以及写入者在低信誉名单里的产物才排队等人工，其余产物写入后直接进检索。想看全量排队就改成 `all`，行为和 2026-12-13 之前一样。日终摘要两种口径都排队，因为它本来就不进默认检索。待审超过「审核过期小时」（`AI_MEMORY_REVIEW_TTL_HOURS`，默认 24，填 `0` 关掉）会被后台扫进归档表，审核页的「已归档」标签页能看到它们：恢复把这条放回待审并重新计时，删除只删归档记录。过期归档不等于采纳——行离开队列后门禁不再拦它，但低信任写入的 `staging` 还在，检索里依旧看不见。
 
 同一 scope、同一 category 的未隐藏蒸馏事实达到 5 条后，会多写一张主题卡：`source=topic_card`，`kind=fact`，正文是一句结论，`evidence_ids` 指向原文（最多 20 条，新的在前）。原文不删，不写 `supersedes`，也不写 `invalid_at`。卡片不是 `daily_summary`，所以默认检索能返回它；search、brief、list 和 `memory_get` 都带 `evidence_ids`。brief 不会把它折进同类别的事实。文档块、核心槽、命令、已隐藏、staging、private 的点不计入那 5 条。结论为 `NONE`、不止一句、或筛密没通过时不写卡。证据 id 集合没变时不再调模型。这张卡不进审核队列，也不写进图。`memory_search` 和 `memory_add` 的返回路径不调这个模型。库还小时实际很少触发。
@@ -149,7 +151,7 @@ distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决
 - **关键词通道**：同进程扩展 `ai_memory_retrieval` 里的 BM25，按 scope 懒加载，内存里最多 32 个 scope。CJK 相邻双字，ASCII 标识符整串保留并按 `.-/:` 再切。倒排表留在扩展里。写入、回热、冷藏用 `with_upsert` / `with_remove` 增量更新，相同 tokens 返回同一对象，不整 scope 重分词。未知归属的更新不会清掉其他 scope 已建好的索引。
 - 融合：加权 RRF（k=10）。hybrid 在 dense 和 BM25 之后加实体路：查询 token 加上这两路的前若干 id 当种子，图上最多 2 跳，候选最多 8 个记忆 id，分数是 `weight / (k + rank + 1)`，三路都命中就相加，`sources` 多一个 `entity`。权重默认 dense 1.0、BM25 0.4、实体 0.1（`AI_MEMORY_RRF_W_DENSE` / `AI_MEMORY_RRF_W_BM25` / `AI_MEMORY_RRF_W_ENTITY`），BM25 降到 0 等于关掉关键词通道。k 是平滑常数，不是取条数；池深看 `AI_MEMORY_HYBRID_POOL`（200）和 `AI_MEMORY_HYBRID_MAX_POOL`（256）。种子 id 不占这 8 个名额。过期、被取代、冷藏、私密和 staging 的点即使用图返回了也不进结果。图未启用或这次读取失败时第三路为空，已有 dense/BM25 结果不变；响应还没有别的 `note` 时写 `graph_unavailable`。图正常但没有邻居时不写这个 `note`，也不覆盖 `dense_unavailable`、`bm25_no_match`、`category_no_match`。没有 token 也没有种子时不打图。semantic / keyword 不走这一路。带 `category` 时，先按类别丢掉候选再排名，避免别的类别占掉名额。
 - 过期（`expiration_date`）、已取代（`superseded_by` / `invalid_at`）和冷藏（`storage_tier=cold`）的点默认不进 BM25，也不出现在 search / brief / list。传了 `as_of` 时，关键词索引用当时仍有效的点临时建一份，不改常驻索引。
-- 拒答：返回的那一页里最高**原始**余弦（重排覆盖 `score` 之前快照）低于 `AI_MEMORY_ABSTAIN_COSINE_MIN`（默认 0.55）时，整页返回空，`note: no_relevant_match`，不再附带 `related`。命中归一化后的原词时豁免；dense 不可用不算相关性证据。`0` 关闭。阈值绑定 `text-embedding-v4`，换嵌入模型要重测。
+- 拒答：返回的那一页里最高**原始**余弦（重排覆盖 `score` 之前快照）低于 `AI_MEMORY_ABSTAIN_COSINE_MIN`（默认 0.55）时，整页返回空，`note: no_relevant_match`，不再附带 `related`。命中归一化后的原词时豁免；dense 不可用不算相关性证据。`0` 关闭。阈值按旧嵌入 `text-embedding-v4` 校准；现网嵌入已换 `qwen3-embedding-0.6b`（1024 维），换模型必须重测。
 - BM25 无命中时回退纯语义，返回 `note: bm25_no_match`。类别过滤后为空则是 `category_no_match`。
 - 混合检索在服务里做，不依赖 Qdrant 的稀疏向量槽。
 
@@ -169,7 +171,7 @@ distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决
 
 brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有对应项，所以不写 `reason`。`core` 写 `core_pinned`。交互式调用时 `limit` 不要超过 10；search 的硬上限仍是 20，brief 仍是 30。`docs/design/performance.md` 里 limit 12 以内耗时基本持平，20 会到约 62ms。
 
-召回测评在「系统设置 → 召回测评」。默认定时关闭。打开后只重跑已经落在 `data/eval-questions.json` 的题面，算 recall@5 和 top1，不调对话模型。造题是同一页的手动按钮。题面由记忆正文反推，只留在服务器的 `data/`，不进仓库。没有题面时定时跑会记一笔「还没有题面」，然后等到下一个间隔。每次成功的造题和跑分另存一份题面 / 报告到 `data/questions/<编号>.json`、`data/reports/<编号>.json`，页面「造题记录」「评测记录」可查看历次编号、时间和文件；失败的不归档。
+召回测评在「系统设置 → 召回测评」。默认定时关闭。打开后只重跑已经落在 `data/eval-questions.json` 的题面，算 recall@5 和 top1，不调对话模型。造题是同一页的手动按钮。题面由记忆正文反推，只留在服务器的 `data/`，不进仓库。没有题面时定时跑会记一笔「还没有题面」，然后等到下一个间隔。每次成功的造题和跑分另存一份题面 / 报告到 `data/questions/<编号>.json`、`data/reports/<编号>.json`，页面「造题记录」「评测记录」可查看历次编号、时间和文件；失败的不归档。同一套题跑过两次以后，页面画出 recall@5 和 top1 的走势；换题之后从新的一套重新计。检索页把一条命中标成不对时，会带上当前问句，另存成回归题。这些题不写进冻结题面，跑分结果单独显示，页面不展示问句正文。负反馈回归也可在「定时任务 → 负反馈回归」按 `AI_MEMORY_EVAL_FEEDBACK_INTERVAL`（默认 3600 秒，进程启动后首轮先计时）独立定时或立即运行；`GET /dashboard/eval-feedback` 读结果，`POST /dashboard/eval-feedback` 带 `{"action":"run"}` 立即执行。召回测评的 `GET /dashboard/eval-recall` 返回最近报告与运行记录，`GET /dashboard/eval-recall/runs` 返回历次归档摘要，`GET /dashboard/eval-recall/questions` 返回题面归档元数据。记忆列表和演化时间线里标不对时没有问句，不编回归题。
 
 `GET /metrics` 用 Prometheus 文本给出检索耗时、拒答次数、队列深度、备份失败和图库熔断。设了访问令牌就要带 Bearer。告警 webhook 在「系统设置 → 应用配置」里改，抓取方式见 [operations.md](../operations/operations.md)。
 
@@ -187,7 +189,7 @@ brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有�
 
 ## Neo4j
 
-Qdrant 继续存正文、向量和检索。**Neo4j 投影库已于 2026-12-12 退役**：`graph_store` 的投影策略 `selected()` 恒假，写入不再投影 scope、取代边、`RELATES` 和 `CITES`，`secret_store` 的 `neo4j` 种类也不再导出 `AI_MEMORY_NEO4J_*`。图只走 `AI_MEMORY_GRAPHITI_URI` 指向的 Graphiti。`memory_search` 仍会读实体关系和引用边。同一次 hybrid 只做一次边搜索（`num_results=8`）：最多 8 个不在稠密检索和 BM25 里的 id 送进 RRF，没进结果页的 id 放进 `related`。结果是空页时不附 `related`。`memory_graph` 不复用这次搜索，种子仍是 brief。图读失败不影响 Qdrant 结果。连不上图数据库时 Qdrant 写入照常成功，`memory_health` 的 `neo4j` 表示 Graphiti 的驱动和 URI 是否就绪，不表示刚才那次连接成功。密码存在 `data/secrets.sqlite` 的 `graphiti` profile 里（密文），启动时 overlay 到 `AI_MEMORY_GRAPHITI_PASSWORD`。图库地址由 `graphiti` profile 提供，例如 `bolt://<graph-host>:7688`（按对端要求选择 TLS）；本地默认 `bolt://127.0.0.1:7688`。URI 留空则不连、也不写任何实体边。实体 `RELATES` 不会在启动时自动重抽。已经落库的原文，包括打过 `distilled_on` 的，仍可用同一套选中配置跑 `python -m app.relink`（或 `python -m app.ai_memory_mcp --relink`）再抽实体边，不改 Qdrant。集合 `ai-memory-v4` 和非本机 Neo4j 默认会被拒绝，需显式放行目标后才写入。
+Qdrant 继续存正文、向量和检索。**Neo4j 投影库已于 2026-12-12 退役**：`graph_store` 的投影策略 `selected()` 恒假，写入不再投影 scope、取代边、`RELATES` 和 `CITES`，`secret_store` 的 `neo4j` 种类也不再导出 `AI_MEMORY_NEO4J_*`。图只走 `AI_MEMORY_GRAPHITI_URI` 指向的 Graphiti。`memory_search` 仍会读实体关系和引用边。同一次 hybrid 只做一次边搜索（`num_results=8`）：最多 8 个不在稠密检索和 BM25 里的 id 送进 RRF，没进结果页的 id 放进 `related`。结果是空页时不附 `related`。`memory_graph` 不复用这次搜索，种子仍是 brief。图读失败不影响 Qdrant 结果。连不上图数据库时 Qdrant 写入照常成功，`memory_health` 的 `neo4j` 表示 Graphiti 的驱动和 URI 是否就绪，不表示刚才那次连接成功。密码存在 `data/secrets.sqlite` 的 `graphiti` profile 里（密文），启动时 overlay 到 `AI_MEMORY_GRAPHITI_PASSWORD`。图库地址由 `graphiti` profile 提供，例如 `bolt://<graph-host>:7688`（按对端要求选择 TLS）；本地默认 `bolt://127.0.0.1:7688`。URI 留空则不连、也不写任何实体边。实体 `RELATES` 不会在启动时自动重抽。已经落库的原文，包括打过 `distilled_on` 的，仍可用同一套选中配置跑 `python -m app.relink`（或 `python -m app.ai_memory_mcp --relink`）再抽实体边，不改 Qdrant。`relink` 的保护名单目前只列了旧集合名 `ai-memory-v4`，非本机 Neo4j 目标也默认拒绝写入；现网运行集合是 `ai-memory-v5`，补给正式环境旧原文需显式放行目标后才写入。
 
 配了 `AI_MEMORY_GRAPHITI_URI` 就由 Graphiti 写实体边，投影驱动不再打开，即使和旧的投影地址是同一个 Bolt。检索拿到的 id 是 episode 的 `name`，也就是 Qdrant 里的记忆 id。`neo4j` 配置种类已标 `retired`，启动时不再导出 `AI_MEMORY_NEO4J_*`；旧投影实例已移除。
 

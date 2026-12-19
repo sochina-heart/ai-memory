@@ -4829,6 +4829,8 @@ _RUNTIME_HOT = frozenset(
         "AI_MEMORY_WORKFLOW_REVIEW_TTL_DAYS",
         "AI_MEMORY_WORKFLOW_REVIEW_BATCH",
         "AI_MEMORY_BACKFILL_INTERVAL",
+        "AI_MEMORY_HEALTH_CHECK_INTERVAL",
+        "AI_MEMORY_EVAL_FEEDBACK_INTERVAL",
         "AI_MEMORY_ACTIVITY",
         # Logging and write-lock timing: read at call time, so no restart.
         "AI_MEMORY_LOG_LEVEL",

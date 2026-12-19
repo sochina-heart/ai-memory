@@ -5,13 +5,24 @@ Split from `tests/test_ai_memory_mcp.py`; see sibling `test_ai_memory_*.py` modu
 
 from __future__ import annotations
 
+import json
+import logging
+import re
+import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
-from app import ai_memory_background, ai_memory_mcp, ai_memory_runtime, policy
+from app import (
+    ai_memory_background,
+    ai_memory_mcp,
+    ai_memory_runtime,
+    eval_feedback,
+    policy,
+    sqlite_store,
+)
 from tests.fakes import World, _patch_hub
 
 # --- writes ----------------------------------------------------------------
@@ -1091,3 +1102,231 @@ def test_add_reports_a_busy_writer(world: World, monkeypatch: pytest.MonkeyPatch
         lock.release()
     assert result["ok"] is False
     assert "busy" in result["error"]
+
+# --- 写入分段计量 ----------------------------------------------------------
+
+_WRITE_LOG = "ai-memory-mcp"
+_WRITE_TIMING_FIELDS = ("exact_ms", "embed_ms", "lock_ms", "near_ms", "upsert_ms")
+
+
+def _write_timing_line(caplog: pytest.LogCaptureFixture) -> str:
+    lines = [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("memory_add timing")
+    ]
+    assert len(lines) == 1, lines
+    return lines[0]
+
+
+def _write_timing_fields(line: str) -> dict[str, float]:
+    return {
+        name: float(value)
+        for name, value in re.findall(
+            r"(exact_ms|embed_ms|lock_ms|near_ms|upsert_ms)=([0-9.]+)", line
+        )
+    }
+
+
+def test_memory_add_logs_timing_after_elapsed_and_keeps_it_out_of_the_return(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger=_WRITE_LOG):
+        result = ai_memory_mcp.memory_add("Redis keeps the distill queue across restarts.")
+
+    assert result["ok"] is True
+    messages = [record.getMessage() for record in caplog.records]
+    elapsed_at = next(
+        index for index, message in enumerate(messages) if "memory_add ok=" in message
+    )
+    timing_at = next(
+        index for index, message in enumerate(messages) if message.startswith("memory_add timing")
+    )
+    assert elapsed_at < timing_at
+    line = _write_timing_line(caplog)
+    for name in _WRITE_TIMING_FIELDS:
+        assert re.search(rf"\b{name}=\d+\.\d\b", line), line
+    fields = _write_timing_fields(line)
+    assert set(fields) == set(_WRITE_TIMING_FIELDS)
+    assert all(value >= 0 for value in fields.values())
+    assert set(fields).isdisjoint(result)
+
+
+def test_exact_duplicate_timing_zeroes_embed_near_and_upsert(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert ai_memory_mcp.memory_add("keep it simple")["ok"] is True
+    caplog.clear()
+
+    with caplog.at_level(logging.INFO, logger=_WRITE_LOG):
+        second = ai_memory_mcp.memory_add("KEEP IT  simple.")
+
+    assert second["ok"] is True
+    assert second["deduped"][0]["event"] == "DEDUPED"
+    fields = _write_timing_fields(_write_timing_line(caplog))
+    assert fields["embed_ms"] == 0.0
+    assert fields["near_ms"] == 0.0
+    assert fields["upsert_ms"] == 0.0
+    assert fields["exact_ms"] >= 0.0
+
+
+def test_memory_add_without_dedupe_zeroes_exact_and_near(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger=_WRITE_LOG):
+        result = ai_memory_mcp.memory_add("no dedupe here", dedupe=False)
+
+    assert result["ok"] is True
+    fields = _write_timing_fields(_write_timing_line(caplog))
+    assert fields["exact_ms"] == 0.0
+    assert fields["near_ms"] == 0.0
+    assert fields["embed_ms"] >= 0.0
+    assert fields["upsert_ms"] >= 0.0
+
+
+def test_invalid_memory_add_writes_no_timing_line(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger=_WRITE_LOG):
+        empty = ai_memory_mcp.memory_add("   ")
+        too_long = ai_memory_mcp.memory_add("x" * 4001)
+
+    assert empty["ok"] is False
+    assert too_long["ok"] is False
+    assert "memory_add timing" not in caplog.text
+
+
+def test_written_memory_is_searchable_semantically_in_the_same_order(world: World) -> None:
+    world.add("old", "redis backup window", score=0.95)
+    added = ai_memory_mcp.memory_add("redis backup window nightly")
+
+    assert added["ok"] is True
+    new_id = added["ids"][0]
+    world.scores[new_id] = 0.9
+    first = ai_memory_mcp.memory_search("redis backup window", mode="semantic")
+    second = ai_memory_mcp.memory_search("redis backup window", mode="semantic")
+
+    assert first["ok"] is True
+    assert [item["id"] for item in first["results"]] == ["old", new_id]
+    assert [item["id"] for item in second["results"]] == ["old", new_id]
+
+
+# --- 负反馈回归题 ----------------------------------------------------------
+
+
+def _feedback_rows() -> list[dict[str, Any]]:
+    connection = sqlite_store.connect(str(ai_memory_runtime.BACKUP_HISTORY_DB))
+    connection.row_factory = sqlite3.Row
+    try:
+        return [
+            dict(row)
+            for row in connection.execute("SELECT * FROM eval_feedback_case ORDER BY id")
+        ]
+    finally:
+        connection.close()
+
+
+def test_feedback_wrong_with_query_records_one_case_and_page_hides_query(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add("p1", "qdrant listens on 6333")
+    query = "qdrant listens port 6333"
+    original_screen = ai_memory_runtime.screen_secret
+    screened: list[tuple[str, str, str]] = []
+
+    def spy(text: str, tool: str) -> Any:
+        result = original_screen(text, tool)
+        screened.append((text, tool, result.action))
+        return result
+
+    monkeypatch.setattr(ai_memory_runtime, "screen_secret", spy)
+    result = ai_memory_mcp.memory_feedback("p1", verdict="wrong", query=query)
+
+    assert result["ok"] is True and result["verdict"] == "wrong"
+    assert screened[-1] == (query, "memory_feedback", "store")
+    rows = _feedback_rows()
+    assert len(rows) == 1
+    assert rows[0]["memory_id"] == "p1" and rows[0]["query"] == query
+    view = eval_feedback.snapshot()
+    assert view["count"] == 1
+    assert view["report"] is None
+    assert query not in json.dumps(view, ensure_ascii=False)
+
+
+def test_feedback_wrong_without_query_is_ok_and_adds_no_case(world: World) -> None:
+    world.add("p1", "qdrant listens on 6333")
+
+    result = ai_memory_mcp.memory_feedback("p1", verdict="wrong")
+
+    assert result["ok"] is True and result["verdict"] == "wrong"
+    assert _feedback_rows() == []
+    assert eval_feedback.count() == 0
+
+
+def test_feedback_wrong_keeps_one_case_for_the_same_memory_and_normalized_query(
+    world: World,
+) -> None:
+    world.add("p1", "qdrant listens on 6333")
+
+    first = ai_memory_mcp.memory_feedback("p1", verdict="wrong", query="Qdrant listens 6333")
+    second = ai_memory_mcp.memory_feedback(
+        "p1", verdict="wrong", query="  qdrant  LISTENS   6333. "
+    )
+
+    assert first["ok"] is True and second["ok"] is True
+    assert len(_feedback_rows()) == 1
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        "   ",
+        "x" * (ai_memory_runtime.MAX_QUERY_CHARS + 1),
+        "sk-" + "a" * 48,
+        "排查 key sk-" + "b" * 48 + " 的原因",
+    ],
+)
+def test_feedback_wrong_with_unusable_query_still_succeeds_without_a_case(
+    world: World, query: str
+) -> None:
+    world.add("p1", "qdrant listens on 6333")
+
+    result = ai_memory_mcp.memory_feedback("p1", verdict="wrong", query=query)
+
+    assert result["ok"] is True and result["verdict"] == "wrong"
+    assert _feedback_rows() == []
+
+
+def test_feedback_useful_with_query_adds_no_case(world: World) -> None:
+    world.add("p1", "qdrant listens on 6333")
+
+    result = ai_memory_mcp.memory_feedback("p1", verdict="useful", query="qdrant listens 6333")
+
+    assert result["ok"] is True and result["verdict"] == "useful"
+    assert _feedback_rows() == []
+
+
+def test_feedback_succeeds_when_the_regression_case_cannot_be_saved(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add("p1", "qdrant listens on 6333")
+
+    def boom(*_args: Any, **_kwargs: Any) -> bool:
+        raise RuntimeError("sqlite is locked")
+
+    monkeypatch.setattr(eval_feedback, "remember", boom)
+    result = ai_memory_mcp.memory_feedback("p1", verdict="wrong", query="qdrant listens 6333")
+
+    assert result["ok"] is True and result["verdict"] == "wrong"
+    assert eval_feedback.count() == 0
+
+
+def test_regression_cases_cap_at_two_hundred_and_drop_the_oldest() -> None:
+    for index in range(201):
+        assert eval_feedback.remember("p1", f"query number {index}", None) is True
+
+    rows = _feedback_rows()
+    assert len(rows) == 200
+    assert rows[0]["query"] == "query number 1"
+    assert rows[-1]["query"] == "query number 200"

@@ -151,6 +151,26 @@ def connect(path: str) -> sqlite3.Connection:
         )
         """
     )
+    # Wrong feedback that still has the search query. The query stays here;
+    # the recall page only reads the count and the separate score.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS eval_feedback_case (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            memory_id TEXT NOT NULL,
+            query TEXT NOT NULL,
+            project TEXT NOT NULL DEFAULT '',
+            query_hash TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS eval_feedback_case_pair
+        ON eval_feedback_case (memory_id, query_hash)
+        """
+    )
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS dict_type (

@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
+from app import ai_memory_mcp, dedupe_backfill, dedupe_candidates
 from app import ai_memory_runtime as rt
-from app import dedupe_backfill, dedupe_candidates
 
 Vec = list[float]
 
@@ -387,3 +387,459 @@ def test_run_respects_write_rows_and_always_writes_report(
     assert live["dry_run"] is False and live["stored"] == 1
     assert wrote == [1]
     assert reports == [tmp_path, tmp_path]
+
+# --- 扫描存量近重与回填 ----------------------------------------------------
+
+_ROOT = Path(__file__).resolve().parents[1]
+_SCAN_DEFAULTS: dict[str, Any] = {
+    "running": False,
+    "dry_run": True,
+    "examined": 0,
+    "failures": 0,
+    "pairs": 0,
+    "stored": 0,
+    "report": "",
+    "error": "",
+    "truncated": False,
+    "can_store": False,
+    "project": "",
+}
+
+
+@pytest.fixture(autouse=True)
+def _reset_scan_globals(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dedupe_backfill, "_BUSY", False)
+    monkeypatch.setattr(dedupe_backfill, "_THREAD", None)
+    monkeypatch.setattr(dedupe_backfill, "_LAST_PAIRS", [])
+    monkeypatch.setattr(dedupe_backfill, "_LAST", dict(_SCAN_DEFAULTS))
+
+
+def _qdrant_point(point_id: str, payload: dict[str, Any], vector: Vec | None = None) -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        id=point_id,
+        payload=payload,
+        vector=[0.1, 0.2] if vector is None else vector,
+    )
+
+
+def _scroll_payload(text: str, **extra: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "user_id": "test:alice",
+        "data": text,
+        "updated_at": "2026-01-01T00:00:00+00:00",
+        "category": "fact",
+    }
+    payload.update(extra)
+    return payload
+
+
+def _scroll_points(points: list[Any], calls: list[tuple[int, Any]] | None = None):
+    def scroll(**kwargs: Any) -> tuple[list[Any], Any]:
+        limit = int(kwargs.get("limit") or 10)
+        offset = kwargs.get("offset")
+        if calls is not None:
+            calls.append((limit, offset))
+        start = int(offset or 0)
+        page = points[start : start + limit]
+        following = start + limit if start + limit < len(points) else None
+        return page, following
+
+    return scroll
+
+
+def _no_neighbors(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+    return []
+
+
+def _match_for(point: dict[str, Any], cosine: float = 0.9) -> dict[str, Any]:
+    return {
+        "id": point["id"],
+        "memory": point["text"],
+        "cosine": cosine,
+        "updated_at": point.get("updated_at", ""),
+        "project": point.get("project", ""),
+        "core": bool(point.get("core")),
+        "protected": bool(point.get("protected")),
+        "source": point.get("source", ""),
+        "category": point.get("category", ""),
+        "slot": point.get("slot", ""),
+    }
+
+
+def _paired_neighbors(left: dict[str, Any], right: dict[str, Any]):
+    def neighbors(_user_id: str, _vector: Vec, exclude_id: str) -> list[dict[str, Any]]:
+        if exclude_id == left["id"]:
+            return [_match_for(right)]
+        if exclude_id == right["id"]:
+            return [_match_for(left)]
+        return []
+
+    return neighbors
+
+
+@pytest.mark.parametrize("limit", [None, 0, -5])
+def test_scan_without_limit_walks_every_page_past_two_hundred(
+    world: Any, monkeypatch: pytest.MonkeyPatch, limit: int | None
+) -> None:
+    points = [
+        _qdrant_point(f"p{index:03d}", _scroll_payload(f"visible memory {index}"))
+        for index in range(205)
+    ]
+    calls: list[tuple[int, Any]] = []
+    monkeypatch.setattr(world.qdrant, "scroll", _scroll_points(points, calls))
+    monkeypatch.setattr(dedupe_backfill.write, "near_matches", _no_neighbors)
+
+    result = dedupe_backfill.scan(limit=limit)
+
+    assert result["ok"] is True
+    assert result["examined"] == 205
+    assert result["truncated"] is False
+    assert len(calls) == 4
+    assert calls[-1][1] == 192
+
+
+def test_scan_marks_truncated_when_visible_points_exceed_the_cap(
+    world: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(dedupe_backfill, "_HARD_CAP", 2)
+    points = [
+        _qdrant_point(f"p{index}", _scroll_payload(f"visible memory {index}"))
+        for index in range(3)
+    ]
+    monkeypatch.setattr(world.qdrant, "scroll", _scroll_points(points))
+    monkeypatch.setattr(dedupe_backfill.write, "near_matches", _no_neighbors)
+
+    result = dedupe_backfill.run(write_rows=False, directory=tmp_path)
+
+    assert result["ok"] is True
+    assert result["examined"] == 2
+    assert result["truncated"] is True
+    report = Path(result["report"])
+    assert report.is_file()
+    assert "没有扫完整库" in report.read_text(encoding="utf-8")
+
+
+def test_hidden_points_are_not_examined_or_paired(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    visible = _qdrant_point("p1", _scroll_payload("visible text"))
+    hidden = _qdrant_point(
+        "p2", _scroll_payload("hidden text", superseded_by="p1")
+    )
+    monkeypatch.setattr(world.qdrant, "scroll", _scroll_points([visible, hidden]))
+    seen: list[str] = []
+
+    def neighbors(
+        _user_id: str, _vector: Vec, *, exclude_id: str = "", **_kwargs: Any
+    ) -> list[dict[str, Any]]:
+        seen.append(exclude_id)
+        return []
+
+    monkeypatch.setattr(dedupe_backfill.write, "near_matches", neighbors)
+    result = dedupe_backfill.scan(limit=None)
+
+    assert result["ok"] is True
+    assert result["examined"] == 1
+    assert result["pairs"] == []
+    assert seen == ["p1"]
+
+
+def test_scan_asks_near_matches_for_32_neighbors_and_write_keeps_8(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    point = _qdrant_point("p1", _scroll_payload("visible text"))
+    original_scroll = world.qdrant.scroll
+    monkeypatch.setattr(world.qdrant, "scroll", _scroll_points([point]))
+    seen_scan: list[dict[str, Any]] = []
+
+    def capture(
+        user_ids: Any,
+        vector: Any,
+        *,
+        exclude_id: str = "",
+        threshold: float | None = None,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        seen_scan.append({"limit": limit, "exclude_id": exclude_id})
+        return []
+
+    monkeypatch.setattr(dedupe_backfill.write, "near_matches", capture)
+    assert dedupe_backfill.scan(limit=None)["ok"] is True
+    assert seen_scan == [{"limit": 32, "exclude_id": "p1"}]
+
+    seen_write: list[int] = []
+
+    def capture_write(
+        user_ids: Any,
+        vector: Any,
+        *,
+        exclude_id: str = "",
+        threshold: float | None = None,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        seen_write.append(limit)
+        return []
+
+    monkeypatch.setattr(dedupe_backfill.write, "near_matches", capture_write)
+    monkeypatch.setattr(world.qdrant, "scroll", original_scroll)
+    added = ai_memory_mcp.memory_add("write path neighbor check")
+    assert added["ok"] is True
+    assert seen_write == [8]
+
+
+def test_core_slot_is_suggested_keep_over_a_longer_newer_fact() -> None:
+    core = _point("a", "identity text", at="2026-01-01T00:00:00+00:00")
+    core.update({"core": True, "slot": "who"})
+    fact = _point(
+        "b",
+        "identity text with a much longer newer detail",
+        at="2026-06-01T00:00:00+00:00",
+    )
+
+    pairs, _ = dedupe_backfill.candidate_pairs([core, fact], _paired_neighbors(core, fact))
+
+    assert len(pairs) == 1
+    pair = pairs[0]
+    assert pair["relation"] == "contains"
+    assert pair["suggested_keep"] == "a"
+    assert pair["left_core"] is True and pair["right_core"] is False
+
+
+def test_protected_memory_is_suggested_keep_over_a_longer_newer_memory() -> None:
+    protected = _point("a", "pinned note", at="2026-01-01T00:00:00+00:00")
+    protected["protected"] = True
+    ordinary = _point(
+        "b",
+        "pinned note with a much longer newer detail",
+        at="2026-06-01T00:00:00+00:00",
+    )
+
+    pairs, _ = dedupe_backfill.candidate_pairs(
+        [protected, ordinary], _paired_neighbors(protected, ordinary)
+    )
+
+    assert len(pairs) == 1
+    pair = pairs[0]
+    assert pair["suggested_keep"] == "a"
+    assert pair["left_protected"] is True and pair["right_protected"] is False
+
+
+def test_plain_pairs_keep_longer_text_for_contains_and_newer_time_for_near() -> None:
+    short = _point("a", "hello world", at="2026-02-01T00:00:00+00:00")
+    long = _point("b", "hello world and more", at="2026-01-01T00:00:00+00:00")
+    contains_pair = dedupe_backfill.candidate_pairs(
+        [short, long], _paired_neighbors(short, long)
+    )[0][0]
+    assert contains_pair["relation"] == "contains"
+    assert contains_pair["suggested_keep"] == "b"
+    assert not contains_pair["left_core"] and not contains_pair["right_core"]
+    assert not contains_pair["left_protected"] and not contains_pair["right_protected"]
+
+    older = _point("c", "alpha fact", at="2026-01-01T00:00:00+00:00")
+    newer = _point("d", "alpha different", at="2026-03-01T00:00:00+00:00")
+    near_pair = dedupe_backfill.candidate_pairs(
+        [older, newer], _paired_neighbors(older, newer)
+    )[0][0]
+    assert near_pair["relation"] == "near"
+    assert near_pair["suggested_keep"] == "d"
+    assert not near_pair["left_core"] and not near_pair["right_core"]
+    assert not near_pair["left_protected"] and not near_pair["right_protected"]
+
+
+def test_report_markdown_lists_layer_labels_for_both_sides(tmp_path: Path) -> None:
+    core = _point("a", "shared identity", at="2026-01-01T00:00:00+00:00")
+    core.update({"core": True, "slot": "who"})
+    summary = _point("b", "shared identity today", at="2026-02-01T00:00:00+00:00")
+    summary.update({"source": "daily_summary", "category": "summary"})
+    fact = _point("c", "distilled line", at="2026-01-01T00:00:00+00:00")
+    fact.update({"source": "distilled_fact", "category": "fact"})
+    plain = _point("d", "distilled line plus", at="2026-02-01T00:00:00+00:00")
+    mapping = {"a": summary, "b": core, "c": plain, "d": fact}
+
+    def neighbors(_user_id: str, _vector: Vec, exclude_id: str) -> list[dict[str, Any]]:
+        other = mapping.get(exclude_id)
+        return [_match_for(other)] if other is not None else []
+
+    pairs, _ = dedupe_backfill.candidate_pairs([core, summary, fact, plain], neighbors)
+    report = dedupe_backfill.write_report(
+        pairs,
+        {
+            "examined": 4,
+            "failures": 0,
+            "dry_run": True,
+            "project": "",
+            "truncated": False,
+        },
+        tmp_path,
+    )
+
+    assert report is not None and report.is_file()
+    markdown = report.read_text(encoding="utf-8")
+    assert "核心/who" in markdown
+    assert "日终摘要" in markdown
+    assert "蒸馏事实" in markdown
+
+
+def test_run_writes_report_without_rows_and_write_rows_inserts_pending(
+    db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    monkeypatch.setattr(
+        dedupe_backfill,
+        "scan",
+        lambda **_kwargs: {
+            "ok": True,
+            "examined": 2,
+            "failures": 0,
+            "pairs": [_pair()],
+            "truncated": False,
+        },
+    )
+
+    dry = dedupe_backfill.run(write_rows=False, directory=tmp_path)
+
+    assert dry["ok"] is True and dry["dry_run"] is True and dry["stored"] == 0
+    assert dedupe_candidates.listing(db)["pagination"]["total"] == 0
+    assert Path(dry["report"]).is_file()
+
+    live = dedupe_backfill.run(write_rows=True, directory=tmp_path)
+
+    assert live["ok"] is True and live["dry_run"] is False and live["stored"] == 1
+    rows = dedupe_candidates.listing(db)["records"]
+    assert len(rows) == 1 and rows[0]["status"] == "pending"
+
+
+def _join_scan() -> None:
+    thread = dedupe_backfill._THREAD
+    assert thread is not None
+    thread.join(10.0)
+    assert not thread.is_alive(), "后台扫描线程没有在超时前结束"
+
+
+def test_start_scans_dry_run_in_background_and_refuses_a_second_start(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+    calls: list[dict[str, Any]] = []
+
+    def slow_scan(**kwargs: Any) -> dict[str, Any]:
+        calls.append(kwargs)
+        entered.set()
+        assert release.wait(10.0), "测试没有放行后台扫描"
+        return {"ok": True, "examined": 1, "failures": 0, "pairs": [], "truncated": False}
+
+    monkeypatch.setattr(dedupe_backfill, "scan", slow_scan)
+    try:
+        started = dedupe_backfill.start(project="repo", limit=5)
+        assert started["ok"] is True
+        assert started["scan"]["running"] is True
+        assert entered.wait(5.0)
+        assert not release.is_set()
+        busy = dedupe_backfill.start()
+        assert busy["ok"] is False and "扫描进行中" in busy["error"]
+    finally:
+        release.set()
+        _join_scan()
+
+    assert calls == [{"project": "repo", "limit": 5}]
+    view = dedupe_backfill.snapshot()
+    assert view["running"] is False
+    assert view["dry_run"] is True
+    assert view["examined"] == 1 and view["pairs"] == 0
+    assert view["error"] == "" and view["can_store"] is False
+
+
+def test_dry_run_allows_store_last_without_touching_qdrant(
+    world: Any, db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    world.add("a", "first body", user_id="test:alice")
+    world.add("b", "second body", user_id="test:alice")
+    monkeypatch.setattr(
+        dedupe_backfill,
+        "scan",
+        lambda **_kwargs: {
+            "ok": True,
+            "examined": 2,
+            "failures": 0,
+            "pairs": [_pair()],
+            "truncated": False,
+        },
+    )
+    before_points = {key: dict(value) for key, value in world.points.items()}
+    before_waits = list(world.waits)
+
+    dry = dedupe_backfill.run(write_rows=False, directory=tmp_path)
+
+    assert dry["ok"] is True and dry["dry_run"] is True and dry["stored"] == 0
+    assert dedupe_backfill.snapshot()["can_store"] is True
+    assert dedupe_candidates.listing(db)["pagination"]["total"] == 0
+
+    stored = dedupe_backfill.store_last()
+
+    assert stored["ok"] is True and stored["stored"] == 1 and stored["pairs"] == 1
+    rows = dedupe_candidates.listing(db)["records"]
+    assert len(rows) == 1 and rows[0]["status"] == "pending"
+    assert world.points == before_points
+    assert world.waits == before_waits
+    after = dedupe_backfill.snapshot()
+    assert after["can_store"] is False and after["stored"] == 1
+    assert after["dry_run"] is False
+
+
+def test_store_last_without_a_successful_dry_run_fails_and_keeps_rows(
+    db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+
+    failed = dedupe_backfill.store_last()
+
+    assert failed["ok"] is False
+    assert dedupe_candidates.listing(db)["pagination"]["total"] == 0
+
+    monkeypatch.setattr(
+        dedupe_backfill,
+        "scan",
+        lambda **_kwargs: {
+            "ok": True,
+            "examined": 2,
+            "failures": 0,
+            "pairs": [_pair()],
+            "truncated": False,
+        },
+    )
+    live = dedupe_backfill.run(write_rows=True, directory=tmp_path)
+    assert live["stored"] == 1
+
+    after = dedupe_backfill.store_last()
+
+    assert after["ok"] is False
+    assert dedupe_candidates.listing(db)["pagination"]["total"] == 1
+
+
+def test_dedupe_panel_exposes_scan_store_and_layer_locks() -> None:
+    review_page = (_ROOT / "web" / "src" / "pages" / "ReviewQueuePage.tsx").read_text(
+        encoding="utf-8"
+    )
+    panel = (_ROOT / "web" / "src" / "components" / "DedupePanel.tsx").read_text(
+        encoding="utf-8"
+    )
+
+    assert "{ value: 'dedupe', label: '可合并' }," in review_page
+    assert "扫描存量" in panel
+    assert "写入候选表" in panel
+    assert "disabled={scanning || !scan.can_store}" in panel
+    assert "function layerLabel(" in panel
+    assert "核心/${slot}" in panel
+    assert "日终摘要" in panel
+    assert "蒸馏事实" in panel
+    assert "<Tag>{layer}</Tag>" in panel
+    assert "return Boolean(memory?.core || memory?.protected)" in panel
+    assert "dropBlocked={locked(right)}" in panel
+    assert "dropBlocked={locked(left)}" in panel
+    assert "disabled={busy || missing || dropBlocked}" in panel
+    assert "另一条是核心槽或受保护记忆，不能合并掉。" in panel

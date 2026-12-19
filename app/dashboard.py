@@ -234,6 +234,7 @@ _FEEDBACK: dict[str, Field] = {
     "memory_id": (str, True),
     "verdict": (str, False),
     "project": (str, False),
+    "query": (str, False),
 }
 _CORE_SET: dict[str, Field] = {
     "text": (str, True),
@@ -307,6 +308,10 @@ def methods_for(path: str) -> str | None:
     if path == "/dashboard/review-queue":
         return "GET, POST, OPTIONS"
     if path == "/dashboard/dedupe-candidates":
+        return "GET, POST, OPTIONS"
+    if path == "/dashboard/health-check":
+        return "GET, POST, OPTIONS"
+    if path == "/dashboard/eval-feedback":
         return "GET, POST, OPTIONS"
     if path == "/dashboard/retention":
         return "GET, POST, OPTIONS"
@@ -461,6 +466,14 @@ def handle(
         return _schedules_read()
     if path == "/dashboard/schedules/run":
         return _schedules_run(body or {})
+    if path == "/dashboard/health-check":
+        if _method == "POST":
+            return _health_check_run(body or {})
+        return _health_check_read()
+    if path == "/dashboard/eval-feedback":
+        if _method == "POST":
+            return _eval_feedback_run(body or {})
+        return _eval_feedback_read()
     if path == "/dashboard/eval-recall":
         if _method == "POST":
             return _eval_recall_post(body or {})
@@ -912,6 +925,13 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
         "fields": ("health_report_interval",),
     },
     {
+        "key": "health_check",
+        "label": "服务健康检查",
+        "group": "维护",
+        "switch": None,
+        "fields": ("health_check_interval",),
+    },
+    {
         "key": "review",
         "label": "审核归档",
         "group": "审核",
@@ -945,6 +965,13 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
         "group": "测评",
         "switch": "eval_recall",
         "fields": ("eval_recall_interval", "eval_recall_questions"),
+    },
+    {
+        "key": "eval_feedback",
+        "label": "负反馈回归",
+        "group": "测评",
+        "switch": None,
+        "fields": ("eval_feedback_interval",),
     },
 )
 _SCHEDULE_BY_KEY = {job["key"]: job for job in _SCHEDULE_JOBS}
@@ -999,6 +1026,8 @@ def _schedule_values(key: str) -> dict[str, Any]:
         return {"tally_interval": rt.TALLY_INTERVAL, **_scan_values()}
     if key == "health_report":
         return {"health_report_interval": rt.HEALTH_REPORT_INTERVAL}
+    if key == "health_check":
+        return {"health_check_interval": rt.HEALTH_CHECK_INTERVAL}
     if key == "review":
         return {"review_ttl_hours": rt.REVIEW_TTL_HOURS}
     if key == "triage":
@@ -1017,6 +1046,8 @@ def _schedule_values(key: str) -> dict[str, Any]:
             "eval_recall_interval": rt.EVAL_RECALL_INTERVAL,
             "eval_recall_questions": rt.EVAL_RECALL_QUESTIONS,
         }
+    if key == "eval_feedback":
+        return {"eval_feedback_interval": rt.EVAL_FEEDBACK_INTERVAL}
     return {}
 
 
@@ -1037,6 +1068,8 @@ def _schedule_enabled(key: str) -> bool:
         return bool(rt.TALLY)
     if key == "health_report":
         return True
+    if key == "health_check":
+        return True
     if key == "review":
         return rt.REVIEW_TTL_HOURS > 0
     if key == "triage":
@@ -1047,6 +1080,8 @@ def _schedule_enabled(key: str) -> bool:
         return rt.BACKUP_AT is not None or getattr(rt.BACKUP, "interval", 0) > 0
     if key == "eval_recall":
         return bool(rt.EVAL_RECALL)
+    if key == "eval_feedback":
+        return True
     return False
 
 
@@ -1071,6 +1106,8 @@ def _schedule_cadence(key: str) -> str:
         return f"每 {_duration(rt.TALLY_INTERVAL)} · {budget}"
     if key == "health_report":
         return f"每 {_duration(rt.HEALTH_REPORT_INTERVAL)}"
+    if key == "health_check":
+        return f"每 {_duration(rt.HEALTH_CHECK_INTERVAL)} · 调 memory_health"
     if key == "review":
         if rt.REVIEW_TTL_HOURS <= 0:
             return "已关闭"
@@ -1086,6 +1123,8 @@ def _schedule_cadence(key: str) -> str:
         return f"每 {_duration(interval)}" if interval > 0 else "已关闭"
     if key == "eval_recall":
         return f"每 {_duration(rt.EVAL_RECALL_INTERVAL)} · 重跑已有题面"
+    if key == "eval_feedback":
+        return f"每 {_duration(rt.EVAL_FEEDBACK_INTERVAL)} · 给回归题打分"
     return ""
 
 
@@ -1111,9 +1150,11 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "workflow_review": rt.WORKFLOW_REVIEW_SWEEP_INTERVAL,
         "tally": rt.TALLY_INTERVAL,
         "health_report": rt.HEALTH_REPORT_INTERVAL,
+        "health_check": rt.HEALTH_CHECK_INTERVAL,
         "triage": rt.TRIAGE_INTERVAL,
         "backup": getattr(rt.BACKUP, "interval", 0),
         "eval_recall": rt.EVAL_RECALL_INTERVAL,
+        "eval_feedback": rt.EVAL_FEEDBACK_INTERVAL,
     }.get(key, 0)
     if interval <= 0:
         return ""
@@ -1212,6 +1253,62 @@ def _schedules_run(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     return 200, payload
 
 
+def _health_check_payload() -> dict[str, Any]:
+    from app import health_check
+
+    return health_check.result()
+
+
+def _health_check_read() -> tuple[int, dict[str, Any]]:
+    return 200, _health_check_payload()
+
+
+def _health_check_run(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    action = body.get("action")
+    if action not in {None, "", "run"}:
+        return 400, {"ok": False, "error": "action must be run"}
+    result = run_schedule_now("health_check")
+    payload = _health_check_payload()
+    payload["ran"] = {"key": "health_check", **result}
+    payload["ok"] = bool(result.get("ok"))
+    if not result.get("ok"):
+        payload["error"] = str(result.get("text") or "运行失败")
+    return 200, payload
+
+
+def _eval_feedback_payload() -> dict[str, Any]:
+    from app import ai_memory_runtime as rt
+    from app import eval_feedback, schedule_state
+
+    view = eval_feedback.snapshot()
+    runs = schedule_state.snapshot().get("eval_feedback", [])
+    return {
+        "ok": True,
+        "interval": rt.EVAL_FEEDBACK_INTERVAL,
+        "count": view["count"],
+        "report": view["report"],
+        "latest": runs[0] if runs else None,
+        "history": runs,
+    }
+
+
+def _eval_feedback_read() -> tuple[int, dict[str, Any]]:
+    return 200, _eval_feedback_payload()
+
+
+def _eval_feedback_run(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    action = body.get("action")
+    if action not in {None, "", "run"}:
+        return 400, {"ok": False, "error": "action must be run"}
+    result = run_schedule_now("eval_feedback")
+    payload = _eval_feedback_payload()
+    payload["ran"] = {"key": "eval_feedback", **result}
+    payload["ok"] = bool(result.get("ok"))
+    if not result.get("ok"):
+        payload["error"] = str(result.get("text") or "运行失败")
+    return 200, payload
+
+
 def _eval_recall_payload() -> dict[str, Any]:
     """Latest scores and the question-file summary. Hit text stays on disk."""
     from app import ai_memory_runtime as rt
@@ -1228,6 +1325,7 @@ def _eval_recall_payload() -> dict[str, Any]:
         "phase": view["phase"],
         "questions": view["questions"],
         "report": view["report"],
+        "feedback": view["feedback"],
         "history": history,
         "last": history[0] if history else None,
     }
@@ -1255,9 +1353,7 @@ def _eval_recall_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
 
     action = body.get("action")
     if action == "save":
-        status, saved = _schedules_config(
-            {"key": "eval_recall", "values": body.get("values")}
-        )
+        status, saved = _schedules_config({"key": "eval_recall", "values": body.get("values")})
         if status != 200:
             return status, saved
         payload = _eval_recall_payload()

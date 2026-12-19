@@ -1,4 +1,4 @@
-"""定时任务页接口：八行数据、参数校验、手动运行的未知任务。"""
+"""定时任务页接口：任务清单、参数校验、手动运行的未知任务。"""
 
 from __future__ import annotations
 
@@ -29,11 +29,13 @@ def test_all_eight_jobs_are_listed(db: Path) -> None:
         "workflow_review",
         "tally",
         "health_report",
+        "health_check",
         "review",
         "triage",
         "summary",
         "backup",
         "eval_recall",
+        "eval_feedback",
     ]
 
 
@@ -50,6 +52,19 @@ def test_each_job_carries_its_own_knobs(db: Path) -> None:
     assert "04:30" not in triage["cadence"]
     assert triage["next_at"]
     assert "T" in triage["next_at"]
+
+
+def test_health_check_job_lists_interval_and_schedule_page_fields(db: Path) -> None:
+    _status, payload = dashboard._schedules_read()
+    job = next(item for item in payload["jobs"] if item["key"] == "health_check")
+    assert job["label"] == "服务健康检查"
+    assert job["group"] == "维护"
+    assert job["switch"] is None
+    assert job["enabled"] is True
+    assert [field["name"] for field in job["fields"]] == ["health_check_interval"]
+    assert job["values"] == {"health_check_interval": rt.HEALTH_CHECK_INTERVAL}
+    assert "memory_health" in job["cadence"]
+    assert job["next_at"]
 
 
 def test_backfill_has_no_switch(db: Path) -> None:

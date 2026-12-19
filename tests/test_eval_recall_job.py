@@ -11,6 +11,7 @@ import json
 import re
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -19,7 +20,15 @@ from typing import Any, Callable
 import pytest
 
 from app import ai_memory_runtime as rt
-from app import dashboard, eval_archive, eval_recall, schedule_state, secret_store, sqlite_store
+from app import (
+    dashboard,
+    eval_archive,
+    eval_feedback,
+    eval_recall,
+    schedule_state,
+    secret_store,
+    sqlite_store,
+)
 from app.activity import ActivityLog
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -797,3 +806,261 @@ def test_eval_recall_page_has_two_record_buttons_and_a_wide_dialog() -> None:
         ".eval-run-table col.path",
     ):
         assert selector in css
+
+# --- 负反馈回归题与分数趋势 ------------------------------------------------
+
+
+def test_feedback_score_keeps_frozen_questions_and_writes_its_own_report(
+    tmp_path: Path, world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_questions(eval_recall.questions_path())
+    frozen_before = eval_recall.questions_path().read_bytes()
+    world.add("p1", "qdrant listens on 6333", score=0.9)
+    assert eval_feedback.remember("p1", "qdrant listens on 6333", None) is True
+
+    import app.ai_memory_search as search_mod
+
+    calls: list[tuple[str, dict[str, Any], bool]] = []
+    original_search = search_mod.memory_search
+
+    def spy(query: str, **kwargs: Any) -> dict[str, Any]:
+        calls.append((query, kwargs, rt.QUIET_READ.get()))
+        return original_search(query, **kwargs)
+
+    monkeypatch.setattr(search_mod, "memory_search", spy)
+    summary = eval_feedback.score()
+
+    assert summary is not None
+    assert calls == [
+        ("qdrant listens on 6333", {"project": None, "limit": 5, "mode": "hybrid"}, True)
+    ]
+    assert summary["queries"] == 1
+    assert summary["answered"] == 1
+    assert summary["skipped"] == 0
+    assert summary["recall_at_5"] == 1.0
+    assert summary["top1"] == 1.0
+    assert summary["misses"] == 0
+    assert eval_recall.questions_path().read_bytes() == frozen_before
+    assert eval_feedback.report_path() == tmp_path / "eval-feedback-report.json"
+    body = json.loads(eval_feedback.report_path().read_text(encoding="utf-8"))
+    assert body["mode"] == "hybrid" and body["limit"] == 5
+    assert body["embed_model"] == rt.EMBED_MODEL
+
+
+@pytest.mark.parametrize(
+    "gold_payload",
+    [
+        {"staging": True},
+        {"invalid_at": "2020-01-01T00:00:00+00:00"},
+    ],
+)
+def test_feedback_score_skips_a_gold_memory_hidden_from_retrieval(
+    world: Any, gold_payload: dict[str, Any]
+) -> None:
+    world.add("p1", "qdrant listens on 6333", score=0.9, **gold_payload)
+    assert eval_feedback.remember("p1", "qdrant listens 6333", None) is True
+
+    summary = eval_feedback.score()
+
+    assert summary is not None
+    assert summary["queries"] == 1
+    assert summary["skipped"] == 1
+    assert summary["answered"] == 0
+    assert summary["misses"] == 0
+    assert summary["recall_at_5"] is None
+    assert summary["top1"] is None
+
+
+def test_feedback_score_failure_does_not_fail_the_frozen_run(
+    monkeypatch: pytest.MonkeyPatch, cli: _FakeCli
+) -> None:
+    _write_questions(eval_recall.questions_path())
+    called: list[bool] = []
+
+    def boom() -> None:
+        called.append(True)
+        raise RuntimeError("feedback scoring exploded")
+
+    monkeypatch.setattr(eval_feedback, "score", boom)
+    assert eval_recall.start("run")["ok"] is True
+    _join()
+
+    assert called == [True]
+    rows = _rows()
+    assert len(rows) == 1
+    assert rows[0]["ok"] is True
+    assert "recall@5" in rows[0]["text"]
+    assert len(_archive_rows("eval_recall_run")) == 1
+
+
+def test_eval_pages_hide_question_and_feedback_query_text(
+    tmp_path: Path, cli: _FakeCli, world: Any
+) -> None:
+    _write_questions(eval_recall.questions_path())
+    _write_report(eval_recall.report_path())
+    world.add("m1", HIT_TEXT, score=0.9)
+    feedback_query = "这条负反馈问句只该留在 sqlite 里 kq04zz"
+    assert eval_feedback.remember("m1", feedback_query, None) is True
+    assert eval_feedback.score() is not None
+
+    status, payload = dashboard.handle(
+        "GET", "/dashboard/eval-recall", {}, None, journal=_journal(tmp_path)
+    )
+    assert status == 200
+    assert payload["feedback"]["count"] == 1
+    assert payload["feedback"]["report"]["recall_at_5"] == 1.0
+    page_body = json.dumps(payload, ensure_ascii=False)
+    for text in (QUESTION_TEXT, HIT_TEXT, feedback_query):
+        assert text not in page_body
+
+    status, runs_payload = dashboard.handle(
+        "GET", "/dashboard/eval-recall/runs", {}, None, journal=_journal(tmp_path)
+    )
+    assert status == 200 and runs_payload["ok"] is True
+    record = runs_payload["records"][0]
+    assert record["embed_model"] == "embed-x"
+    runs_body = json.dumps(runs_payload, ensure_ascii=False)
+    for text in (QUESTION_TEXT, HIT_TEXT, feedback_query):
+        assert text not in runs_body
+
+
+def test_eval_trend_explains_when_a_question_set_has_fewer_than_two_runs() -> None:
+    page = (ROOT / "web" / "src" / "pages" / "EvalRecallPage.tsx").read_text(encoding="utf-8")
+    assert "同一套题至少跑完两次，才会画出 recall@5 和 top1 的走势" in page
+    assert "row.question_set_id === setId" in page
+    assert "series.length < 2" in page
+    assert "<EvalTrend rows={runRows} />" in page
+
+
+# --- 负反馈回归独立定时任务与结果接口 --------------------------------------
+
+
+def test_eval_feedback_job_records_summary_and_handles_empty_and_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import schedule_state, scheduler
+
+    summary = {
+        "queries": 2,
+        "answered": 2,
+        "skipped": 0,
+        "recall_at_5": 0.5,
+        "top1": 0.5,
+        "misses": 1,
+    }
+    monkeypatch.setattr(eval_feedback, "score", lambda: summary)
+    monkeypatch.setattr(rt, "EVAL_FEEDBACK_INTERVAL", 7200)
+
+    outcome = scheduler.invoke("eval_feedback", manual=True)
+
+    assert outcome.ok is True
+    assert outcome.text == "回归题 2 条 · recall@5 0.500 · top1 0.500 · 未命中 1"
+    assert outcome.stats == summary
+    assert outcome.wait == 7200.0
+    runs = schedule_state.snapshot()["eval_feedback"]
+    assert runs[0]["ok"] is True and runs[0]["stats"] == summary
+
+    monkeypatch.setattr(eval_feedback, "score", lambda: None)
+    monkeypatch.setattr(eval_feedback, "count", lambda: 0)
+    assert scheduler.run_now("eval_feedback") == {"ok": True, "text": "回归题 0 条"}
+
+    monkeypatch.setattr(eval_feedback, "count", lambda: 2)
+    assert scheduler.run_now("eval_feedback") == {"ok": False, "text": "回归题打分失败"}
+
+
+def test_eval_feedback_maybe_due_waits_first_then_runs_and_respects_shorter_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from app import scheduler
+
+    clock = {"now": 0.0}
+    monkeypatch.setattr(
+        eval_feedback,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock["now"], perf_counter=time.perf_counter),
+    )
+    monkeypatch.setattr(eval_feedback, "_next", 0.0)
+    monkeypatch.setattr(rt, "EVAL_FEEDBACK_INTERVAL", 3600)
+    calls: list[tuple[str, bool]] = []
+
+    def fake_invoke(key: str, *, manual: bool) -> scheduler.Outcome:
+        calls.append((key, manual))
+        return scheduler.Outcome(text="回归题 0 条")
+
+    monkeypatch.setattr(scheduler, "invoke", fake_invoke)
+    eval_feedback.maybe_due()
+    assert calls == [] and eval_feedback._next == 3600.0
+
+    clock["now"] = 3600.0
+    eval_feedback.maybe_due()
+    assert calls == [("eval_feedback", False)] and eval_feedback._next == 7200.0
+
+    monkeypatch.setattr(rt, "EVAL_FEEDBACK_INTERVAL", 600)
+    clock["now"] = 3700.0
+    eval_feedback.maybe_due()
+    assert calls == [("eval_feedback", False)] and eval_feedback._next == 4300.0
+
+    clock["now"] = 4300.0
+    eval_feedback.maybe_due()
+    assert calls == [("eval_feedback", False), ("eval_feedback", False)]
+    assert eval_feedback._next == 4900.0
+
+
+def test_eval_feedback_result_endpoint_reads_latest_and_runs_manually(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    summary = {
+        "ran_at": "2026-12-19T13:00:00+08:00",
+        "embed_model": "qwen3-embedding-0.6b",
+        "mode": "hybrid",
+        "limit": 5,
+        "queries": 3,
+        "answered": 3,
+        "skipped": 0,
+        "recall_at_5": 0.667,
+        "top1": 0.333,
+        "misses": 1,
+    }
+    monkeypatch.setattr(eval_feedback, "score", lambda: summary)
+    monkeypatch.setattr(
+        eval_feedback, "snapshot", lambda: {"count": 3, "report": summary}
+    )
+    assert dashboard.methods_for("/dashboard/eval-feedback") == "GET, POST, OPTIONS"
+
+    status, before = dashboard.handle(
+        "GET", "/dashboard/eval-feedback", {}, None, journal=_journal(tmp_path)
+    )
+    assert status == 200
+    assert before["ok"] is True
+    assert before["interval"] == rt.EVAL_FEEDBACK_INTERVAL
+    assert before["count"] == 3 and before["report"] == summary
+    assert before["latest"] is None and before["history"] == []
+
+    status, ran = dashboard.handle(
+        "POST",
+        "/dashboard/eval-feedback",
+        {},
+        {"action": "run"},
+        journal=_journal(tmp_path),
+    )
+    assert status == 200 and ran["ok"] is True
+    assert ran["ran"]["key"] == "eval_feedback"
+    assert "recall@5 0.667" in ran["ran"]["text"]
+    assert ran["latest"]["stats"] == summary
+
+    status, after = dashboard.handle(
+        "GET", "/dashboard/eval-feedback", {}, None, journal=_journal(tmp_path)
+    )
+    assert status == 200 and after["latest"] == ran["latest"]
+    assert len(after["history"]) == 1
+
+    status, bad = dashboard.handle(
+        "POST",
+        "/dashboard/eval-feedback",
+        {},
+        {"action": "nope"},
+        journal=_journal(tmp_path),
+    )
+    assert status == 400 and bad["ok"] is False

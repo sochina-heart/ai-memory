@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import contextvars
+import threading
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -10,6 +13,41 @@ from app import consolidate as consolidate_lib
 from app import embed_cache as embed_cache_lib
 from app import policy
 from app.retrieval import cosine_similarity
+
+_WRITE_TIMING: contextvars.ContextVar[_WriteTiming | None] = contextvars.ContextVar(
+    "ai_memory_write_timing", default=None
+)
+
+
+@dataclass
+class _WriteTiming:
+    """Wall time of the hops memory_add waits on before it returns. Log only."""
+
+    exact_ms: float = 0.0
+    embed_ms: float = 0.0
+    lock_ms: float = 0.0
+    near_ms: float = 0.0
+    upsert_ms: float = 0.0
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def add(self, name: str, started: float) -> None:
+        delta = (time.perf_counter() - started) * 1000.0
+        with self.lock:
+            setattr(self, name, getattr(self, name) + delta)
+
+    def line(self) -> str:
+        with self.lock:
+            return (
+                f"exact_ms={self.exact_ms:.1f} embed_ms={self.embed_ms:.1f} "
+                f"lock_ms={self.lock_ms:.1f} near_ms={self.near_ms:.1f} "
+                f"upsert_ms={self.upsert_ms:.1f}"
+            )
+
+
+def _timing_add(name: str, started: float) -> None:
+    bucket = _WRITE_TIMING.get()
+    if bucket is not None:
+        bucket.add(name, started)
 
 
 def _find_duplicate(user_ids: Sequence[str], text: str) -> dict[str, Any] | None:
@@ -93,6 +131,7 @@ def near_matches(
     *,
     exclude_id: str = "",
     threshold: float | None = None,
+    limit: int = 8,
 ) -> list[dict[str, Any]] | None:
     """Same-scope neighbors at or above the cosine threshold, in search order.
 
@@ -101,8 +140,13 @@ def near_matches(
     vector does not match. Hidden points and `exclude_id` are omitted. None
     means the vector read failed; an empty list means nothing was close enough.
     This does not consult DEDUPE_ENABLED. The write path checks that itself.
+    `limit` is the Qdrant neighbor count. Writes keep the default of 8.
     """
     floor = float(rt.DEDUPE_COSINE if threshold is None else threshold)
+    try:
+        neighbor_limit = max(1, min(int(limit), 64))
+    except TypeError, ValueError:
+        neighbor_limit = 8
     if (
         floor <= 0.0
         or floor > 1.0
@@ -116,7 +160,9 @@ def near_matches(
         {"user_id": user_ids[0]} if len(user_ids) == 1 else {"user_id": {"in": list(user_ids)}}
     )
     try:
-        raw = rt.memory.vector_store.search("", list(vector), 8, filters, with_vectors=True)
+        raw = rt.memory.vector_store.search(
+            "", list(vector), neighbor_limit, filters, with_vectors=True
+        )
     except Exception:
         rt.logger.warning("near dedupe search failed", exc_info=True)
         return None
@@ -173,6 +219,7 @@ def near_matches(
         score = cosine_similarity(query, stored)
         if score is None or score < floor:
             continue
+        core = policy.is_core(payload)
         found.append(
             {
                 "id": point_id,
@@ -180,6 +227,11 @@ def near_matches(
                 "cosine": float(score),
                 "updated_at": str(payload.get("updated_at") or ""),
                 "project": str(payload.get("project") or ""),
+                "core": core,
+                "protected": policy.is_protected(payload),
+                "source": str(payload.get("source") or ""),
+                "category": str(payload.get("category") or ""),
+                "slot": policy.core_slot_of(payload) if core else "",
             }
         )
     return found
@@ -405,6 +457,7 @@ def memory_add(
     search reads project, then the group, then global.
     """
     started = time.perf_counter()
+    timing_token = _WRITE_TIMING.set(_WriteTiming())
     try:
         content = (text or "").strip()
         if not content:
@@ -539,24 +592,33 @@ def memory_add(
         pending_at: list[int] = []
         pending_texts: list[str] = []
         for item_text in items:
-            if dedupe and _find_duplicate(dedupe_ids, item_text) is not None:
+            exact_started = time.perf_counter()
+            duplicate = _find_duplicate(dedupe_ids, item_text) if dedupe else None
+            if dedupe:
+                _timing_add("exact_ms", exact_started)
+            if duplicate is not None:
                 prepared.append((item_text, None))
                 continue
             pending_at.append(len(prepared))
             pending_texts.append(item_text)
             prepared.append((item_text, None))
         if pending_texts:
+            embed_started = time.perf_counter()
             try:
                 if (source or "").strip() == "document":
                     vectors = _embed_cached(pending_texts, rt.DOC_EMBED_CACHE)
                 else:
                     vectors = _embed_new_items(pending_texts)
             except Exception:
+                _timing_add("embed_ms", embed_started)
                 rt.logger.exception("embed failed before write lock")
                 return rt._internal_error(started, "memory_add")
+            _timing_add("embed_ms", embed_started)
             for index, vector in zip(pending_at, vectors, strict=True):
                 prepared[index] = (prepared[index][0], vector)
+        lock_started = time.perf_counter()
         acquired = rt._acquire_write_lock("memory_add")
+        _timing_add("lock_ms", lock_started)
         if not acquired:
             return rt._finish(
                 {"ok": False, "error": "memory store is busy, retry shortly"},
@@ -567,13 +629,17 @@ def memory_add(
             for item_text, vector in prepared:
                 link_old: str | None = None
                 if dedupe:
+                    exact_started = time.perf_counter()
                     duplicate = _find_duplicate(dedupe_ids, item_text)
+                    _timing_add("exact_ms", exact_started)
                     if duplicate is not None:
                         _promote_low_trust_restatement(str(duplicate["id"]), trust)
                         duplicates.append(duplicate)
                         continue
                     if vector is not None:
+                        near_started = time.perf_counter()
                         near = _find_near_duplicate(dedupe_ids, vector)
+                        _timing_add("near_ms", near_started)
                         if near is not None:
                             longer = _extends(item_text, str(near.get("memory") or ""))
                             if longer and replaced_id is None:
@@ -584,11 +650,14 @@ def memory_add(
                 if vector is None:
                     # Pre-checked as a duplicate but the original vanished while we
                     # waited for the lock. Rare path: embed here rather than skip.
+                    embed_started = time.perf_counter()
                     try:
                         vector = rt.memory.embedding_model.embed(item_text, "add")
                     except Exception:
+                        _timing_add("embed_ms", embed_started)
                         rt.logger.exception("embed failed after dedupe changed")
                         return rt._internal_error(started, "memory_add")
+                    _timing_add("embed_ms", embed_started)
                 doc_path = (document_path or "").strip().replace("\\", "/")[:512]
                 metadata: dict[str, Any] = {
                     "scope": scope,
@@ -629,6 +698,7 @@ def memory_add(
                 ):
                     metadata["staging"] = True
                     metadata["staging_reason"] = policy.STAGING_LOW_TRUST
+                upsert_started = time.perf_counter()
                 result = rt.memory.add(
                     [{"role": "user", "content": item_text}],
                     user_id=user_id,
@@ -636,6 +706,7 @@ def memory_add(
                     expiration_date=expiration,
                     vector=vector,
                 )
+                _timing_add("upsert_ms", upsert_started)
                 rows = _add_results(result)
                 added.extend(rows)
                 for row in rows:
@@ -746,9 +817,15 @@ def memory_add(
             if supersede_error:
                 payload["supersede_error"] = supersede_error
         payload.update(secret_fields)
-        return rt._finish(payload, started, "memory_add")
+        finished = rt._finish(payload, started, "memory_add")
+        bucket = _WRITE_TIMING.get()
+        if bucket is not None:
+            rt.logger.info("memory_add timing %s", bucket.line())
+        return finished
     except Exception:
         return rt._internal_error(started, "memory_add")
+    finally:
+        _WRITE_TIMING.reset(timing_token)
 
 
 def memory_update(

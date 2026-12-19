@@ -226,11 +226,22 @@ def _question_row(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _report_path(stored: str) -> Path:
+    path = Path(stored)
+    return path if path.is_absolute() else rt.ROOT / path
+
+
+def _embed_model(stored: str) -> str:
+    body = _load(_report_path(stored))
+    return _text(body.get("embed_model")) if body else ""
+
+
 def _run_row(row: sqlite3.Row) -> dict[str, Any]:
+    path = str(row["path"] or "")
     return {
         "id": int(row["id"]),
         "created_at": row["created_at"],
-        "path": row["path"],
+        "path": path,
         "question_set_id": row["question_set_id"],
         "recall_at_5": row["recall_at_5"],
         "top1": row["top1"],
@@ -240,6 +251,7 @@ def _run_row(row: sqlite3.Row) -> dict[str, Any]:
         "p99_ms": row["p99_ms"],
         "abstain_empty": row["abstain_empty"],
         "abstain_queries": row["abstain_queries"],
+        "embed_model": _embed_model(path),
     }
 
 

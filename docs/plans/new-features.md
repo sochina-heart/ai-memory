@@ -1,17 +1,35 @@
 # 还没做的功能
 
-截至 2026-12-19。这里只记还没做的产品功能，尚未排期。落地前需要单独确认范围、默认开关和兼容性。
+截至 2026-12-19。这里只记还没做、而且还能改的项，尚未排期。落地前需要单独确认范围、默认开关和兼容性。
 
 明确先不做的项在 [remaining.md](remaining.md)。设计上仍开着的问题在 [open-questions.md](../design/open-questions.md)。
 
+2026-12-19 部署后对 NAS 现网复核：集合 `ai-memory-v5` 约 2727 条，`indexed_vectors_count` 为 0；嵌入是本机 `qwen3-embedding-0.6b`（1024 维），对话模型 `deepseek-v4.1-flash-1214`。缓存走 Garnet，整理和图队列走 NATS，Graphiti 已连上。嵌入车道已在跑，前台 `wait_ms` 为 0。keyword 检索「部署」约 30 ms；同一句第二次 hybrid 约 288 ms，semantic 约 293 ms。当天 `memory_add` p50 约 770 ms，前台嵌入大约 57 ms。
+
+本分支的存量近重回填扫描、检索/写入分段计时、负反馈回归题与分数趋势、服务健康检查定时任务（定时任务页可改间隔和立即运行，结果接口 `GET/POST /dashboard/health-check`）、负反馈回归独立定时任务与 `GET/POST /dashboard/eval-feedback` 接口已于 2026-12-19 部署到 NAS（后端+前端）；相关文档已按现网更新，页面契约和用例都在 `tests/`。
+
 ## 优先推荐
 
-### 3. 评测回归还剩的两块
+### 1. 正式环境存量近重回填
 
-- 已有：系统设置「召回测评」可以定时或手动重跑 `data/eval-questions.json`，页面给出最近一次 recall@5 / top1。造题仍是手动，定时不调对话模型。每次造题和跑分都归档题面与报告，「造题记录」「评测记录」两个窗口可查看历次编号、时间和文件，不再只留最近一条。
-- 还没做：把 `memory_feedback` 的负反馈累积成回归题；把多次分数画成趋势（记录已留，趋势图还没做）。
-- 约束：沿用 `docs/testing/eval-history.md` 的协议和基线，不更换嵌入模型。
+- 已有：写入近重、跨层折叠、审核合并。扫描默认走完整库；「可合并」可以先出报告，确认后再写入候选表。建议保留会优先留核心槽和受保护记忆。代码见 [open-questions.md](../design/open-questions.md) N1。
+- 还没做：正式环境已扫描并写入 92 对待审（2026-12-19 查），还没人工合并。同一条偏好仍可能同时出现在核心槽、日终摘要和蒸馏 fact 里。
+- 做法：先 dry-run 出报告，人工确认后再写入候选、再隐藏。不自动合并，不物理删除。对正式库执行前要在当次对话里明确同意。
+
+### 2. 热检索里的向量查询
+
+- 已有：keyword 大约 30 ms。成功的 `memory_search` 另写一行 `timing`，拆开 `embed_ms`、`query_ms`（`points/query`）、`payload_ms`（单独 retrieve）和 `stamp_ms`（访问回写）。这行不进返回值，召回、RRF 和弃答不变。已部署到 NAS。
+- 还没做：部署后的现网日志还没出现这组分段（尚无新的 hybrid / semantic 样本），所以还不能决定减往返或改请求字段。命中查询向量缓存后，hybrid / semantic 仍约 288/293 ms。
+- 做法：用同一句热查询看这四个数，再决定。不提前建 HNSW，不调低 `full_scan_threshold`。测量口径见 [performance.md](../design/performance.md)。
+
+### 3. 写入返回前的剩余等待
+
+- 已有：嵌入车道把前台写入和后台抽取分开。返回的编号必须已经能搜到原文。成功的 `memory_add` 另写一行 `timing`，拆开 `exact_ms`、`embed_ms`、`lock_ms`、`near_ms`、`upsert_ms`。这行不进返回值。已部署到 NAS。
+- 还没做：部署后的现网日志还没出现 `memory_add timing` 行（尚无新的写入样本），所以还不能决定减哪一跳。嵌入之后仍有精确查重 scroll、近重 query、`wait=true` 的 upsert。
+- 做法：看这几个数，再减能减的往返。不改成先返回编号、后台再嵌。
 
 ## 建议优先级
 
-优先推荐里还开着的是负反馈回归题和分数趋势。
+1. 存量近重回填（先 dry-run）
+2. 向量查询计量
+3. 写入剩余等待计量

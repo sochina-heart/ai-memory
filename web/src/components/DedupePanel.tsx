@@ -14,7 +14,7 @@ import { Tag } from './ui/Tag.tsx'
 import { PAGE_SIZE_DEFAULT } from '../constants.ts'
 import { formatStamp } from '../format.ts'
 import { useSession } from '../session.tsx'
-import type { DedupeCandidate, MemoryItem } from '../types.ts'
+import type { DedupeCandidate, DedupeScan, MemoryItem } from '../types.ts'
 
 const STATUSES = [
   { value: 'pending', label: '待处理' },
@@ -23,10 +23,43 @@ const STATUSES = [
   { value: '', label: '全部' },
 ]
 
+const POLL_MS = 2_000
+
+const EMPTY_SCAN: DedupeScan = {
+  running: false,
+  dry_run: true,
+  examined: 0,
+  failures: 0,
+  pairs: 0,
+  stored: 0,
+  report: '',
+  error: '',
+  truncated: false,
+  can_store: false,
+  project: '',
+}
+
 function relationLabel(value: string): string {
   if (value === 'contains') return '一句包含另一句'
   if (value === 'near') return '近重'
   return value || '未知关系'
+}
+
+function layerLabel(memory: MemoryItem | undefined): string {
+  if (!memory) return ''
+  if (memory.core) {
+    const slot = memory.slot === 'where' || memory.slot === 'task' ? memory.slot : 'who'
+    return `核心/${slot}`
+  }
+  if (memory.source === 'daily_summary' || memory.category === 'summary') return '日终摘要'
+  if (memory.source === 'distilled_fact') return '蒸馏事实'
+  if (memory.source === 'document') return '文档'
+  if (memory.source === 'topic_card') return '主题卡'
+  return memory.category || memory.source || ''
+}
+
+function locked(memory: MemoryItem | undefined): boolean {
+  return Boolean(memory?.core || memory?.protected)
 }
 
 function chainText(memory: MemoryItem | undefined): string {
@@ -38,6 +71,23 @@ function chainText(memory: MemoryItem | undefined): string {
   return parts.join('，')
 }
 
+function scanText(scan: DedupeScan): string {
+  if (scan.running) return '正在扫描存量近重，只出报告，不改记忆。'
+  if (scan.error) return scan.error
+  if (!scan.examined && !scan.pairs && !scan.report) {
+    return '还没有扫过存量。先出报告，确认后再写入候选表。'
+  }
+  const parts = [
+    `扫描 ${scan.examined} 条`,
+    `失败 ${scan.failures} 次`,
+    `候选 ${scan.pairs} 对`,
+  ]
+  if (scan.truncated) parts.push('没有扫完整库')
+  if (scan.dry_run) parts.push('只出了报告')
+  else if (scan.stored) parts.push(`写入 ${scan.stored} 对`)
+  return parts.join('，') + '。'
+}
+
 function Side({
   title,
   memoryId,
@@ -46,6 +96,7 @@ function Side({
   suggested,
   pending,
   busy,
+  dropBlocked,
   onKeep,
 }: {
   title: string
@@ -55,13 +106,17 @@ function Side({
   suggested: boolean
   pending: boolean
   busy: boolean
+  dropBlocked: boolean
   onKeep: () => void
 }) {
   const chain = chainText(memory)
+  const layer = layerLabel(memory)
   return (
     <div className={suggested ? 'dedupe-side is-suggested' : 'dedupe-side'}>
       <div className="dedupe-side-head">
         <span>{title}</span>
+        {layer ? <Tag>{layer}</Tag> : null}
+        {memory?.protected ? <Tag tone="warning">受保护</Tag> : null}
         {suggested ? <Tag tone="success">建议保留</Tag> : null}
       </div>
       <p className="dedupe-text">
@@ -70,9 +125,17 @@ function Side({
       {chain ? <p className="help">{chain}</p> : null}
       <p className="mono scope">{memoryId}</p>
       {pending ? (
-        <Button size="sm" variant={suggested ? 'primary' : 'default'} disabled={busy || missing} onClick={onKeep}>
+        <Button
+          size="sm"
+          variant={suggested ? 'primary' : 'default'}
+          disabled={busy || missing || dropBlocked}
+          onClick={onKeep}
+        >
           保留这条
         </Button>
+      ) : null}
+      {pending && dropBlocked ? (
+        <p className="help">另一条是核心槽或受保护记忆，不能合并掉。</p>
       ) : null}
     </div>
   )
@@ -93,21 +156,24 @@ export function DedupePanel() {
     has_prev: false,
     has_next: false,
   })
+  const [scan, setScan] = useState<DedupeScan>(EMPTY_SCAN)
   const [memories, setMemories] = useState<Record<string, MemoryItem | null>>({})
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<number | null>(null)
+  const [scanBusy, setScanBusy] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
-    setLoading(true)
+    if (!scan.running) setLoading(true)
     setError(null)
     loadDedupeCandidates(page, pageSize, status, token, controller.signal)
       .then((view) => {
         setRecords(view.records)
         setPagination(view.pagination)
+        if (view.scan) setScan(view.scan)
         setLoading(false)
       })
       .catch((reason) => {
@@ -117,7 +183,15 @@ export function DedupePanel() {
         setLoading(false)
       })
     return () => controller.abort()
-  }, [page, pageSize, status, token, reloadKey])
+  }, [page, pageSize, status, token, reloadKey, scan.running])
+
+  useEffect(() => {
+    if (!scan.running) return
+    const timer = window.setInterval(() => {
+      setReloadKey((value) => value + 1)
+    }, POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [scan.running])
 
   useEffect(() => {
     if (!records || records.length === 0) return
@@ -143,6 +217,38 @@ export function DedupePanel() {
     })
     return () => controller.abort()
   }, [records, token])
+
+  async function startScan() {
+    setScanBusy(true)
+    setError(null)
+    try {
+      const result = await decideDedupe({ action: 'scan' }, token)
+      if (result.scan) setScan(result.scan)
+      setNotice('已开始扫描。报告出来之前不会写入候选，也不会隐藏记忆。')
+      setReloadKey((value) => value + 1)
+    } catch (reason) {
+      setError(errorText(reason))
+    } finally {
+      setScanBusy(false)
+    }
+  }
+
+  async function storeScan() {
+    setScanBusy(true)
+    setError(null)
+    try {
+      const result = await decideDedupe({ action: 'store' }, token)
+      if (result.scan) setScan(result.scan)
+      setNotice(`已写入 ${result.stored ?? 0} 对待审。合并之前两条都还在检索里。`)
+      setStatus('pending')
+      setPage(1)
+      setReloadKey((value) => value + 1)
+    } catch (reason) {
+      setError(errorText(reason))
+    } finally {
+      setScanBusy(false)
+    }
+  }
 
   async function keep(row: DedupeCandidate, keepId: string) {
     setBusyId(row.id)
@@ -172,10 +278,24 @@ export function DedupePanel() {
     }
   }
 
+  const scanning = scan.running || scanBusy
+
   return (
     <section className="config-block">
       {error ? <Banner tone="bad" text={error} onClose={() => setError(null)} /> : null}
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
+      <div className="dedupe-scan">
+        <p className="help">{scanText(scan)}</p>
+        {scan.report ? <p className="mono scope">{scan.report}</p> : null}
+        <div className="row-actions">
+          <Button size="sm" variant="primary" disabled={scanning} onClick={() => void startScan()}>
+            扫描存量
+          </Button>
+          <Button size="sm" disabled={scanning || !scan.can_store} onClick={() => void storeScan()}>
+            写入候选表
+          </Button>
+        </div>
+      </div>
       <div className="fields review-filters">
         <label>
           状态
@@ -192,12 +312,16 @@ export function DedupePanel() {
       </div>
       <p className="help">合并只把没被选中的那条标成失效，不从库里删掉。受保护的记忆和核心槽不能被合并掉。</p>
       {!records || records.length === 0 ? (
-        <p className="empty">{loading ? '正在读取…' : error ? '读取失败。' : '没有候选对。'}</p>
+        <p className="empty">
+          {loading ? '正在读取…' : error ? '读取失败。' : '没有候选对。先扫描存量，确认报告后再写入候选表。'}
+        </p>
       ) : (
         <div className="dedupe-list">
           {records.map((row) => {
             const pending = row.status === 'pending'
             const busy = busyId === row.id
+            const left = memories[row.left_id] ?? undefined
+            const right = memories[row.right_id] ?? undefined
             return (
               <article key={row.id} className="dedupe-pair">
                 <header className="dedupe-pair-head">
@@ -211,21 +335,23 @@ export function DedupePanel() {
                   <Side
                     title="左侧"
                     memoryId={row.left_id}
-                    memory={memories[row.left_id] ?? undefined}
+                    memory={left}
                     missing={memories[row.left_id] === null}
                     suggested={row.suggested_keep === row.left_id}
                     pending={pending}
                     busy={busy}
+                    dropBlocked={locked(right)}
                     onKeep={() => void keep(row, row.left_id)}
                   />
                   <Side
                     title="右侧"
                     memoryId={row.right_id}
-                    memory={memories[row.right_id] ?? undefined}
+                    memory={right}
                     missing={memories[row.right_id] === null}
                     suggested={row.suggested_keep === row.right_id}
                     pending={pending}
                     busy={busy}
+                    dropBlocked={locked(left)}
                     onKeep={() => void keep(row, row.right_id)}
                   />
                 </div>

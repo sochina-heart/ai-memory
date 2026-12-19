@@ -4199,6 +4199,63 @@ label.switch .switch-state {
   font-size: 12px;
 }
 
+.eval-trend-block {
+  margin-top: 16px;
+}
+
+.eval-trend svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 8px;
+}
+
+.eval-trend-axis {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.eval-trend-tick {
+  fill: var(--faint);
+  font-size: 11px;
+}
+
+.eval-trend-recall {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.eval-trend-top1 {
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+}
+
+.eval-trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.eval-trend-recall-key::before,
+.eval-trend-top1-key::before {
+  content: '';
+  display: inline-block;
+  width: 16px;
+  height: 0;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-top: 2px solid var(--accent);
+}
+
+.eval-trend-top1-key::before {
+  border-top-style: dashed;
+  border-top-color: var(--ink);
+}
+
 .schedule-history {
   list-style: none;
   margin: 6px 0 0;
@@ -4731,6 +4788,13 @@ p.empty {
 }
 
 
+
+.dedupe-scan {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
 
 .dedupe-list {
   display: flex;

@@ -261,6 +261,18 @@ def _health(_manual: bool) -> Outcome:
     return Outcome(text=f"巡检 {total} 条", stats=stats)
 
 
+def _health_check(_manual: bool) -> Outcome:
+    from app import health_check
+
+    ok, text, result = health_check.run()
+    return Outcome(
+        ok=ok,
+        text=text,
+        stats=result,
+        wait=float(rt.HEALTH_CHECK_INTERVAL),
+    )
+
+
 def _review(_manual: bool) -> Outcome:
     # `_archive_expired` writes the row itself; the sweep and the button share that sentence.
     moved = _bg()._archive_expired()
@@ -347,6 +359,28 @@ def _eval_recall(manual: bool) -> Outcome:
     return Outcome(text=str(result.get("text") or "测评已开始"), record=False)
 
 
+def _eval_feedback(_manual: bool) -> Outcome:
+    from app import eval_feedback
+
+    summary = eval_feedback.score()
+    wait = float(rt.EVAL_FEEDBACK_INTERVAL)
+    if summary is None:
+        if eval_feedback.count() == 0:
+            return Outcome(text="回归题 0 条", stats={"queries": 0}, wait=wait)
+        return Outcome(ok=False, text="回归题打分失败", wait=wait)
+    text = f"回归题 {summary.get('queries') or 0} 条"
+    recall = summary.get("recall_at_5")
+    top1 = summary.get("top1")
+    misses = summary.get("misses")
+    if isinstance(recall, (int, float)):
+        text += f" · recall@5 {float(recall):.3f}"
+    if isinstance(top1, (int, float)):
+        text += f" · top1 {float(top1):.3f}"
+    if isinstance(misses, int):
+        text += f" · 未命中 {misses}"
+    return Outcome(text=text, stats=summary, wait=wait)
+
+
 def _backup(_manual: bool) -> Outcome:
     # The backup loop records its own sentence. The button only needs a short result.
     ok = bool(_bg()._scheduled_backup("manual"))
@@ -380,11 +414,13 @@ JOBS: dict[str, Job] = {
         ),
         Job("tally", _tally, enabled=_flag("TALLY"), namespace_attr="_tally_next"),
         Job("health_report", _health),
+        Job("health_check", _health_check),
         Job("review", _review),
         Job("triage", _triage),
         Job("summary", _summary),
         Job("backup", _backup),
         Job("eval_recall", _eval_recall, enabled=_flag("EVAL_RECALL")),
+        Job("eval_feedback", _eval_feedback),
     )
 }
 
@@ -503,6 +539,18 @@ def run_due(
         eval_recall.maybe_due()
     except Exception:
         rt.logger.exception("eval recall pass failed")
+    try:
+        from app import health_check
+
+        health_check.maybe_due()
+    except Exception:
+        rt.logger.exception("health check pass failed")
+    try:
+        from app import eval_feedback
+
+        eval_feedback.maybe_due()
+    except Exception:
+        rt.logger.exception("eval feedback pass failed")
     return (
         deadlines["backfill"],
         deadlines["evolve"],

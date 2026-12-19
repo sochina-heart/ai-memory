@@ -6,7 +6,7 @@ import math
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -23,6 +23,38 @@ _TIMELINE_EXCERPT = 160
 _GRAPH_SEED_CAP = 12
 _ENTITY_RRF_CAP = 8
 _ENTITY_HOPS = 2
+_SEARCH_TIMING: contextvars.ContextVar[_SearchTiming | None] = contextvars.ContextVar(
+    "ai_memory_search_timing", default=None
+)
+
+
+@dataclass
+class _SearchTiming:
+    """Wall time of the vector hops inside one memory_search. Log only."""
+
+    embed_ms: float = 0.0
+    query_ms: float = 0.0
+    payload_ms: float = 0.0
+    stamp_ms: float = 0.0
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def add(self, name: str, started: float) -> None:
+        delta = (time.perf_counter() - started) * 1000.0
+        with self.lock:
+            setattr(self, name, getattr(self, name) + delta)
+
+    def line(self) -> str:
+        with self.lock:
+            return (
+                f"embed_ms={self.embed_ms:.1f} query_ms={self.query_ms:.1f} "
+                f"payload_ms={self.payload_ms:.1f} stamp_ms={self.stamp_ms:.1f}"
+            )
+
+
+def _timing_add(name: str, started: float) -> None:
+    bucket = _SEARCH_TIMING.get()
+    if bucket is not None:
+        bucket.add(name, started)
 
 
 def _screen_gap_query(text: str) -> tuple[str, bool]:
@@ -61,6 +93,9 @@ def _finish_search(
 
 def _measured_search(payload: dict[str, Any], started: float, label: str) -> dict[str, Any]:
     finished = rt._finish(payload, started, label)
+    bucket = _SEARCH_TIMING.get()
+    if bucket is not None:
+        rt.logger.info("%s timing %s", label, bucket.line())
     try:
         from app import metrics
 
@@ -453,18 +488,23 @@ def _dense_search(
         return [], True
     if not hasattr(rt.memory, "vector_store"):
         return [], True
+    embed_started = time.perf_counter()
     vector = rt._embed_query(query_text)
+    _timing_add("embed_ms", embed_started)
     if vector is None:
         return [], True
     user_ids = [user_id for user_id, _ in scopes]
     filters: dict[str, Any] = (
         {"user_id": user_ids[0]} if len(user_ids) == 1 else {"user_id": {"in": user_ids}}
     )
+    query_started = time.perf_counter()
     try:
         raw = rt.memory.vector_store.search(query_text, vector, limit, filters)
     except Exception:
+        _timing_add("query_ms", query_started)
         rt.logger.warning("direct vector search failed", exc_info=True)
         return [], True
+    _timing_add("query_ms", query_started)
     scope_by_user = {user_id: scope for user_id, scope in scopes}
     hits = _parse_hits(
         raw,
@@ -488,6 +528,7 @@ def _points_items(
         return {}
     found: dict[str, dict[str, Any]] = {}
     ids = [str(point_id) for point_id in point_ids]
+    payload_started = time.perf_counter()
     for start in range(0, len(ids), 128):
         batch = ids[start : start + 128]
         try:
@@ -513,6 +554,7 @@ def _points_items(
             found[str(point.id)] = rt._payload_item(
                 str(point.id), None, payload, rt._scope_of(payload)
             )
+    _timing_add("payload_ms", payload_started)
     return found
 
 
@@ -1291,7 +1333,9 @@ def _publish_hits(
     """
     known = {str(item.get("id") or "") for item in results}
     if not rt.GRAPH.enabled:
+        stamp_started = time.perf_counter()
         rt._reinforce(results)
+        _timing_add("stamp_ms", stamp_started)
         _attach_related(
             payload,
             results,
@@ -1308,10 +1352,13 @@ def _publish_hits(
     failed: list[Exception | None] = [None, None]
 
     def stamp() -> None:
+        stamp_started = time.perf_counter()
         try:
             rt._reinforce(results)
         except Exception as exc:
             failed[0] = exc
+        finally:
+            _timing_add("stamp_ms", stamp_started)
 
     link_ctx = contextvars.copy_context()
 
@@ -1334,7 +1381,8 @@ def _publish_hits(
         except Exception as exc:
             failed[1] = exc
 
-    stamp_thread = threading.Thread(target=stamp, name="ai-memory-reinforce")
+    stamp_ctx = contextvars.copy_context()
+    stamp_thread = threading.Thread(target=stamp_ctx.run, args=(stamp,), name="ai-memory-reinforce")
     link_thread = threading.Thread(target=link, name="ai-memory-related")
     stamp_thread.start()
     link_thread.start()
@@ -1428,6 +1476,7 @@ def memory_search(
     from app import graphiti_memory
 
     search_pass = graphiti_memory.open_search_pass()
+    timing_token = _SEARCH_TIMING.set(_SearchTiming())
     try:
         budget, budget_error = rt._parse_max_tokens(max_tokens)
         if budget_error or budget is None:
@@ -1770,6 +1819,7 @@ def memory_search(
     except Exception:
         return rt._internal_error(started, "memory_search")
     finally:
+        _SEARCH_TIMING.reset(timing_token)
         graphiti_memory.close_search_pass(search_pass)
 
 

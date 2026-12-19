@@ -31,11 +31,13 @@ JOBS: tuple[tuple[str, str, str], ...] = (
     ("workflow_review", "工作流复查清理", "维护"),
     ("tally", "库盘点", "维护"),
     ("health_report", "记忆巡检", "维护"),
+    ("health_check", "服务健康检查", "维护"),
     ("review", "审核归档", "审核"),
     ("triage", "自动分类", "审核"),
     ("summary", "日终总结", "生成"),
     ("backup", "每日备份", "备份"),
     ("eval_recall", "召回测评", "测评"),
+    ("eval_feedback", "负反馈回归", "测评"),
 )
 
 _JOB_KEYS = frozenset(key for key, _label, _group in JOBS)

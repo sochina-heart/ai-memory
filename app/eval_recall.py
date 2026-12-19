@@ -166,11 +166,19 @@ def snapshot() -> dict[str, Any]:
     with _LOCK:
         running = _alive()
         phase = _PHASE if running else "idle"
+    from app import eval_feedback
+
+    try:
+        feedback = eval_feedback.snapshot()
+    except Exception:
+        rt.logger.exception("eval feedback snapshot failed")
+        feedback = {"count": 0, "report": None}
     return {
         "running": running,
         "phase": phase,
         "questions": _question_view(),
         "report": _report_view(),
+        "feedback": feedback,
     }
 
 
@@ -243,6 +251,12 @@ def _run_score() -> None:
     from app import eval_archive
 
     eval_archive.archive_run()
+    try:
+        from app import eval_feedback
+
+        eval_feedback.score()
+    except Exception:
+        rt.logger.exception("eval feedback score failed")
     _finish(True, _score_text(report), stats, arm=True)
 
 

@@ -2,11 +2,13 @@
 
 Dry run by default: it writes a report under `data/dedupe/` and does not insert
 rows or change any memory. `--write` inserts pending pairs. Merge and dismiss
-are explicit.
+are explicit. `--limit 0` (the default) walks the collection, up to 20000
+visible points.
 
     python scripts/dedupe_backfill.py
-    python scripts/dedupe_backfill.py --write --limit 200
+    python scripts/dedupe_backfill.py --write
     python scripts/dedupe_backfill.py --project ai-memory
+    python scripts/dedupe_backfill.py --limit 200
     python scripts/dedupe_backfill.py --merge 4 --keep <memory-id>
     python scripts/dedupe_backfill.py --dismiss 4
 
@@ -32,7 +34,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Queue stored near-duplicate pairs")
     parser.add_argument("--write", action="store_true", help="insert pending pairs")
     parser.add_argument("--project", default="", help="limit the scan to one project")
-    parser.add_argument("--limit", type=int, default=200, help="points to examine (1-5000)")
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=0,
+        help="points to examine; 0 scans the collection (cap 20000)",
+    )
     parser.add_argument("--out", default="", help="report directory, default data/dedupe")
     parser.add_argument("--merge", type=int, default=0, help="candidate id to merge")
     parser.add_argument("--keep", default="", help="memory id that stays visible")
@@ -57,7 +64,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     result = job.run(
         project=args.project or None,
-        limit=args.limit,
+        limit=None if args.limit <= 0 else args.limit,
         write_rows=args.write,
         directory=Path(args.out) if args.out else None,
     )
@@ -68,6 +75,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"扫描 {result['examined']} 条，失败 {result['failures']} 次，"
         f"候选 {result['pairs']} 对"
         + (f"，写入 {result['stored']}" if args.write else "（dry-run，未写入）")
+        + ("，未扫完整库" if result.get("truncated") else "")
     )
     if result.get("report"):
         print(f"报告：{result['report']}")

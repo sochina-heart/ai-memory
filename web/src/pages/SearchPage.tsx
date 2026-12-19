@@ -485,6 +485,7 @@ export function SearchPage() {
       <MemoryPanel
         id={params.get('id')}
         presentation="drawer"
+        query={urlQuery}
         onClose={() => setQuery({ id: null })}
         onOpenId={(next) => setQuery({ id: next })}
         onChanged={(message) => {

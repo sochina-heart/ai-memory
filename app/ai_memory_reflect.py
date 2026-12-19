@@ -574,6 +574,7 @@ def memory_feedback(
     memory_id: str,
     verdict: str = "wrong",
     project: str | None = None,
+    query: str | None = None,
 ) -> dict[str, Any]:
     """Record that one stored memory was useful or wrong.
 
@@ -589,6 +590,8 @@ def memory_feedback(
     promote_pending when that slot already holds other text. The workflow point
     stays stored either way.
     Pass the same project used to read it. A memory outside that scope is rejected.
+    Pass the search query that retrieved it when the verdict is wrong. That pair
+    is kept as a regression case. A missing query still records the feedback.
     """
     started = time.perf_counter()
     try:
@@ -709,6 +712,13 @@ def memory_feedback(
         if promote is not None:
             _promote_workflow(promote._replace(memory_id=wanted))
         rt._invalidate_brief_cache()
+        if chosen == "wrong" and query:
+            try:
+                from app import eval_feedback
+
+                eval_feedback.remember(wanted, query, project)
+            except Exception:
+                rt.logger.exception("eval feedback case was not stored")
         body: dict[str, Any] = {
             "ok": True,
             "id": wanted,

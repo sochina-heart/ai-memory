@@ -489,9 +489,13 @@ export function loadDedupeCandidates(
 }
 
 export function decideDedupe(
-  body: { id: number; action: 'dismiss' } | { id: number; action: 'merge'; keep_id: string },
+  body:
+    | { id: number; action: 'dismiss' }
+    | { id: number; action: 'merge'; keep_id: string }
+    | { action: 'scan'; project?: string }
+    | { action: 'store' },
   token: string,
-): Promise<{ ok?: boolean; error?: string }> {
+): Promise<{ ok?: boolean; error?: string; stored?: number; scan?: DedupeList['scan'] }> {
   assertBody(body)
   return expectOk(
     send('/dashboard/dedupe-candidates', { method: 'POST', body, token, timeoutMs: 30_000 }),
@@ -797,6 +801,24 @@ export type EvalRecallReport = {
   overlap_violations?: number
 }
 
+export type EvalFeedbackReport = {
+  ran_at?: string
+  embed_model?: string
+  mode?: string
+  limit?: number
+  queries?: number
+  answered?: number
+  skipped?: number
+  recall_at_5?: number | null
+  top1?: number | null
+  misses?: number
+}
+
+export type EvalFeedbackView = {
+  count: number
+  report: EvalFeedbackReport | null
+}
+
 export type EvalRecallView = {
   ok: boolean
   enabled: boolean
@@ -806,6 +828,7 @@ export type EvalRecallView = {
   phase: 'idle' | 'run' | 'generate' | string
   questions: EvalRecallQuestionFile | null
   report: EvalRecallReport | null
+  feedback?: EvalFeedbackView | null
   history: ScheduleRun[]
   last: ScheduleRun | null
   text?: string
@@ -867,6 +890,7 @@ export type EvalRunRecord = {
   p99_ms: number | null
   abstain_empty: number | null
   abstain_queries: number | null
+  embed_model?: string
 }
 
 export function loadEvalQuestions(token: string): Promise<{ ok: boolean; records: EvalQuestionRecord[] }> {

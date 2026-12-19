@@ -82,6 +82,7 @@ export type MemoryItem = {
   provenance_scope?: string | null
   core?: boolean
   slot?: string | null
+  protected?: boolean | string | null
   active?: boolean
   sources?: string[]
   reason?: string | null
@@ -144,10 +145,25 @@ export type DedupeCandidate = {
   status: 'pending' | 'merged' | 'dismissed' | string
 }
 
+export type DedupeScan = {
+  running: boolean
+  dry_run: boolean
+  examined: number
+  failures: number
+  pairs: number
+  stored: number
+  report: string
+  error: string
+  truncated: boolean
+  can_store: boolean
+  project: string
+}
+
 export type DedupeList = {
   ok?: boolean
   records: DedupeCandidate[]
   pagination: Pagination
+  scan?: DedupeScan
 }
 
 export type RetentionSettings = {

@@ -1,6 +1,6 @@
 # 嵌入车道
 
-2026-12-18。代码已落在 `app/embed_lane.py`，前台嵌入走 `OpenAICompatEmbedder`，Graphiti 的分批嵌入单独占后台车道。distill、absorb、日终总结和文档入库线程标成后台，Graphiti 和 distill 循环在取下一条任务前让路。还没上 NAS。用例已落在 [tests/test_embed_lane.py](../../tests/test_embed_lane.py)。目标是写入和后台抽取同时发生时，前台不再和后台抢同一台嵌入服务。
+2026-12-18。代码已落在 `app/embed_lane.py`，前台嵌入走 `OpenAICompatEmbedder`，Graphiti 的分批嵌入单独占后台车道。distill、absorb、日终总结和文档入库线程标成后台，Graphiti 和 distill 循环在取下一条任务前让路。2026-12-19 已部署到 NAS 现网，嵌入车道在跑，采样窗口前台 `wait_ms` 为 0。用例已落在 [tests/test_embed_lane.py](../../tests/test_embed_lane.py)。目标是写入和后台抽取同时发生时，前台不再和后台抢同一台嵌入服务。
 
 热检索、HNSW、Granian `workers` 不在这次里。换嵌入模型、先返回编号再后台嵌，也不在这次里。
 
@@ -35,7 +35,7 @@ Graphiti 消费循环在 `_graphiti_loop`，一次一条。absorb 由 `_distill_
 - 返回的编号必须已经能搜到原文。嵌入和 Qdrant 写入留在 `memory_add` 返回之前。
 - 不换嵌入模型，不改维度，不整库重嵌。
 - 不把 Granian `workers` 加到 1 以上。
-- 不为现在这 2540 条去建 HNSW，也不把热检索再改写成 Rust。命中缓存后的热检索大约 20 ms，是本机计算。
+- 不为现在这批点（2026-12-19 约 2727 条）去建 HNSW，也不把热检索再改写成 Rust。2026-12-19 现网采样命中查询向量缓存后的 hybrid / semantic 约 288 / 293 ms，先看 `timing` 分段。
 - 车道只包住打到嵌入服务的那一下 HTTP。Graphiti 和 absorb 的大模型调用在远端，一次几秒到十几秒，不能拿着车道。否则一笔 7 秒的实体抽取会把写入全部堵住。
 
 ## 车道
@@ -62,7 +62,7 @@ Graphiti 消费循环在 `_graphiti_loop`，一次一条。absorb 由 `_distill_
 3. Graphiti 分批嵌入改走后台。
 4. distill、absorb、reflect 标成后台，循环里让路。
 5. 本地先对行为：前台嵌入进行时，后台嵌不会同时打出去；前台一到，下一条后台嵌入会等。不写 `tests/`，用例另记待测清单。
-6. 确认后再上 NAS。空闲时 `memory_add` 的 p50 仍应在大约 600 ms。Graphiti 队列里还有任务时，前台等待只相当于一笔向量，不再把 p50 抬到大约 800 ms。队列里的抽取仍会做完，只是让开有人写的那几秒。
+6. 2026-12-19 已上 NAS 现网；采样窗口前台 `wait_ms` 为 0，当天 `memory_add` p50 约 770 ms、前台嵌入约 57 ms。Graphiti 队列里的抽取仍会做完，只是让开有人写的那几秒。
 
 验收看 `logs/service.out.log` 里新的车道日志，加上同一窗口的 `memory_add` `elapsed_ms`。不要拿单次 `memory_brief` 或混合工具的 p50 来比。
 

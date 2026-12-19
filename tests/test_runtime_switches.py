@@ -37,6 +37,8 @@ _RUNTIME_ENV_KEYS = (
     "AI_MEMORY_TALLY",
     "AI_MEMORY_TALLY_INTERVAL",
     "AI_MEMORY_HEALTH_REPORT_INTERVAL",
+    "AI_MEMORY_HEALTH_CHECK_INTERVAL",
+    "AI_MEMORY_EVAL_FEEDBACK_INTERVAL",
     "AI_MEMORY_BACKFILL_INTERVAL",
     "AI_MEMORY_BACKUP_INTERVAL",
     "AI_MEMORY_ACTIVITY",
@@ -114,6 +116,8 @@ def live(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         "COLD_INTERVAL": rt.COLD_INTERVAL,
         "PURGE_INTERVAL": rt.PURGE_INTERVAL,
         "HEALTH_REPORT_INTERVAL": rt.HEALTH_REPORT_INTERVAL,
+        "HEALTH_CHECK_INTERVAL": rt.HEALTH_CHECK_INTERVAL,
+        "EVAL_FEEDBACK_INTERVAL": rt.EVAL_FEEDBACK_INTERVAL,
         "WORKFLOW_REVIEW_SWEEP": rt.WORKFLOW_REVIEW_SWEEP,
         "WORKFLOW_REVIEW_SWEEP_INTERVAL": rt.WORKFLOW_REVIEW_SWEEP_INTERVAL,
         "WORKFLOW_REVIEW_TTL_DAYS": rt.WORKFLOW_REVIEW_TTL_DAYS,
@@ -190,6 +194,7 @@ def test_runtime_kind_lists_every_switch_the_page_renders(
         "gap_cosine_min",
         "gap_rrf_min",
         "gap_keep_days",
+        "health_check_interval",
     }
     assert fields["review_gate"].input == "bool"
     assert fields["rerank_bucket_learn"].input == "bool"
@@ -206,6 +211,7 @@ def test_runtime_kind_lists_every_switch_the_page_renders(
         "gap_cosine_min": "AI_MEMORY_GAP_COSINE_MIN",
         "gap_rrf_min": "AI_MEMORY_GAP_RRF_MIN",
         "gap_keep_days": "AI_MEMORY_GAP_KEEP_DAYS",
+        "health_check_interval": "AI_MEMORY_HEALTH_CHECK_INTERVAL",
     }
     for name, env in env_bindings.items():
         assert fields[name].env == env
@@ -708,6 +714,81 @@ def test_health_report_interval_is_bounded(
         monkeypatch.setenv("AI_MEMORY_HEALTH_REPORT_INTERVAL", raw)
     rt.reload_operator_switches()
     assert rt.HEALTH_REPORT_INTERVAL == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("10", 60), ("999999999", 31622400), (None, 3600)],
+)
+def test_health_check_interval_is_bounded(
+    monkeypatch: pytest.MonkeyPatch, live: None, raw: str | None, expected: int
+) -> None:
+    if raw is None:
+        monkeypatch.delenv("AI_MEMORY_HEALTH_CHECK_INTERVAL", raising=False)
+    else:
+        monkeypatch.setenv("AI_MEMORY_HEALTH_CHECK_INTERVAL", raw)
+    rt.reload_operator_switches()
+    assert rt.HEALTH_CHECK_INTERVAL == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("10", 60), ("999999999", 31622400), (None, 3600)],
+)
+def test_eval_feedback_interval_is_bounded(
+    monkeypatch: pytest.MonkeyPatch, live: None, raw: str | None, expected: int
+) -> None:
+    if raw is None:
+        monkeypatch.delenv("AI_MEMORY_EVAL_FEEDBACK_INTERVAL", raising=False)
+    else:
+        monkeypatch.setenv("AI_MEMORY_EVAL_FEEDBACK_INTERVAL", raw)
+    rt.reload_operator_switches()
+    assert rt.EVAL_FEEDBACK_INTERVAL == expected
+
+
+def test_schedule_page_saves_eval_feedback_interval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, live: None
+) -> None:
+    from app import dashboard
+
+    store = _store(monkeypatch, tmp_path)
+    try:
+        store.save("runtime", "default", {}, {}, select=True)
+        status, payload = dashboard._schedules_config(
+            {"key": "eval_feedback", "values": {"eval_feedback_interval": 7200}}
+        )
+    finally:
+        store.close()
+
+    assert status == 200
+    assert payload["restart_required"] is False
+    assert rt.EVAL_FEEDBACK_INTERVAL == 7200
+    assert os.environ["AI_MEMORY_EVAL_FEEDBACK_INTERVAL"] == "7200"
+    job = next(item for item in payload["jobs"] if item["key"] == "eval_feedback")
+    assert job["values"] == {"eval_feedback_interval": 7200}
+
+
+def test_schedule_page_saves_health_check_interval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, live: None
+) -> None:
+    from app import dashboard
+
+    store = _store(monkeypatch, tmp_path)
+    try:
+        store.save("runtime", "default", {}, {}, select=True)
+        status, payload = dashboard._schedules_config(
+            {"key": "health_check", "values": {"health_check_interval": 7200}}
+        )
+    finally:
+        store.close()
+
+    assert status == 200
+    assert payload["restart_required"] is False
+    assert rt.HEALTH_CHECK_INTERVAL == 7200
+    assert os.environ["AI_MEMORY_HEALTH_CHECK_INTERVAL"] == "7200"
+    assert payload["jobs"]
+    job = next(item for item in payload["jobs"] if item["key"] == "health_check")
+    assert job["values"] == {"health_check_interval": 7200}
 
 
 def test_schedule_page_saves_health_report_interval(

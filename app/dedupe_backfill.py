@@ -6,12 +6,14 @@ used to miss each other. It never deletes a point. A merge only writes
 `supersedes` / `invalid_at` after a person picks which id to keep.
 
 `candidate_pairs` is pure. `scan` is the Qdrant pass. Dry-run writes a report
-and does not insert rows.
+and does not insert rows. The dashboard starts that pass on a background
+thread so a full collection does not sit on the request.
 """
 
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +26,26 @@ from app import dedupe_candidates, policy
 Neighbor = Callable[[str, Sequence[float], str], list[dict[str, Any]] | None]
 _EXCERPT = 200
 _PAGE = 64
+_HARD_CAP = 20_000
+_NEIGHBOR_LIMIT = 32
+
+_LOCK = threading.Lock()
+_BUSY = False
+_THREAD: threading.Thread | None = None
+_LAST_PAIRS: list[dict[str, Any]] = []
+_LAST: dict[str, Any] = {
+    "running": False,
+    "dry_run": True,
+    "examined": 0,
+    "failures": 0,
+    "pairs": 0,
+    "stored": 0,
+    "report": "",
+    "error": "",
+    "truncated": False,
+    "can_store": False,
+    "project": "",
+}
 
 
 def candidate_pairs(
@@ -58,9 +80,9 @@ def candidate_pairs(
             if key in seen:
                 continue
             seen.add(key)
-            left_text, left_at = _side(point, match, point_id, left)
-            right_text, right_at = _side(point, match, point_id, right)
-            keep, relation = _suggest(left, left_text, left_at, right, right_text, right_at)
+            left_side = _side(point, match, point_id, left)
+            right_side = _side(point, match, point_id, right)
+            keep, relation = _suggest(left, left_side, right, right_side)
             try:
                 cosine = float(match.get("cosine"))
             except TypeError, ValueError:
@@ -74,23 +96,34 @@ def candidate_pairs(
                     "cosine": cosine,
                     "user_id": user_id,
                     "project": str(point.get("project") or match.get("project") or ""),
-                    "left_excerpt": _excerpt(left_text),
-                    "right_excerpt": _excerpt(right_text),
+                    "left_excerpt": _excerpt(left_side["text"]),
+                    "right_excerpt": _excerpt(right_side["text"]),
+                    "left_layer": _layer_label(left_side),
+                    "right_layer": _layer_label(right_side),
+                    "left_core": left_side["core"],
+                    "right_core": right_side["core"],
+                    "left_protected": left_side["protected"],
+                    "right_protected": right_side["protected"],
                 }
             )
     return pairs, failures
 
 
-def scan(*, project: str | None = None, limit: int = 200) -> dict[str, Any]:
-    """Scroll up to `limit` visible points and pair them inside their own scope."""
+def scan(*, project: str | None = None, limit: int | None = None) -> dict[str, Any]:
+    """Scroll visible points and pair them inside their own scope.
+
+    `limit` omitted or not positive walks the collection, up to 20000 points.
+    A positive limit stops after that many visible points.
+    """
     if rt.QDRANT_CLIENT is None or not hasattr(rt.memory, "vector_store"):
         return {"ok": False, "error": "dedupe scan requires Qdrant"}
-    cap = max(1, min(int(limit), 5000))
+    cap = _scan_cap(limit)
     allowed, scope_error = _scope_ids(project)
     if scope_error:
         return {"ok": False, "error": scope_error}
     examined: list[dict[str, Any]] = []
     offset: Any = None
+    truncated = False
     while len(examined) < cap:
         try:
             points, offset = rt.QDRANT_CLIENT.scroll(
@@ -105,7 +138,8 @@ def scan(*, project: str | None = None, limit: int = 200) -> dict[str, Any]:
             return {"ok": False, "error": "dedupe scan failed"}
         if not points:
             break
-        for point in points:
+        finished_page = True
+        for index, point in enumerate(points):
             payload = point.payload or {}
             if rt._is_hidden(payload):
                 continue
@@ -116,6 +150,7 @@ def scan(*, project: str | None = None, limit: int = 200) -> dict[str, Any]:
             text = rt._payload_text(payload)
             if vector is None or not text:
                 continue
+            core = policy.is_core(payload)
             examined.append(
                 {
                     "id": str(point.id),
@@ -124,17 +159,26 @@ def scan(*, project: str | None = None, limit: int = 200) -> dict[str, Any]:
                     "text": text,
                     "updated_at": str(payload.get("updated_at") or ""),
                     "vector": vector,
+                    "core": core,
+                    "protected": policy.is_protected(payload),
+                    "source": str(payload.get("source") or ""),
+                    "category": str(payload.get("category") or ""),
+                    "slot": policy.core_slot_of(payload) if core else "",
                 }
             )
             if len(examined) >= cap:
+                finished_page = index == len(points) - 1
                 break
+        if len(examined) >= cap and (not finished_page or offset is not None):
+            truncated = True
+            break
         if offset is None:
             break
 
     def neighbors(
         user_id: str, vector: Sequence[float], exclude_id: str
     ) -> list[dict[str, Any]] | None:
-        return write.near_matches([user_id], vector, exclude_id=exclude_id)
+        return write.near_matches([user_id], vector, exclude_id=exclude_id, limit=_NEIGHBOR_LIMIT)
 
     pairs, failures = candidate_pairs(examined, neighbors)
     return {
@@ -142,13 +186,14 @@ def scan(*, project: str | None = None, limit: int = 200) -> dict[str, Any]:
         "examined": len(examined),
         "failures": failures,
         "pairs": pairs,
+        "truncated": truncated,
     }
 
 
 def run(
     *,
     project: str | None = None,
-    limit: int = 200,
+    limit: int | None = None,
     write_rows: bool = False,
     directory: Path | None = None,
 ) -> dict[str, Any]:
@@ -164,13 +209,14 @@ def run(
             "failures": found["failures"],
             "dry_run": not write_rows,
             "project": project or "",
+            "truncated": bool(found.get("truncated")),
         },
         directory if directory is not None else report_dir(),
     )
     stored = 0
     if write_rows and pairs:
         stored = dedupe_candidates.upsert(rt.BACKUP_HISTORY_DB, pairs)
-    return {
+    result = {
         "ok": True,
         "dry_run": not write_rows,
         "examined": found["examined"],
@@ -178,7 +224,71 @@ def run(
         "pairs": len(pairs),
         "stored": stored,
         "report": str(report) if report is not None else "",
+        "truncated": bool(found.get("truncated")),
     }
+    _remember(result, pairs, can_store=not write_rows and bool(pairs))
+    return result
+
+
+def snapshot() -> dict[str, Any]:
+    """Last scan on this process. The candidate table is separate."""
+    with _LOCK:
+        return dict(_LAST)
+
+
+def start(
+    *,
+    project: str | None = None,
+    limit: int | None = None,
+    write_rows: bool = False,
+) -> dict[str, Any]:
+    """Start one scan on a background thread. The caller does not wait for it."""
+    global _BUSY, _THREAD
+    if rt.QDRANT_CLIENT is None:
+        return {"ok": False, "error": "dedupe scan requires Qdrant"}
+    with _LOCK:
+        if _BUSY:
+            return {"ok": False, "error": "扫描进行中"}
+        _BUSY = True
+        _LAST.update(
+            {
+                "running": True,
+                "dry_run": not write_rows,
+                "error": "",
+                "project": project or "",
+            }
+        )
+        thread = threading.Thread(
+            target=_worker,
+            args=(project, limit, write_rows),
+            name="ai-memory-dedupe",
+            daemon=True,
+        )
+        _THREAD = thread
+        try:
+            thread.start()
+        except Exception:
+            _BUSY = False
+            _LAST["running"] = False
+            raise
+    return {"ok": True, "scan": snapshot()}
+
+
+def store_last() -> dict[str, Any]:
+    """Insert the last dry-run pairs. Does not hide or delete a memory."""
+    with _LOCK:
+        if _BUSY:
+            return {"ok": False, "error": "扫描进行中"}
+        if not _LAST.get("can_store"):
+            return {"ok": False, "error": "先做一次只出报告的扫描"}
+        pairs = list(_LAST_PAIRS)
+    stored = dedupe_candidates.upsert(rt.BACKUP_HISTORY_DB, pairs) if pairs else 0
+    with _LOCK:
+        _LAST["stored"] = stored
+        _LAST["can_store"] = False
+        _LAST["dry_run"] = False
+        view = dict(_LAST)
+    return {"ok": True, "stored": stored, "pairs": len(pairs), "scan": view}
 
 
 def merge(candidate_id: int, keep_id: str) -> dict[str, Any]:
@@ -293,6 +403,61 @@ def write_report(
     return md_path
 
 
+def _worker(project: str | None, limit: int | None, write_rows: bool) -> None:
+    global _BUSY
+    try:
+        result = run(project=project, limit=limit, write_rows=write_rows)
+        if not result.get("ok"):
+            with _LOCK:
+                _LAST["running"] = False
+                _LAST["error"] = str(result.get("error") or "scan failed")
+                _LAST["can_store"] = False
+    except Exception:
+        rt.logger.exception("dedupe scan failed")
+        with _LOCK:
+            _LAST["running"] = False
+            _LAST["error"] = "dedupe scan failed"
+            _LAST["can_store"] = False
+    finally:
+        with _LOCK:
+            _BUSY = False
+            _LAST["running"] = False
+
+
+def _remember(
+    result: Mapping[str, Any], pairs: Sequence[Mapping[str, Any]], *, can_store: bool
+) -> None:
+    global _LAST_PAIRS
+    with _LOCK:
+        _LAST_PAIRS = [dict(pair) for pair in pairs] if can_store else []
+        _LAST.update(
+            {
+                "running": False,
+                "dry_run": bool(result.get("dry_run")),
+                "examined": int(result.get("examined") or 0),
+                "failures": int(result.get("failures") or 0),
+                "pairs": int(result.get("pairs") or 0),
+                "stored": int(result.get("stored") or 0),
+                "report": str(result.get("report") or ""),
+                "error": "",
+                "truncated": bool(result.get("truncated")),
+                "can_store": can_store,
+            }
+        )
+
+
+def _scan_cap(limit: int | None) -> int:
+    if limit is None:
+        return _HARD_CAP
+    try:
+        value = int(limit)
+    except TypeError, ValueError:
+        return _HARD_CAP
+    if value <= 0:
+        return _HARD_CAP
+    return max(1, min(value, _HARD_CAP))
+
+
 def _scope_ids(project: str | None) -> tuple[set[str] | None, str | None]:
     if project is None or not str(project).strip():
         return None, None
@@ -307,27 +472,66 @@ def _side(
     match: Mapping[str, Any],
     point_id: str,
     wanted: str,
-) -> tuple[str, str]:
-    if wanted == point_id:
-        return str(point.get("text") or ""), str(point.get("updated_at") or "")
-    return str(match.get("memory") or ""), str(match.get("updated_at") or "")
+) -> dict[str, Any]:
+    source = point if wanted == point_id else match
+    text_key = "text" if wanted == point_id else "memory"
+    core = bool(source.get("core"))
+    return {
+        "text": str(source.get(text_key) or source.get("text") or source.get("memory") or ""),
+        "updated_at": str(source.get("updated_at") or ""),
+        "core": core,
+        "protected": bool(source.get("protected")),
+        "source": str(source.get("source") or ""),
+        "category": str(source.get("category") or ""),
+        "slot": str(source.get("slot") or ("who" if core else "")),
+    }
 
 
 def _suggest(
     left: str,
-    left_text: str,
-    left_at: str,
+    left_side: Mapping[str, Any],
     right: str,
-    right_text: str,
-    right_at: str,
+    right_side: Mapping[str, Any],
 ) -> tuple[str, str]:
+    left_text = str(left_side.get("text") or "")
+    right_text = str(right_side.get("text") or "")
+    relation = (
+        "contains"
+        if write._extends(left_text, right_text) or write._extends(right_text, left_text)
+        else "near"
+    )
+    if left_side.get("core") and not right_side.get("core"):
+        return left, relation
+    if right_side.get("core") and not left_side.get("core"):
+        return right, relation
+    if left_side.get("protected") and not right_side.get("protected"):
+        return left, relation
+    if right_side.get("protected") and not left_side.get("protected"):
+        return right, relation
     if write._extends(left_text, right_text):
         return left, "contains"
     if write._extends(right_text, left_text):
         return right, "contains"
-    if right_at > left_at:
+    if str(right_side.get("updated_at") or "") > str(left_side.get("updated_at") or ""):
         return right, "near"
     return left, "near"
+
+
+def _layer_label(side: Mapping[str, Any]) -> str:
+    if side.get("core"):
+        slot = str(side.get("slot") or "who")
+        return f"核心/{slot}"
+    source = str(side.get("source") or "")
+    category = str(side.get("category") or "")
+    if source == policy.SUMMARY_LAYER_SOURCE or category == "summary":
+        return "日终摘要"
+    if source == policy.FACT_LAYER_SOURCE:
+        return "蒸馏事实"
+    if source == "document":
+        return "文档"
+    if source == policy.TOPIC_CARD_SOURCE:
+        return "主题卡"
+    return category or source or "记忆"
 
 
 def _excerpt(text: str) -> str:
@@ -346,15 +550,23 @@ def _markdown(pairs: Sequence[Mapping[str, Any]], meta: Mapping[str, Any]) -> st
             f"候选 {len(pairs)} 对"
         ),
         f"- {'只出报告' if meta.get('dry_run') else '已写入候选表'}",
-        "",
     ]
+    if meta.get("truncated"):
+        lines.append("- 这次没有扫完整库，加大上限后再扫一次")
+    lines.append("")
     for pair in pairs:
         lines.append(
             f"- `{pair.get('suggested_keep')}` 建议保留 "
             f"({pair.get('relation')}, cosine {float(pair.get('cosine') or 0):.3f})"
         )
-        lines.append(f"  - {pair.get('left_id')}: {pair.get('left_excerpt')}")
-        lines.append(f"  - {pair.get('right_id')}: {pair.get('right_excerpt')}")
+        lines.append(
+            f"  - {pair.get('left_id')} [{pair.get('left_layer') or '记忆'}]: "
+            f"{pair.get('left_excerpt')}"
+        )
+        lines.append(
+            f"  - {pair.get('right_id')} [{pair.get('right_layer') or '记忆'}]: "
+            f"{pair.get('right_excerpt')}"
+        )
     if not pairs:
         lines.append("没有候选。")
     lines.append("")

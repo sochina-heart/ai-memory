@@ -39,6 +39,86 @@ function stampText(value: string | undefined): string {
   return `${month}-${day} ${clock}`
 }
 
+function trendRuns(rows: EvalRunRecord[]): EvalRunRecord[] {
+  const newest = rows[0]
+  if (!newest) return []
+  const setId = newest.question_set_id
+  return rows
+    .filter((row) => row.question_set_id === setId)
+    .slice()
+    .reverse()
+}
+
+function linePoints(
+  rows: EvalRunRecord[],
+  key: 'recall_at_5' | 'top1',
+  width: number,
+  height: number,
+  pad: number,
+): string {
+  const innerW = width - pad * 2
+  const innerH = height - pad * 2
+  return rows
+    .map((row, index) => {
+      const value = row[key]
+      const x = pad + (rows.length === 1 ? innerW / 2 : (index / (rows.length - 1)) * innerW)
+      const y = pad + (1 - (typeof value === 'number' ? Math.min(1, Math.max(0, value)) : 0)) * innerH
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    .join(' ')
+}
+
+function EvalTrend({ rows }: { rows: EvalRunRecord[] }) {
+  const series = trendRuns(rows)
+  const width = 640
+  const height = 168
+  const pad = 28
+  const model = series.at(-1)?.embed_model
+  if (series.length < 2) {
+    return (
+      <p className="empty">
+        同一套题至少跑完两次，才会画出 recall@5 和 top1 的走势。换题之后从新的一套重新计。
+      </p>
+    )
+  }
+  return (
+    <div className="eval-trend">
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="同一套题的 recall@5 和 top1 走势">
+        <line
+          className="eval-trend-axis"
+          x1={pad}
+          y1={pad}
+          x2={pad}
+          y2={height - pad}
+        />
+        <line
+          className="eval-trend-axis"
+          x1={pad}
+          y1={height - pad}
+          x2={width - pad}
+          y2={height - pad}
+        />
+        <text className="eval-trend-tick" x={4} y={pad + 4}>
+          1
+        </text>
+        <text className="eval-trend-tick" x={4} y={height - pad + 4}>
+          0
+        </text>
+        <polyline className="eval-trend-recall" fill="none" points={linePoints(series, 'recall_at_5', width, height, pad)} />
+        <polyline className="eval-trend-top1" fill="none" points={linePoints(series, 'top1', width, height, pad)} />
+      </svg>
+      <p className="eval-trend-legend">
+        <span className="eval-trend-recall-key">recall@5</span>
+        <span className="eval-trend-top1-key">top1</span>
+        <span>
+          题面 {series[0]?.question_set_id ?? '—'} · {series.length} 次
+          {model ? ` · ${model}` : ''}
+        </span>
+      </p>
+    </div>
+  )
+}
+
 export function EvalRecallPage() {
   const { token } = useSession()
   const [view, setView] = useState<EvalRecallView | null>(null)
@@ -63,11 +143,18 @@ export function EvalRecallPage() {
     setError(null)
   }, [])
 
+  const refreshRuns = useCallback(() => {
+    loadEvalRuns(token)
+      .then((payload) => setRunRows(payload.records))
+      .catch((reason: unknown) => setError(errorText(reason)))
+  }, [token])
+
   const refresh = useCallback(() => {
     loadEvalRecall(token)
       .then((next) => apply(next, !dirty.current))
       .catch((reason: unknown) => setError(errorText(reason)))
-  }, [apply, token])
+    refreshRuns()
+  }, [apply, refreshRuns, token])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -76,8 +163,9 @@ export function EvalRecallPage() {
       .catch((reason: unknown) => {
         if (!isAbort(reason)) setError(errorText(reason))
       })
+    refreshRuns()
     return () => controller.abort()
-  }, [apply, token])
+  }, [apply, refreshRuns, token])
 
   useEffect(() => {
     const timer = window.setInterval(refresh, POLL_MS)
@@ -155,6 +243,8 @@ export function EvalRecallPage() {
   const running = view?.running === true
   const ready = (view?.questions?.count ?? 0) > 0
   const report = view?.report
+  const feedback = view?.feedback
+  const feedbackReport = feedback?.report
 
   return (
     <div className="page wide">
@@ -279,7 +369,34 @@ export function EvalRecallPage() {
             </dd>
           </dl>
         </Card>
+        <Card title="负反馈回归">
+          <dl className="meta">
+            <dt>回归题</dt>
+            <dd>{whole(feedback?.count)}</dd>
+            <dt>recall@5</dt>
+            <dd>{score(feedbackReport?.recall_at_5 ?? undefined)}</dd>
+            <dt>top1</dt>
+            <dd>{score(feedbackReport?.top1 ?? undefined)}</dd>
+            <dt>未命中</dt>
+            <dd>{whole(feedbackReport?.misses)}</dd>
+            <dt>跳过</dt>
+            <dd>{whole(feedbackReport?.skipped)}</dd>
+            <dt>跑完</dt>
+            <dd>{stampText(feedbackReport?.ran_at)}</dd>
+          </dl>
+        </Card>
       </div>
+
+      <section className="config-block eval-trend-block">
+        <header className="overview-head">
+          <h2>分数趋势</h2>
+        </header>
+        <p className="muted-hint">
+          只画当前这套冻结题面的历次分数。负反馈回归题另计，不写进这张图，也不改
+          data/eval-questions.json。页面不展示题面正文。
+        </p>
+        <EvalTrend rows={runRows} />
+      </section>
 
       {drawer ? (
         <Modal wide title={drawer === 'questions' ? '造题记录' : '评测记录'} onClose={() => setDrawer(null)}>

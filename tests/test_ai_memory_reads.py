@@ -5,7 +5,10 @@ Split from `tests/test_ai_memory_mcp.py`; see sibling `test_ai_memory_*.py` modu
 
 from __future__ import annotations
 
+import logging
+import re
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -695,3 +698,150 @@ def test_search_requires_semantic_when_hybrid_is_disabled(
 
     assert result["mode"] == "semantic"
     assert [item["id"] for item in result["results"]] == ["p1"]
+
+# --- 检索分段计量 ----------------------------------------------------------
+
+_SEARCH_LOG = "ai-memory-mcp"
+_SEARCH_TIMING_FIELDS = ("embed_ms", "query_ms", "payload_ms", "stamp_ms")
+
+
+def _search_timing_line(caplog: pytest.LogCaptureFixture, label: str) -> str:
+    lines = [
+        record.getMessage()
+        for record in caplog.records
+        if f"{label} timing" in record.getMessage()
+    ]
+    assert len(lines) == 1, lines
+    return lines[0]
+
+
+def _search_timing_fields(line: str) -> dict[str, float]:
+    return {
+        name: float(value)
+        for name, value in re.findall(
+            r"(embed_ms|query_ms|payload_ms|stamp_ms)=([0-9.]+)", line
+        )
+    }
+
+
+def _assert_one_decimal(line: str) -> None:
+    for name in _SEARCH_TIMING_FIELDS:
+        assert re.search(rf"\b{name}=\d+\.\d\b", line), line
+
+
+def test_semantic_search_logs_timing_and_keeps_it_out_of_the_return(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.add("p1", "qdrant listens on 6333", score=0.9)
+
+    with caplog.at_level(logging.INFO, logger=_SEARCH_LOG):
+        result = ai_memory_mcp.memory_search("qdrant listens", mode="semantic")
+
+    assert result["ok"] is True
+    line = _search_timing_line(caplog, "memory_search semantic")
+    _assert_one_decimal(line)
+    fields = _search_timing_fields(line)
+    assert set(fields) == set(_SEARCH_TIMING_FIELDS)
+    assert all(value >= 0 for value in fields.values())
+    assert set(fields).isdisjoint(result)
+
+
+def test_payload_timing_is_zero_for_semantic_and_positive_for_bm25_only_hybrid(
+    world: World, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add("dense", "qdrant listens on 6333", score=0.9)
+    with caplog.at_level(logging.INFO, logger=_SEARCH_LOG):
+        semantic = ai_memory_mcp.memory_search("qdrant", mode="semantic")
+    assert semantic["ok"] is True
+    semantic_line = _search_timing_line(caplog, "memory_search semantic")
+    assert _search_timing_fields(semantic_line)["payload_ms"] == 0.0
+
+    caplog.clear()
+    world.add("bm25-only", "zqzq magnet line", score=0.0)
+    original_retrieve = world.qdrant.retrieve
+
+    def slow_retrieve(**kwargs: Any) -> Any:
+        time.sleep(0.005)
+        return original_retrieve(**kwargs)
+
+    monkeypatch.setattr(world.qdrant, "retrieve", slow_retrieve)
+    with caplog.at_level(logging.INFO, logger=_SEARCH_LOG):
+        hybrid = ai_memory_mcp.memory_search(
+            "zqzq", mode="hybrid", abstain_cosine_min=0
+        )
+
+    assert hybrid["ok"] is True
+    assert "bm25-only" in [item["id"] for item in hybrid["results"]]
+    hybrid_line = _search_timing_line(caplog, "memory_search hybrid")
+    assert _search_timing_fields(hybrid_line)["payload_ms"] > 0
+
+
+def test_stamp_timing_stays_on_the_line_when_graph_and_reinforce_run_in_parallel(
+    world: World, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add("p1", "qdrant listens on 6333", score=0.9)
+    assert ai_memory_runtime.GRAPH.enabled is True
+    calls: list[list[Any]] = []
+    original_reinforce = ai_memory_runtime._reinforce
+
+    def spy(items: Any) -> Any:
+        calls.append([item.get("id") for item in items])
+        return original_reinforce(items)
+
+    monkeypatch.setattr(ai_memory_runtime, "_reinforce", spy)
+    with caplog.at_level(logging.INFO, logger=_SEARCH_LOG):
+        result = ai_memory_mcp.memory_search("qdrant listens", mode="semantic")
+
+    assert result["ok"] is True and result["results"]
+    assert calls == [["p1"]]
+    line = _search_timing_line(caplog, "memory_search semantic")
+    assert _search_timing_fields(line)["stamp_ms"] >= 0.0
+
+
+def test_keyword_timing_zeros_embed_and_query_but_keeps_payload_and_stamp(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.add("p1", "the ai-memory service listens on port 8765")
+
+    with caplog.at_level(logging.INFO, logger=_SEARCH_LOG):
+        result = ai_memory_mcp.memory_search("8765", mode="keyword")
+
+    assert result["ok"] is True and result["results"]
+    line = _search_timing_line(caplog, "memory_search keyword")
+    fields = _search_timing_fields(line)
+    assert fields["embed_ms"] == 0.0
+    assert fields["query_ms"] == 0.0
+    assert fields["payload_ms"] >= 0.0
+    assert fields["stamp_ms"] >= 0.0
+
+
+def test_invalid_search_writes_no_timing_line(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger=_SEARCH_LOG):
+        empty = ai_memory_mcp.memory_search("   ")
+        bad_limit = ai_memory_mcp.memory_search("q", limit="many")
+        float_limit = ai_memory_mcp.memory_search("q", limit=object())
+
+    assert empty["ok"] is False
+    assert bad_limit["ok"] is False
+    assert float_limit["ok"] is False
+    assert [
+        record.getMessage() for record in caplog.records if "timing" in record.getMessage()
+    ] == []
+
+
+def test_timing_does_not_change_result_id_order(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.add("a", "qdrant listens on 6333", score=0.9)
+    world.add("b", "qdrant backup target", score=0.6)
+    world.add("c", "unrelated noise", score=0.05)
+
+    with caplog.at_level(logging.INFO, logger=_SEARCH_LOG):
+        first = ai_memory_mcp.memory_search("qdrant", mode="semantic")
+    with caplog.at_level(logging.INFO, logger=_SEARCH_LOG):
+        second = ai_memory_mcp.memory_search("qdrant", mode="semantic")
+
+    assert [item["id"] for item in first["results"]] == ["a", "b"]
+    assert [item["id"] for item in second["results"]] == ["a", "b"]

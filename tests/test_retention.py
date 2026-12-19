@@ -6,15 +6,24 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from app import ai_memory_background, ai_memory_runtime as rt
-from app import dashboard, dedupe_candidates, policy, retention
+from app import (
+    ai_memory_background,
+    dashboard,
+    dedupe_backfill,
+    dedupe_candidates,
+    policy,
+    retention,
+)
+from app import ai_memory_runtime as rt
 from app.activity import ActivityLog
 from tests.marks import test_user as mark_user
 
@@ -503,3 +512,131 @@ def test_dedupe_candidates_route_still_guards_merge_and_dismiss(
     )
     assert status == 200 and dismissed["ok"] is True
     assert world.points["drop"] == before
+
+# --- 近重候选的扫描与写库路由 ----------------------------------------------
+
+_DEDUPE_SCAN_DEFAULTS: dict[str, Any] = {
+    "running": False,
+    "dry_run": True,
+    "examined": 0,
+    "failures": 0,
+    "pairs": 0,
+    "stored": 0,
+    "report": "",
+    "error": "",
+    "truncated": False,
+    "can_store": False,
+    "project": "",
+}
+
+
+def _reset_dedupe_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dedupe_backfill, "_BUSY", False)
+    monkeypatch.setattr(dedupe_backfill, "_THREAD", None)
+    monkeypatch.setattr(dedupe_backfill, "_LAST_PAIRS", [])
+    monkeypatch.setattr(dedupe_backfill, "_LAST", dict(_DEDUPE_SCAN_DEFAULTS))
+
+
+def _dedupe_pair(**overrides: Any) -> dict[str, Any]:
+    pair: dict[str, Any] = {
+        "left_id": "a",
+        "right_id": "b",
+        "suggested_keep": "a",
+        "relation": "near",
+        "cosine": 0.9,
+        "user_id": mark_user("alice"),
+        "project": "",
+    }
+    pair.update(overrides)
+    return pair
+
+
+def test_dedupe_candidates_route_returns_scan_without_memory_body(
+    world: Any, db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _reset_dedupe_scan(monkeypatch)
+    body_text = "SECRET_MEMORY_BODY_ALPHA"
+    world.add("a", body_text, user_id=mark_user("alice"))
+    world.add("b", body_text + " more", user_id=mark_user("alice"))
+    pair = _dedupe_pair(
+        left_excerpt=body_text, right_excerpt=body_text + " more"
+    )
+    monkeypatch.setattr(
+        dedupe_backfill,
+        "scan",
+        lambda **_kwargs: {
+            "ok": True,
+            "examined": 2,
+            "failures": 0,
+            "pairs": [pair],
+            "truncated": False,
+        },
+    )
+    assert dedupe_backfill.run(write_rows=False, directory=tmp_path)["ok"] is True
+
+    status, payload = _request(
+        "GET", "/dashboard/dedupe-candidates", tmp_path=tmp_path
+    )
+
+    assert status == 200 and payload["ok"] is True
+    assert payload["scan"]["examined"] == 2
+    assert payload["scan"]["can_store"] is True
+    assert payload["pagination"]["total"] == 0
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert body_text not in serialized
+    assert pair["left_excerpt"] not in serialized
+
+    assert dedupe_backfill.store_last()["ok"] is True
+    status, listed = _request(
+        "GET", "/dashboard/dedupe-candidates", tmp_path=tmp_path
+    )
+    assert status == 200 and listed["pagination"]["total"] == 1
+    assert body_text not in json.dumps(listed, ensure_ascii=False)
+
+
+def test_dedupe_scan_post_is_dry_run_even_when_write_is_passed(
+    world: Any, db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _reset_dedupe_scan(monkeypatch)
+    entered, release = threading.Event(), threading.Event()
+    pair = _dedupe_pair()
+
+    def slow_scan(**_kwargs: Any) -> dict[str, Any]:
+        entered.set()
+        assert release.wait(10.0), "测试没有放行后台扫描"
+        return {
+            "ok": True,
+            "examined": 1,
+            "failures": 0,
+            "pairs": [pair],
+            "truncated": False,
+        }
+
+    monkeypatch.setattr(dedupe_backfill, "scan", slow_scan)
+    try:
+        status, payload = _request(
+            "POST",
+            "/dashboard/dedupe-candidates",
+            body={"action": "scan", "write": True},
+            tmp_path=tmp_path,
+        )
+        assert status == 200 and payload["ok"] is True
+        assert payload["scan"]["running"] is True
+        assert payload["scan"]["dry_run"] is True
+        assert entered.wait(5.0)
+        assert dedupe_candidates.listing(db)["pagination"]["total"] == 0
+    finally:
+        release.set()
+        thread = dedupe_backfill._THREAD
+        if thread is not None:
+            thread.join(10.0)
+            assert not thread.is_alive()
+
+    after = dedupe_backfill.snapshot()
+    assert after["running"] is False
+    assert after["dry_run"] is True
+    assert after["can_store"] is True
+    assert dedupe_candidates.listing(db)["pagination"]["total"] == 0
+    report = Path(after["report"])
+    assert report.is_file()
+    assert "只出报告" in report.read_text(encoding="utf-8")

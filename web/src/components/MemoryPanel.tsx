@@ -53,12 +53,14 @@ export function MemoryPanel({
   onClose,
   onOpenId,
   onChanged,
+  query,
 }: {
   id: string | null
   presentation: 'drawer' | 'inline'
   onClose: () => void
   onOpenId: (id: string) => void
   onChanged: (notice: string) => void
+  query?: string
 }) {
   const { token } = useSession()
   const [detail, setDetail] = useState<MemoryDetail | null>(null)
@@ -159,6 +161,7 @@ export function MemoryPanel({
         <DetailBody
           item={item}
           detail={detail}
+          query={query}
           onOpenId={onOpenId}
           onDone={(message, closeAfter) => {
             setNotice(message)
@@ -185,11 +188,13 @@ export function MemoryPanel({
 function DetailBody({
   item,
   detail,
+  query,
   onOpenId,
   onDone,
 }: {
   item: MemoryItem
   detail: MemoryDetail | null
+  query?: string
   onOpenId: (id: string) => void
   onDone: (message: string, closeAfter: boolean) => void
 }) {
@@ -350,16 +355,18 @@ function DetailBody({
         </ol>
       )}
 
-      <WriteActions item={item} onDone={onDone} />
+      <WriteActions item={item} query={query} onDone={onDone} />
     </>
   )
 }
 
 function WriteActions({
   item,
+  query,
   onDone,
 }: {
   item: MemoryItem
+  query?: string
   onDone: (message: string, closeAfter: boolean) => void
 }) {
   const { token } = useSession()
@@ -455,11 +462,18 @@ function WriteActions({
             ask({
               title: '记为不对',
               confirmLabel: '确认',
-              body: `范围 ${scope}，id ${item.id}。\n记录还在，只影响以后的排序。\n标记为 wrong 不会隐藏这条记忆。`,
+              body: `范围 ${scope}，id ${item.id}。\n记录还在，只影响以后的排序。\n标记为 wrong 不会隐藏这条记忆。${
+                query?.trim() ? '\n这次检索的问句会另存成回归题，不改冻结题面。' : ''
+              }`,
               run: () =>
                 postTool(
                   'memory_feedback',
-                  { memory_id: item.id, verdict: 'wrong', ...(item.project ? { project: item.project } : {}) },
+                  {
+                    memory_id: item.id,
+                    verdict: 'wrong',
+                    ...(item.project ? { project: item.project } : {}),
+                    ...(query?.trim() ? { query: query.trim() } : {}),
+                  },
                   token,
                 ),
             })

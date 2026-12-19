@@ -1,17 +1,17 @@
 # 部署、配置与排障
 
-工具语义和项目标识见 [usage.md](../guides/usage.md)。本文以正式环境部署为例；主机名、地址、路径和端口按实际环境替换。
+工具语义和项目标识见 [usage.md](../guides/usage.md)。本文以 NAS 正式环境为例：后端在 `/tmp/zfsv3/sata11/18574262289/data/document/ai-memory`（systemd 服务 `ai-memory-mcp.service`，解释器 `.runtime/venv`），页面静态目录在 `/tmp/zfsv3/sata11/18574262289/data/document/ai-memory-web`，由 8443 的 nginx 提供；API / MCP 仍走 8765。其他环境按实际路径和地址替换。
 
 ## 组件
 
 | 项 | 说明 |
 |---|---|
 | 服务 | `ai-memory-mcp.service`（systemd，`Restart=always`，`enabled`） |
-| 代码 | `<app-dir>/app/`，运行目录 `<app-dir>` |
+| 代码 | 正式环境 `/tmp/zfsv3/sata11/18574262289/data/document/ai-memory/app/`，运行目录为同级目录；下文 `<app-dir>` 指它 |
 | Python | 3.14（推荐装在 `<app-dir>/.runtime/venv`，见 [pyproject.toml](../../pyproject.toml)） |
-| LLM / Embedding | OpenAI 兼容端点，推荐 `text-embedding-v4`，2048 维；正式环境集合 `ai-memory-v4` |
-| 向量库 | Qdrant，REST `6333` / gRPC `6334`，TLS，collection `ai-memory-v4` |
-| 监听 | 默认 `127.0.0.1:8765`；对外监听由 `AI_MEMORY_BIND` / `AI_MEMORY_HOST` 与反代决定 |
+| LLM / Embedding | OpenAI 兼容端点；正式环境嵌入本机 `qwen3-embedding-0.6b`（1024 维，`http://127.0.0.1:18484/v1/embeddings`），对话模型 `deepseek-v4.1-flash-1214` |
+| 向量库 | Qdrant，REST `6333` / gRPC `6334`，TLS；正式环境 `192.168.0.100:6333`，collection `ai-memory-v5` |
+| 监听 | 默认 `127.0.0.1:8765`；正式环境对外由反代提供 HTTPS 8765（API / MCP），页面由独立 nginx 8443 提供 `ai-memory-web` |
 | TLS | 服务端证书与 CA，路径见 `AI_MEMORY_TLS_CERT` / `AI_MEMORY_TLS_KEY` / `AI_MEMORY_TLS_CA` |
 | 日志 | `<app-dir>/logs/service.out.log`、`logs/ai-memory-mcp.log`（按日轮转，gzip，默认保留 30 天） |
 
@@ -27,7 +27,7 @@ AI_MEMORY_QDRANT_TLS_VERIFY_HOSTNAME=false
 
 `AI_MEMORY_QDRANT_TLS_VERIFY_HOSTNAME` 默认 `true`。设为 `false` 只校验这条 CA 签发的证书，不核对主机名：同 CA 下换成另一张名字的证书也会被接受。只在证书 SAN 对不上 `AI_MEMORY_QDRANT_HOST`、并且网络路径可信时关闭。关闭后进程启动和配置页连通性探测都会打 warning。
 
-`6333/6334` 使用 TLS。当前集合 `ai-memory-v4`（2048 维）。混合检索在服务层做，不依赖 Qdrant 稀疏向量槽。向量宽度和 `AI_MEMORY_EMBED_DIMS` 不一致时拒绝启动，需换 `AI_MEMORY_COLLECTION` 并重灌。
+`6333/6334` 使用 TLS。正式环境 Qdrant 在 `192.168.0.100:6333`（HTTPS），当前集合 `ai-memory-v5`（1024 维）。混合检索在服务层做，不依赖 Qdrant 稀疏向量槽。向量宽度和 `AI_MEMORY_EMBED_DIMS` 不一致时拒绝启动，需换 `AI_MEMORY_COLLECTION` 并重灌。
 
 启动时会读取 `AI_MEMORY_EMBED_MODEL`、`AI_MEMORY_EMBED_DIMS`，与 `data/embed.json` 记录的模型、维度比对。一致就直接监听；不一致或文件不存在且集合已有点时，先按正文重算向量，成功后把模型和维度写入 `.env` 与 `data/embed.json`。进度在 `data/reembed.json`，中断后再次启动从剩余点继续；嵌入按 32 条一批请求，落库逐点写。新向量长度和 `AI_MEMORY_EMBED_DIMS` 不一致会停下并报错。也可单独执行 `python -m app.ai_memory_mcp --reembed`。
 
@@ -45,13 +45,13 @@ python -m app.ai_memory_mcp --relink
 python -m app.relink --dead-letter
 ```
 
-`--dead-letter` 只重放 `data/graphiti-dead-letter*.jsonl` 里抽取重试用尽的条目。集合名 `ai-memory-v4` 与非本机 Neo4j 目标默认拒绝写入；补给正式环境旧原文需在受控环境显式放行目标后再运行同一条命令。
+`--dead-letter` 只重放 `data/graphiti-dead-letter*.jsonl` 里抽取重试用尽的条目。`relink` 的保护名单目前只列了旧集合名 `ai-memory-v4`，非本机 Neo4j 目标也默认拒绝写入；现网运行集合是 `ai-memory-v5`。补给正式环境旧原文需在受控环境显式放行目标后再运行同一条命令。
 
 还在用绝对路径 scope 的记忆，用 `memory_migrate_project` 迁到 remote 或 slug，见 [usage.md](../guides/usage.md)。
 
 ## 缓存、队列和图
 
-新环境默认用进程内 `memory`；正式环境可在 `data/secrets.sqlite` 中选中 `garnet`（缓存）和 `nats`（队列），或在配置页切换。缓存和队列都是 `memory` 时最快：上限 256 条，命中不走网络和磁盘。
+新环境默认用进程内 `memory`；正式环境当前缓存用 Garnet（prefix `ai-memory:embed` / `ai-memory:doc-embed`），整理与图队列用 NATS，也可在配置页切换。缓存和队列都是 `memory` 时最快：上限 256 条，命中不走网络和磁盘。
 
 | 用途 | 可选值 | 说明 |
 |---|---|---|
@@ -68,11 +68,15 @@ Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选�
 
 缓存和队列的备选档案（`memory` / `redis` / `sqlite`）可用 `scripts/seed_cache_queue_profiles.py` 补齐：幂等，只插入非默认行。缓存、队列和模型的选中行保存后立即生效：缓存直接切换；队列让新任务先进新队列，旧队列排空后再切消费端；模型只热切接口地址、密钥和 LLM 模型名，嵌入模型或维度变化仍需重启并重建向量。Qdrant、Neo4j、存储、备份等配置需要重启。
 
-运行时开关（脱敏策略、审核队列、检索调参、定时任务、请求与日志等）可在页面「服务配置」修改，多数保存即生效；脱敏策略、备份间隔和跨域来源仍需重启。召回测评在「系统设置 → 召回测评」，默认关。打开后按间隔重跑 `data/eval-questions.json`，不重新造题；造题是同一页的按钮，用模型页勾选的「测评造题」，没勾就用默认语言模型。每次成功的造题和跑分另存题面 / 报告到 `data/questions/<编号>.json`、`data/reports/<编号>.json`，页面「造题记录」「评测记录」可查历次文件，失败不归档。`AI_MEMORY_BACKUP_AT` / `AI_MEMORY_BACKUP_INTERVAL` 改动后页面会提示需要重启备份线程。字段分组与校验以配置页为准。
+运行时开关（脱敏策略、审核队列、检索调参、定时任务、请求与日志等）可在页面「服务配置」修改，多数保存即生效；脱敏策略、备份间隔和跨域来源仍需重启。召回测评在「系统设置 → 召回测评」，默认关。打开后按间隔重跑 `data/eval-questions.json`，不重新造题；造题是同一页的按钮，用模型页勾选的「测评造题」，没勾就用默认语言模型。每次成功的造题和跑分另存题面 / 报告到 `data/questions/<编号>.json`、`data/reports/<编号>.json`，页面「造题记录」「评测记录」可查历次文件，失败不归档。同一套题的历次分数画在页面上。`memory_feedback` 的 `wrong` 若带上检索问句，问句经凭证检查后写入 `eval_feedback_case`，最多留 200 条；冻结题面不动。跑分成功或「负反馈回归」定时/立即执行后另写 `data/eval-feedback-report.json`，页面只给条数和分数。召回测评结果接口：`GET /dashboard/eval-recall` 返回最近 `report`、`history`、`feedback` 与 `running`/`phase`，`GET /dashboard/eval-recall/runs` 返回历次归档跑分摘要，`GET /dashboard/eval-recall/questions` 返回题面归档元数据，`POST /dashboard/eval-recall` 支持 `{"action":"run"}` / `generate` / `save`；逐题明细与题面正文不通过接口返回。`AI_MEMORY_BACKUP_AT` / `AI_MEMORY_BACKUP_INTERVAL` 改动后页面会提示需要重启备份线程。字段分组与校验以配置页为准。
+
+「系统设置 → 定时任务」的「服务健康检查」定期调用 `memory_health`，执行频率用 `AI_MEMORY_HEALTH_CHECK_INTERVAL` 配置（默认 3600 秒，范围 60–31622400，热生效），进程启动后首轮先计时，也能在弹窗点「立即运行」。结果写入 `schedule_run`（保留最近 5 次，`stats` 保存完整 `memory_health` 载荷）；`GET /dashboard/health-check` 返回 `interval`、`latest` 和 `history`，`POST /dashboard/health-check`（`{"action":"run"}`）立即执行一次并返回同一结构外加本次 `ran` 结果；`missing` 配置或 `memory_health` 报错会记为失败。
+
+「定时任务」的「负反馈回归」独立定时给 `eval_feedback_case` 里的题打分，频率用 `AI_MEMORY_EVAL_FEEDBACK_INTERVAL` 配置（默认 3600 秒，范围 60–31622400，热生效），进程启动后首轮先计时，弹窗可「立即运行」；召回测评成功跑完后仍会自动打一次。`GET /dashboard/eval-feedback` 返回 `interval`、`count`、`report`、`latest` 和 `history`，`POST /dashboard/eval-feedback`（`{"action":"run"}`）立即执行并返回同一结构外加本次 `ran` 结果；没有回归题时成功记为「回归题 0 条」，有题但打分失败记失败。
 
 ## 请求记录与审核队列
 
-前端在 `web/`（Vite + React）。开发时在 `web/` 执行 `npm run dev`，Vite 把 `/activity`、`/dashboard` 代理到后端；构建产物落 `web/dist`，由后端同端口托管。接口是 `GET /activity/api?day=YYYY-MM-DD`，配置了 `AI_MEMORY_ACCESS_TOKEN` 时需带同一个 Bearer；浏览器从其他来源打开时，该来源必须写在 `AI_MEMORY_ACTIVITY_ORIGINS`。记录从开启之后的新调用开始，不回放旧日志，不保存记忆正文、查询和轨迹。凭证被替换时该行带 `redacted: true`、`redactions` 计数，当天 `summary.redacted` 是次数合计。
+前端在 `web/`（Vite + React）。开发时在 `web/` 执行 `npm run dev`，Vite 把 `/activity`、`/dashboard` 代理到后端；构建产物落 `web/dist`，本地 / 容器由后端同端口托管。正式环境不把页面放进 8765：由 `scripts/deploy-frontend.sh` 只上传静态文件到 8443 nginx 的 `ai-memory-web`。接口是 `GET /activity/api?day=YYYY-MM-DD`，配置了 `AI_MEMORY_ACCESS_TOKEN` 时需带同一个 Bearer；浏览器从其他来源打开时，该来源必须写在 `AI_MEMORY_ACTIVITY_ORIGINS`。记录从开启之后的新调用开始，不回放旧日志，不保存记忆正文、查询和轨迹。凭证被替换时该行带 `redacted: true`、`redactions` 计数，当天 `summary.redacted` 是次数合计。
 
 `GET /dashboard/feedback` 按 scope 汇总 `memory_feedback` 的 `cite_count`（`useful`）和 `reject_count`（`wrong`），只返回计数，不返回正文和 id；扫描失败返回 503 `feedback scan failed`。
 
@@ -80,11 +84,13 @@ Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选�
 
 `review_item` 与 `review_archive` 也在同一个库里。distill、evolve、日终摘要、absorb 按「审核范围」决定是否入队（`AI_MEMORY_REVIEW_SCOPE`，默认 `low_trust`）；行里不存正文。`GET /dashboard/review-queue` 按 `updated_at` 倒序，支持 `tool`、`status`、`project`、`user_id` 过滤；`POST /dashboard/review-queue` 提交 `memory_id` 与 `decision`（`accept` 调 `memory_feedback(useful)`，`reject` 调 `memory_feedback(wrong)`）。待审超过 `AI_MEMORY_REVIEW_TTL_HOURS`（默认 24）自动移入 `review_archive`，可用 `GET /dashboard/review-archive`、`POST /dashboard/review-archive/restore`、`POST /dashboard/review-archive/forget` 管理。`AI_MEMORY_REVIEW_GATE` 打开时 `pending` 和 `rejected` 不参与默认检索。
 
+存量近重不进 `review_item`。审核页「可合并」先 `POST /dashboard/dedupe-candidates` 且 `action=scan`，只写 `data/dedupe/` 报告；确认后再 `action=store` 写入 `dedupe_candidate`。合并把落选的一条标失效，不删点。命令行是 `python scripts/dedupe_backfill.py`，默认 dry-run。对正式库跑扫描或合并前要单独确认。
+
 `memory_import_transcripts` 读取本机 Claude Code / Codex transcript，原始对话不入库，抽出的事实走 `memory_absorb`（`kind=fact`，`provenance_writer=import`，来源 `import:transcript`），默认属低信誉并进 staging。`dry_run=true` 仍调抽取模型但不写入；每个文件先读尾部 512 KiB，再保留最后 20000 字；短于 120 字跳过；一次最多 100 个文件；返回与日志不含对话正文。
 
 ## 服务日志里有什么
 
-每次工具调用一行 info：`<tool> ok=True count=N elapsed_ms=X`；失败时行尾多 `error=<短码>`，例如 `memory store is busy, retry shortly`。错误串由服务端生成，不含正文，超长截到 200 字。
+每次工具调用一行 info：`<tool> ok=True count=N elapsed_ms=X`；失败时行尾多 `error=<短码>`，例如 `memory store is busy, retry shortly`。错误串由服务端生成，不含正文，超长截到 200 字。成功的 `memory_search` 再写一行 `memory_search <mode> timing embed_ms=… query_ms=… payload_ms=… stamp_ms=…`。`query_ms` 是向量 `points/query`，这次响应里已经带 payload。`payload_ms` 只计 BM25 或实体命中另一次 retrieve。`stamp_ms` 是命中后的访问回写。成功的 `memory_add` 再写一行 `memory_add timing exact_ms=… embed_ms=… lock_ms=… near_ms=… upsert_ms=…`。`exact_ms` 是精确查重 scroll，锁外和锁内都算进去。`near_ms` 是近重 query。`upsert_ms` 是 `wait=true` 的写入。这些数不进工具返回值。
 
 - `write lock slow scope=<函数名> waited=<秒>`：有人排队等待写锁，阈值 `AI_MEMORY_WRITE_LOCK_WARN_S`；拿不到锁输出 `write lock timeout`。
 - `auth rejected code=401|403|429 ip=<ip> path=<path> reason=missing_bearer|bad_token|previous_token_expired|rate_limited|ip_denied|ip_not_allowed suppressed=<n>`：同一秒内只写一行，`suppressed` 是被折叠的条数。
@@ -119,12 +125,12 @@ uv run ruff check .
 uv run ruff format --check .
 ```
 
-单元测试不连 Qdrant、不调 LLM。集成测试打专用集合（默认 `ai-memory-v4-test`，必须 `*_test` 后缀），不动正式集合；向量用确定性假嵌入，不消耗额度。默认 `pytest` 忽略 `tests/integration/`，显式打开：
+单元测试不连 Qdrant、不调 LLM。集成测试打专用集合（代码默认 `ai-memory-v4-test`，必须 `*_test` 后缀），不动正式集合；向量用确定性假嵌入，不消耗额度。正式集合 `ai-memory-v5` 是 1024 维（`qwen3-embedding-0.6b`），对齐现网时显式改测试集合名和维度。默认 `pytest` 忽略 `tests/integration/`，显式打开：
 
 ```bash
 # 需能连上 .env 里的 Qdrant，且 CA 路径有效
 AI_MEMORY_INTEGRATION=1 uv run pytest -q tests/integration
-# 可选：AI_MEMORY_INTEGRATION_COLLECTION=ai-memory-v4-test  AI_MEMORY_INTEGRATION_DIMS=2048
+# 对齐现网 1024 维：AI_MEMORY_INTEGRATION_COLLECTION=ai-memory-v5-test  AI_MEMORY_INTEGRATION_DIMS=1024
 ```
 
 相关运维开关（默认值见 `.env.example`）：`AI_MEMORY_RATE_LIMIT*` 入口令牌桶；`AI_MEMORY_PURGE*` 物理删除已被取代或过期过久的点；`AI_MEMORY_COLD_SCROLL_PAGES` 限制每轮冷藏扫描页数；`AI_MEMORY_BRIEF_CACHE_TTL` 给 `memory_brief` 做短缓存。
