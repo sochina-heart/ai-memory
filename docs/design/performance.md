@@ -19,7 +19,7 @@
 - 单进程（Granian 单 worker）不要随意放大 `workers`：BM25 索引、嵌入缓存和写锁各存一份。
 - 现网集合约 2700 点，`indexed_vectors_count=0`，Qdrant 走全量扫描是正常现象，不要为「提前建 HNSW」调低 `full_scan_threshold`。
 - 混合索引 TTL 过期后的首次查询会重建 BM25 索引，不是主要大头。
-- hybrid / semantic 的约 290 ms 和写入的 700+ ms 还没按 `timing` 行分段归因；先看同一个 `elapsed_ms` 行后面的 `embed_ms`、`query_ms`、`payload_ms`、`stamp_ms` 与 `exact_ms`、`embed_ms`、`lock_ms`、`near_ms`、`upsert_ms`，再决定减哪一跳。
+- 2026-12-19 晚的现网日志样本已按 `timing` 行分段：`memory_search` 5 条冷查询样本的 `embed_ms` 中位约 617 ms（526–1032 ms），`query_ms` 8–13 ms、`payload_ms` 0–1.3 ms、`stamp_ms` 1.5–1.9 ms，慢点在本机嵌入请求，不在 Qdrant 查询或 payload 回读；`memory_add` 17 条样本的 `exact_ms` 中位约 8 ms、`embed_ms` 约 104 ms、`near_ms` 约 5 ms、`lock_ms` 0、`upsert_ms` 约 171 ms（去重样本为 0，最大 260 ms），慢点在嵌入和 `wait=true` 的 upsert。
 
 ## 容量建议
 
@@ -32,6 +32,6 @@
 
 ## 历史结论
 
-- 2026-12-19 的现网数据表明热检索已不是旧文档的约 22 ms（全 CPU），本机嵌入也不是旧文档的远端 160 ms 档。现在 hybrid / semantic 约 290 ms、写入 p50 约 770 ms；先看 `timing` 分段再决定优化。
+- 2026-12-19 的现网数据表明热检索已不是旧文档的约 22 ms（全 CPU），本机嵌入也不是旧文档的远端 160 ms 档。现在 hybrid / semantic 约 290 ms、写入 p50 约 770 ms；`timing` 样本显示冷查询主要花在嵌入（约 0.5–1.0 s），写入主要花在嵌入和 `wait=true` upsert。
 - 缓存换持久化实现、队列换 NATS 不改变热路径延迟，带来的是重启后可复用和任务不丢。
 - 单次异常长尾优先查写锁超时（`AI_MEMORY_WRITE_LOCK_TIMEOUT`）和 MCP 会话初始化，而不是先怀疑 Qdrant。

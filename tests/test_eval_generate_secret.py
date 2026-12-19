@@ -46,7 +46,11 @@ def test_saving_the_mark_keeps_it_public_and_the_secret_decryptable(
 ) -> None:
     store = _store(monkeypatch, tmp_path)
     try:
-        _save(store, _llm("writer", model="writer-model", key="sk-writer", eval_generate=True), select=True)
+        _save(
+            store,
+            _llm("writer", model="writer-model", key="sk-writer", eval_generate=True),
+            select=True,
+        )
         listed = store.list_public("llm")
         public, secret = store.get_profile("llm", "writer")
     finally:

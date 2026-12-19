@@ -7,7 +7,6 @@ from typing import Any
 
 import pytest
 
-from app import activity
 from app import ai_memory_runtime as rt
 from app import dashboard, entity_admin
 from app.activity import ActivityLog

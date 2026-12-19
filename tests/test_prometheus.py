@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-import json
 import threading
 import urllib.error
 import urllib.request
@@ -16,13 +15,13 @@ from typing import Any
 
 import pytest
 
-from app import activity, ai_memory_background as bg, ai_memory_runtime as rt, graph_circuit
+from app import activity, graph_circuit, metrics, review_queue
+from app import ai_memory_background as bg
+from app import ai_memory_runtime as rt
 from app import graph_view as gv
 from app import graphiti_memory as gm
-from app import metrics, review_queue
 from app.activity import ActivityLog
 from app.graph_circuit import Breaker
-from app.http_limits import BearerTokens
 
 
 @pytest.fixture(autouse=True)
@@ -76,7 +75,9 @@ def _run_asgi(
     return status, out_headers, body
 
 
-def _site(tmp_path: Path, *, token: str = "", previous: str = "", until: float | None = None) -> Any:
+def _site(
+    tmp_path: Path, *, token: str = "", previous: str = "", until: float | None = None
+) -> Any:
     return activity.ActivitySite(
         _EchoApp(),
         ActivityLog(tmp_path, enabled=False),
@@ -472,7 +473,6 @@ def _alert_post_setup(
 
 
 def test_alert_webhook_signature_and_retry_rules(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[str] = []
     monkeypatch.setenv("AI_MEMORY_ALERT_WEBHOOK_URL", "")
     assert metrics.start() == ""
     assert metrics._alerter is None

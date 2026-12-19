@@ -361,7 +361,9 @@ def test_apply_caps_fifty_and_resumes_from_the_same_page(world: Any, db: Path) -
     assert retention._settings_row(db, insert=False)["last_run"] != ""
 
 
-def test_preview_and_apply_without_qdrant_fail(world: Any, db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_preview_and_apply_without_qdrant_fail(
+    world: Any, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(rt, "QDRANT_CLIENT", None)
     assert retention.preview(db)["ok"] is False
     assert retention.apply(db)["ok"] is False

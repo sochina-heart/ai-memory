@@ -8,13 +8,12 @@ import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from app import access_tokens, ai_memory_mcp, ai_memory_runtime as rt, ai_memory_write, dashboard
-from app import policy, review_queue
+from app import access_tokens, ai_memory_mcp, ai_memory_write, dashboard, policy
+from app import ai_memory_runtime as rt
 from app.activity import ActivityLog
 from tests.fakes import World
 
@@ -196,7 +195,6 @@ def test_non_admin_tokens_cannot_manage_tokens(token_db: Path) -> None:
 def test_read_token_allows_read_tools_and_forbids_writes(
     token_db: Path, world: World
 ) -> None:
-    from app import ai_memory_search as search
 
     world.add("m1", "alpha memory", score=0.9)
     created = _create(role="read", scope="all")

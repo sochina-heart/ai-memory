@@ -202,7 +202,10 @@ def test_search_trial_page_contract() -> None:
     assert "这次没有发请求" in search_page
 
     # 没有查询时试调不发请求，也不拉简报默认数据。
-    assert "const waitingQuery = (view === 'search' || view === 'trial') && !urlQuery.trim()" in search_page
+    assert (
+        "const waitingQuery = (view === 'search' || view === 'trial') && !urlQuery.trim()"
+        in search_page
+    )
     assert "const fallback = view === 'search' && waitingQuery" in search_page
     assert "输入查询后开始试调。" in search_page
 

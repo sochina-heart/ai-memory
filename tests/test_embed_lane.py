@@ -10,21 +10,28 @@ import asyncio
 import logging
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any, Callable
+from typing import Any
 
 import pytest
 
 from app import (
     ai_memory_background as bg,
+)
+from app import (
     ai_memory_mcp,
-    ai_memory_runtime as rt,
     ai_memory_write,
-    distill_queue as dq,
     embed_lane,
     graphiti_memory,
     store,
+)
+from app import (
+    ai_memory_runtime as rt,
+)
+from app import (
+    distill_queue as dq,
 )
 from tests.marks import test_user as _test_user
 
@@ -65,7 +72,11 @@ def _thread_result(fn: Callable[[], Any], *, timeout: float = 3.0) -> Any:
 
 
 def _embed_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [record.getMessage() for record in caplog.records if "embed lane=" in record.getMessage()]
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if "embed lane=" in record.getMessage()
+    ]
 
 
 class _FakeEmbedder(store.OpenAICompatEmbedder):
@@ -471,7 +482,9 @@ class _FastDistillQueue(dq.MemoryDistillQueue):
         return super().get(0.02)
 
 
-def _distill_fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Event, _FastDistillQueue, list[Any]]:
+def _distill_fixture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[threading.Event, _FastDistillQueue, list[Any]]:
     stop = threading.Event()
     queue = _FastDistillQueue(4)
     batches: list[Any] = []

@@ -13,10 +13,10 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import pytest
 
@@ -614,7 +614,10 @@ def test_in_range_interval_and_count_are_saved(
         store.close()
 
     status, payload = dashboard._schedules_config(
-        {"key": "eval_recall", "values": {"eval_recall_interval": 7200, "eval_recall_questions": 40}}
+        {
+            "key": "eval_recall",
+            "values": {"eval_recall_interval": 7200, "eval_recall_questions": 40},
+        }
     )
     assert status == 200
     assert payload["ok"] is True

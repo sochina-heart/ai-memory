@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import httpx
 import importlib.util
 import inspect
 import json
@@ -14,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from app import secret_store as secret_store_module

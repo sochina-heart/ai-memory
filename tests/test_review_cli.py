@@ -11,12 +11,13 @@ import pytest
 
 from app import ai_memory_runtime as rt
 from app import ai_memory_search as search
-from app import ai_memory_write
-from app import review_api, review_queue
+from app import ai_memory_write, review_api, review_queue
 from tests.fakes import World
 
 ROOT = Path(__file__).resolve().parents[1]
-_spec = importlib.util.spec_from_file_location("ai_memory_cli_review", ROOT / "cli" / "ai-memory.py")
+_spec = importlib.util.spec_from_file_location(
+    "ai_memory_cli_review", ROOT / "cli" / "ai-memory.py"
+)
 assert _spec and _spec.loader
 cli = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cli)
@@ -201,7 +202,9 @@ class _CliCalls:
         return response, 1.0
 
 
-def test_cli_review_list_and_diff_output(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_review_list_and_diff_output(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     calls = _CliCalls(
         {
             "memory_review_list": {
@@ -246,7 +249,12 @@ def test_cli_review_list_and_diff_output(monkeypatch: pytest.MonkeyPatch, capsys
     )
     assert "m1" in out and "pending" in out and "摘录正文" in out
 
-    assert cli.main(["review", "list", "--status", "accepted", "--limit", "5", "--project", "p"]) == 0
+    assert (
+        cli.main(
+            ["review", "list", "--status", "accepted", "--limit", "5", "--project", "p"]
+        )
+        == 0
+    )
     assert calls.calls[1][1] == {"status": "accepted", "limit": 5, "project": "p"}
 
     assert cli.main(["review", "diff", "m1"]) == 0
@@ -312,8 +320,20 @@ def test_cli_review_tui_actions_and_batch_accept_current_page(
 ) -> None:
     rows = {
         "records": [
-            {"memory_id": "m1", "status": "pending", "tool": "distill", "project": "p", "excerpt": "one"},
-            {"memory_id": "m2", "status": "pending", "tool": "evolve", "project": "p", "excerpt": "two"},
+            {
+                "memory_id": "m1",
+                "status": "pending",
+                "tool": "distill",
+                "project": "p",
+                "excerpt": "one",
+            },
+            {
+                "memory_id": "m2",
+                "status": "pending",
+                "tool": "evolve",
+                "project": "p",
+                "excerpt": "two",
+            },
         ]
     }
     responses: dict[str, Any] = {

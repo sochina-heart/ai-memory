@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from app import document_parser, document_pack_legacy
+from app import document_pack_legacy, document_parser
 from app.document_parser import DocumentChunk
 from tests.document_samples import SAMPLE
 

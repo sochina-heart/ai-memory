@@ -19,8 +19,8 @@ from app import (
 )
 from app import ai_memory_runtime as rt
 from app.activity import ActivityLog
-from tests.fakes import World
 from tests import marks
+from tests.fakes import World
 
 _PROJECT = policy.project_user_id("proj")
 

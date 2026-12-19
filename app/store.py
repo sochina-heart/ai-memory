@@ -1,6 +1,7 @@
 """Self-hosted memory store: Qdrant CRUD + OpenAI-compatible embed/LLM.
 
-Payload shape stays compatible with existing collections (`user_id`, `data`, md5 `hash`, plus caller metadata).
+Payload shape stays compatible with existing collections (`user_id`, `data`, md5 `hash`,
+plus caller metadata).
 """
 
 from __future__ import annotations
