@@ -840,6 +840,7 @@ def test_dedupe_panel_exposes_scan_store_and_layer_locks() -> None:
     assert "dropBlocked={locked(left)}" in panel
     assert "disabled={busy || missing || dropBlocked}" in panel
     assert "另一条是核心槽或受保护记忆，不能合并掉。" in panel
+    assert "定时任务「存量近重」默认每天扫一次并写入候选，不自动合并。" in panel
 
 
 # --- 四、定时一轮：写报告、写候选、自动合并 -------------------------------
@@ -893,6 +894,49 @@ def test_scheduled_pass_writes_report_rows_and_leaves_closed_rows_alone(
     assert dedupe_candidates.listing(db)["pagination"]["total"] == 1
 
 
+def test_scheduled_pass_refreshes_pending_and_leaves_dismissed_rows_alone(
+    world: Any, db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    monkeypatch.setattr(rt, "DEDUPE_AUTO_MERGE", False)
+    monkeypatch.setattr(
+        dedupe_backfill,
+        "scan",
+        _scan_pairs(
+            _pair(left_id="a", right_id="b", suggested_keep="a", cosine=0.5),
+            _pair(left_id="c", right_id="d", suggested_keep="c", cosine=0.6),
+        ),
+    )
+    assert dedupe_backfill.scheduled_pass()["stored"] == 2
+    rows = {
+        (row["left_id"], row["right_id"]): row
+        for row in dedupe_candidates.listing(db)["records"]
+    }
+    assert dedupe_candidates.set_status(db, int(rows[("c", "d")]["id"]), "dismissed")
+
+    monkeypatch.setattr(
+        dedupe_backfill,
+        "scan",
+        _scan_pairs(
+            _pair(left_id="a", right_id="b", suggested_keep="a", cosine=0.9, relation="contains"),
+            _pair(left_id="c", right_id="d", suggested_keep="c", cosine=0.9, relation="contains"),
+        ),
+    )
+    second = dedupe_backfill.scheduled_pass()
+
+    assert second["ok"] is True and second["stored"] == 1
+    refreshed = dedupe_candidates.get(db, int(rows[("a", "b")]["id"]))
+    assert refreshed is not None
+    assert refreshed["status"] == "pending"
+    assert refreshed["cosine"] == pytest.approx(0.9)
+    assert refreshed["relation"] == "contains"
+    closed = dedupe_candidates.get(db, int(rows[("c", "d")]["id"]))
+    assert closed is not None
+    assert closed["status"] == "dismissed"
+    assert closed["cosine"] == pytest.approx(0.6)
+    assert closed["relation"] == "near"
+
+
 def test_scheduled_pass_refuses_while_another_scan_holds_the_slot(
     world: Any, db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -936,6 +980,9 @@ def test_auto_merge_off_leaves_contains_pairs_pending(
     assert result["auto_merge"] is False
     assert result["merged"] == 0
     assert "superseded_by" not in world.points["a"]
+    assert "superseded_by" not in world.points["b"]
+    assert rt._is_hidden(world.points["a"]) is False
+    assert rt._is_hidden(world.points["b"]) is False
     assert dedupe_candidates.listing(db)["records"][0]["status"] == "pending"
     ok, text, _stats = dedupe_backfill.pass_outcome(result)
     assert ok is True
@@ -959,6 +1006,10 @@ def test_auto_merge_on_hides_the_shorter_contains_side(
     assert dropped["superseded_by"] == "b"
     assert dropped["invalid_at"]
     assert "superseded_by" not in world.points["b"]
+    assert "invalid_at" not in world.points["b"]
+    assert set(world.points) == {"a", "b"}
+    assert rt._is_hidden(dropped) is True
+    assert rt._is_hidden(world.points["b"]) is False
     assert dedupe_candidates.listing(db)["records"][0]["status"] == "merged"
 
 
@@ -967,6 +1018,8 @@ def test_auto_merge_on_hides_the_shorter_contains_side(
     [
         ("near", {}),
         ("contains", {"left_extra": {"core": True}}),
+        ("contains", {"right_extra": {"core": True}}),
+        ("contains", {"left_extra": {"protected": True}}),
         ("contains", {"right_extra": {"protected": True}}),
     ],
 )
@@ -989,6 +1042,50 @@ def test_auto_merge_leaves_near_core_and_protected_pairs_pending(
     assert applied == {"merged": 0, "skipped": 1, "failed": 0}
     assert "superseded_by" not in world.points["a"]
     assert dedupe_candidates.listing(db)["records"][0]["status"] == "pending"
+
+
+def test_auto_merge_leaves_a_pair_with_a_hidden_side_pending(
+    world: Any, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    world.add(
+        "a",
+        "hello world",
+        user_id="test:alice",
+        invalid_at="2025-01-01T00:00:00+00:00",
+    )
+    world.add("b", "hello world and more", user_id="test:alice")
+    dedupe_candidates.upsert(
+        db, [_pair(left_id="a", right_id="b", suggested_keep="b", relation="contains")]
+    )
+
+    applied = dedupe_backfill.auto_merge_pending()
+
+    assert applied == {"merged": 0, "skipped": 1, "failed": 0}
+    assert "superseded_by" not in world.points["b"]
+    assert "superseded_by" not in world.points["a"]
+    row = dedupe_candidates.listing(db)["records"][0]
+    assert row["status"] == "pending"
+
+
+def test_auto_merge_leaves_a_pair_whose_suggested_keep_is_not_a_side_pending(
+    world: Any, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    world.add("a", "hello world", user_id="test:alice")
+    world.add("b", "hello world and more", user_id="test:alice")
+    dedupe_candidates.upsert(
+        db, [_pair(left_id="a", right_id="b", suggested_keep="b", relation="contains")]
+    )
+    with sqlite3.connect(db) as connection:
+        connection.execute("UPDATE dedupe_candidate SET suggested_keep = 'c' WHERE id = 1")
+
+    applied = dedupe_backfill.auto_merge_pending()
+
+    assert applied == {"merged": 0, "skipped": 1, "failed": 0}
+    assert "superseded_by" not in world.points["a"]
+    row = dedupe_candidates.listing(db)["records"][0]
+    assert row["status"] == "pending"
 
 
 def test_auto_merge_skips_a_pair_whose_texts_no_longer_nest(

@@ -8,6 +8,7 @@ scripts/eval-recall.py 的正文，不连 Qdrant、嵌入或对话模型。目�
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -535,6 +536,19 @@ def _runtime_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> secret_st
     return secret_store.SecretStore.open(database, "wrapping-key-for-tests")
 
 
+@pytest.fixture()
+def live_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """打开运行时覆盖层，结束后还原进程环境和运行时全局量。"""
+    monkeypatch.setenv("AI_MEMORY_SECRETS_OVERLAY", "1")
+    saved_env = dict(os.environ)
+    saved_globals = {name: value for name, value in vars(rt).items() if name.isupper()}
+    yield
+    os.environ.clear()
+    os.environ.update(saved_env)
+    for name, value in saved_globals.items():
+        setattr(rt, name, value)
+
+
 def test_out_of_range_interval_and_count_are_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -616,8 +630,39 @@ def test_in_range_interval_and_count_are_saved(
     assert public["eval_recall_questions"] == 40
 
 
+def test_schedules_config_updates_the_eval_page_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, live_runtime: None
+) -> None:
+    """定时任务页保存召回测评开关、间隔和造题条数后，测评页数据跟着变。"""
+    store = _runtime_store(monkeypatch, tmp_path)
+    try:
+        store.save("runtime", "default", {}, {}, select=True)
+    finally:
+        store.close()
+
+    status, saved = dashboard._schedules_config(
+        {
+            "key": "eval_recall",
+            "values": {
+                "eval_recall": True,
+                "eval_recall_interval": 7200,
+                "eval_recall_questions": 40,
+            },
+        }
+    )
+    assert status == 200 and saved["ok"] is True
+
+    status, view = dashboard.handle(
+        "GET", "/dashboard/eval-recall", {}, None, journal=_journal(tmp_path)
+    )
+    assert status == 200
+    assert view["enabled"] is True
+    assert view["interval"] == 7200
+    assert view["questions_limit"] == 40
+
+
 def test_system_settings_and_eval_page_contract() -> None:
-    """系统设置页有「召回测评」标签，页上有开关、间隔、条数、造题和立即测评。"""
+    """系统设置页有「召回测评」标签，页上只留展示与手动动作，定时项在定时任务页。"""
     settings = (ROOT / "web" / "src" / "pages" / "SystemSettingsPage.tsx").read_text(
         encoding="utf-8"
     )
@@ -626,13 +671,20 @@ def test_system_settings_and_eval_page_contract() -> None:
 
     page = (ROOT / "web" / "src" / "pages" / "EvalRecallPage.tsx").read_text(encoding="utf-8")
     assert "<h2>召回测评</h2>" in page
-    assert 'type="checkbox"' in page
-    assert "checked={view?.enabled === true}" in page
-    assert "间隔秒数" in page
-    assert "造题条数" in page
-    # 两个输入框的提示写出后端边界。
-    assert "范围 3600 到 31622400" in page
-    assert "范围 20 到 400" in page
+    assert "定时开关、间隔和造题条数在「定时任务 → 召回测评」" in page
+    # 页上不再放定时开关、间隔秒数、造题条数输入框和保存按钮。
+    assert 'type="checkbox"' not in page
+    assert "<input" not in page
+    assert "间隔秒数" not in page
+    # 「造题条数」只在帮助文字里提一句，不再对应输入框。
+    assert page.count("造题条数") == 1
+    assert "范围 3600 到 31622400" not in page
+    assert "范围 20 到 400" not in page
+    assert not re.search(r"<Button[^>]*>\s*保存\s*</Button>", page)
+    # 仍显示定时开/关，造题、立即测评、造题记录、评测记录仍可用。
+    assert "{view?.enabled ? '定时开' : '定时关'}" in page
+    assert "造题记录" in page
+    assert "评测记录" in page
     # 造题按钮总是可用（除了忙或在跑），立即测评还要求已有题面。
     assert re.search(
         r"<Button disabled=\{busy \|\| !view \|\| running\} "

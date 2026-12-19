@@ -89,6 +89,18 @@ def test_values_must_belong_to_the_job(db: Path) -> None:
     assert "cold_interval" in payload["error"]
 
 
+def test_dedupe_scan_config_refuses_an_unknown_field(db: Path) -> None:
+    status, payload = dashboard._schedules_config(
+        {
+            "key": "dedupe_scan",
+            "values": {"dedupe_scan_interval": 7200, "bogus": 1},
+        }
+    )
+    assert status == 400
+    assert payload["ok"] is False
+    assert "bogus" in payload["error"]
+
+
 def test_run_reports_the_result(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         dashboard, "run_schedule_now", lambda key: {"ok": True, "text": f"跑了 {key}"}
