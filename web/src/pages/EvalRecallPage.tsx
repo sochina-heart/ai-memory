@@ -10,7 +10,6 @@ import {
   type EvalQuestionRecord,
   type EvalRecallView,
   type EvalRunRecord,
-  type ScheduleRun,
 } from '../api.ts'
 import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { Button } from '../components/ui/Button.tsx'
@@ -37,20 +36,6 @@ function stampText(value: string | undefined): string {
   const day = String(parsed.getDate()).padStart(2, '0')
   const clock = `${String(parsed.getHours()).padStart(2, '0')}:${String(parsed.getMinutes()).padStart(2, '0')}`
   return `${month}-${day} ${clock}`
-}
-
-function History({ runs }: { runs: ScheduleRun[] }) {
-  if (runs.length === 0) return <p className="empty">还没有运行记录。</p>
-  return (
-    <ul className="schedule-history">
-      {runs.map((run) => (
-        <li key={`${run.at}-${run.text}`}>
-          <span className="schedule-history-time">{stampText(run.at)}</span>
-          <span className={run.ok ? '' : 'schedule-failed'}>{run.text}</span>
-        </li>
-      ))}
-    </ul>
-  )
 }
 
 export function EvalRecallPage() {
@@ -294,13 +279,6 @@ export function EvalRecallPage() {
           </dl>
         </Card>
       </div>
-
-      <section className="config-block">
-        <header className="overview-head">
-          <h2>最近记录</h2>
-        </header>
-        <History runs={view?.history ?? []} />
-      </section>
 
       {drawer ? (
         <Modal wide title={drawer === 'questions' ? '造题记录' : '评测记录'} onClose={() => setDrawer(null)}>
