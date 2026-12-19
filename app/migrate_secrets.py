@@ -213,6 +213,9 @@ _RUNTIME_KEYS = frozenset(
         "AI_MEMORY_HEALTH_REPORT_INTERVAL",
         "AI_MEMORY_HEALTH_CHECK_INTERVAL",
         "AI_MEMORY_EVAL_FEEDBACK_INTERVAL",
+        "AI_MEMORY_DEDUPE_SCAN",
+        "AI_MEMORY_DEDUPE_SCAN_INTERVAL",
+        "AI_MEMORY_DEDUPE_AUTO_MERGE",
         "AI_MEMORY_BACKFILL_INTERVAL",
         "AI_MEMORY_BACKUP_INTERVAL",
         "AI_MEMORY_ACTIVITY",
@@ -280,6 +283,7 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
         ("AI_MEMORY_HEALTH_REPORT_INTERVAL", "health_report_interval"),
         ("AI_MEMORY_HEALTH_CHECK_INTERVAL", "health_check_interval"),
         ("AI_MEMORY_EVAL_FEEDBACK_INTERVAL", "eval_feedback_interval"),
+        ("AI_MEMORY_DEDUPE_SCAN_INTERVAL", "dedupe_scan_interval"),
     ):
         raw = _text(env, key)
         if not raw:
@@ -299,6 +303,7 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
             "health_report_interval": (3600, 31622400),
             "health_check_interval": (60, 31622400),
             "eval_feedback_interval": (60, 31622400),
+            "dedupe_scan_interval": (3600, 31622400),
         }.get(field)
         if bounds is not None and not bounds[0] <= number <= bounds[1]:
             continue
@@ -325,6 +330,8 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
         ("AI_MEMORY_REVIEW_GATE", "review_gate"),
         ("AI_MEMORY_RERANK_BUCKET_LEARN", "rerank_bucket_learn"),
         ("AI_MEMORY_TRIAGE", "triage"),
+        ("AI_MEMORY_DEDUPE_SCAN", "dedupe_scan"),
+        ("AI_MEMORY_DEDUPE_AUTO_MERGE", "dedupe_auto_merge"),
     ):
         if key not in env:
             continue

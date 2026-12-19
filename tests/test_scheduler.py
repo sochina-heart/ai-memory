@@ -270,3 +270,207 @@ def test_tick_propagates_a_raising_job() -> None:
 
     with pytest.raises(ValueError, match="boom"):
         scheduler.tick([Job("fake", run)], {}, now=100.0, namespace=object())
+
+
+# --- 存量近重：按钮只负责开始，扫描线程自己记录 ------------------------------
+
+
+def test_dedupe_scan_button_starts_the_scan_without_writing_a_run(
+    records: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import dedupe_backfill
+
+    starts: list[bool] = []
+    passes: list[bool] = []
+
+    def start_scheduled() -> dict[str, Any]:
+        starts.append(True)
+        return {"ok": True, "text": "扫描已开始"}
+
+    def scheduled_pass() -> dict[str, Any]:
+        passes.append(True)
+        return {"ok": True, "examined": 3, "failures": 0, "pairs": 1, "stored": 1}
+
+    monkeypatch.setattr(dedupe_backfill, "start_scheduled", start_scheduled)
+    monkeypatch.setattr(dedupe_backfill, "scheduled_pass", scheduled_pass)
+
+    assert scheduler.run_now("dedupe_scan") == {"ok": True, "text": "扫描已开始"}
+    assert starts == [True]
+    assert passes == []
+    # 扫描线程还没结束，这一刻不该有 schedule_run 行。
+    assert records == []
+
+
+def test_dedupe_scan_button_records_an_immediate_failure(
+    records: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import dedupe_backfill
+
+    monkeypatch.setattr(
+        dedupe_backfill,
+        "start_scheduled",
+        lambda: {"ok": False, "error": "扫描进行中"},
+    )
+
+    assert scheduler.run_now("dedupe_scan") == {"ok": False, "text": "扫描进行中"}
+    assert records == [{"job": "dedupe_scan", "text": "扫描进行中", "ok": False, "stats": None}]
+
+
+def test_dedupe_scan_button_falls_back_to_a_generic_failure_text(
+    records: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import dedupe_backfill
+
+    monkeypatch.setattr(dedupe_backfill, "start_scheduled", lambda: {"ok": False})
+
+    assert scheduler.run_now("dedupe_scan") == {"ok": False, "text": "存量近重扫描失败"}
+    assert records == [
+        {"job": "dedupe_scan", "text": "存量近重扫描失败", "ok": False, "stats": None}
+    ]
+
+
+def test_dedupe_scan_clock_waits_for_the_pass_and_records_the_sentence(
+    records: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import dedupe_backfill
+
+    result = {
+        "ok": True,
+        "examined": 7,
+        "failures": 0,
+        "pairs": 2,
+        "stored": 2,
+        "merged": 0,
+        "skipped": 0,
+        "failed": 0,
+        "truncated": False,
+        "auto_merge": False,
+    }
+    calls: list[str] = []
+
+    def scheduled_pass() -> dict[str, Any]:
+        calls.append("pass")
+        return result
+
+    monkeypatch.setattr(dedupe_backfill, "scheduled_pass", scheduled_pass)
+    monkeypatch.setattr(
+        dedupe_backfill,
+        "start_scheduled",
+        lambda: pytest.fail("定时一轮不该走按钮入口"),
+    )
+
+    outcome = scheduler.invoke("dedupe_scan", manual=False)
+
+    assert calls == ["pass"]
+    assert outcome.ok is True
+    assert "扫描 7 条" in outcome.text
+    assert "候选 2 对" in outcome.text
+    assert "写入 2" in outcome.text
+    assert outcome.wait == float(scheduler.rt.DEDUPE_SCAN_INTERVAL)
+    assert records == [
+        {"job": "dedupe_scan", "text": outcome.text, "ok": True, "stats": outcome.stats}
+    ]
+
+
+def test_dedupe_scan_clock_records_a_failed_pass(
+    records: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import dedupe_backfill
+
+    monkeypatch.setattr(
+        dedupe_backfill,
+        "scheduled_pass",
+        lambda: {"ok": False, "error": "扫描进行中"},
+    )
+
+    outcome = scheduler.invoke("dedupe_scan", manual=False)
+
+    assert outcome.ok is False
+    assert outcome.text == "扫描进行中"
+    assert records == [{"job": "dedupe_scan", "text": "扫描进行中", "ok": False, "stats": None}]
+
+
+def test_dedupe_scan_job_follows_the_runtime_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    job = scheduler.JOBS["dedupe_scan"]
+
+    monkeypatch.setattr(scheduler.rt, "DEDUPE_SCAN", True)
+    assert job.enabled() is True
+
+    monkeypatch.setattr(scheduler.rt, "DEDUPE_SCAN", False)
+    assert job.enabled() is False
+
+
+def test_dedupe_scan_run_now_lets_the_worker_write_the_finished_row(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+
+    from app import dedupe_backfill, schedule_state
+
+    db = scheduler.rt.BACKUP_HISTORY_DB
+    entered, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(dedupe_backfill, "_BUSY", False)
+    monkeypatch.setattr(dedupe_backfill, "_THREAD", None)
+
+    def slow_scan(**_kwargs: Any) -> dict[str, Any]:
+        entered.set()
+        assert release.wait(10.0), "测试没有放行后台扫描"
+        return {
+            "ok": True,
+            "examined": 3,
+            "failures": 0,
+            "pairs": [],
+            "truncated": False,
+        }
+
+    monkeypatch.setattr(dedupe_backfill, "scan", slow_scan)
+
+    assert scheduler.run_now("dedupe_scan") == {"ok": True, "text": "扫描已开始"}
+    assert entered.wait(5.0)
+    # 线程还没扫完，这一刻没有 schedule_run 行。
+    assert schedule_state.snapshot(path=db)["dedupe_scan"] == []
+
+    release.set()
+    thread = dedupe_backfill._THREAD
+    assert thread is not None
+    thread.join(10.0)
+    assert not thread.is_alive(), "后台扫描线程没有在超时前结束"
+
+    rows = schedule_state.snapshot(path=db)["dedupe_scan"]
+    assert len(rows) == 1
+    assert rows[0]["ok"] is True
+    assert "扫描 3 条" in rows[0]["text"]
+    assert "候选 0 对" in rows[0]["text"]
+    assert "写入 0" in rows[0]["text"]
+    assert dedupe_backfill.scanning() is False
+
+
+def test_dedupe_scan_run_now_records_a_missing_qdrant_immediately(
+    records: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import dedupe_backfill
+
+    monkeypatch.setattr(scheduler.rt, "QDRANT_CLIENT", None)
+    monkeypatch.setattr(dedupe_backfill, "_BUSY", False)
+    monkeypatch.setattr(dedupe_backfill, "_THREAD", None)
+
+    assert scheduler.run_now("dedupe_scan") == {
+        "ok": False,
+        "text": "dedupe scan requires Qdrant",
+    }
+    assert records == [
+        {
+            "job": "dedupe_scan",
+            "text": "dedupe scan requires Qdrant",
+            "ok": False,
+            "stats": None,
+        }
+    ]
+    assert dedupe_backfill._THREAD is None

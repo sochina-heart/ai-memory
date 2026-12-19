@@ -359,6 +359,24 @@ def _eval_recall(manual: bool) -> Outcome:
     return Outcome(text=str(result.get("text") or "测评已开始"), record=False)
 
 
+def _dedupe_scan(manual: bool) -> Outcome:
+    from app import dedupe_backfill
+
+    wait = float(rt.DEDUPE_SCAN_INTERVAL)
+    if manual:
+        started = dedupe_backfill.start_scheduled()
+        if not started.get("ok"):
+            return Outcome(
+                ok=False,
+                text=str(started.get("error") or "存量近重扫描失败"),
+                wait=wait,
+            )
+        return Outcome(text=str(started.get("text") or "扫描已开始"), record=False, wait=wait)
+    result = dedupe_backfill.scheduled_pass()
+    ok, text, stats = dedupe_backfill.pass_outcome(result)
+    return Outcome(ok=ok, text=text, stats=stats, wait=wait)
+
+
 def _eval_feedback(_manual: bool) -> Outcome:
     from app import eval_feedback
 
@@ -417,6 +435,7 @@ JOBS: dict[str, Job] = {
         Job("health_check", _health_check),
         Job("review", _review),
         Job("triage", _triage),
+        Job("dedupe_scan", _dedupe_scan, enabled=_flag("DEDUPE_SCAN")),
         Job("summary", _summary),
         Job("backup", _backup),
         Job("eval_recall", _eval_recall, enabled=_flag("EVAL_RECALL")),
@@ -551,6 +570,12 @@ def run_due(
         eval_feedback.maybe_due()
     except Exception:
         rt.logger.exception("eval feedback pass failed")
+    try:
+        from app import dedupe_backfill
+
+        dedupe_backfill.maybe_due()
+    except Exception:
+        rt.logger.exception("dedupe scan pass failed")
     return (
         deadlines["backfill"],
         deadlines["evolve"],

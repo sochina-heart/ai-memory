@@ -32,8 +32,8 @@ multi-tenant SaaS.
   and project to the graph store outside it too.
 - **Operations and backups**: the dashboard manages runtime switches, config profiles, the review
   queue, retrieval gaps, graph views, activity trends, backups and scheduled tasks (including
-  independent schedules, manual runs and result APIs for service health checks and negative
-  feedback regression); daily local
+  independent schedules and manual runs for service health checks, negative
+  feedback regression, and stock near-duplicate scans); daily local
   archives, with optional FTP / S3 / WebDAV. `memory_export` / `memory_import` move between
   collections or models.
 - **Recall eval**: system settings can rerun the live question set on a schedule or by hand;

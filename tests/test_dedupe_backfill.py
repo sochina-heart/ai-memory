@@ -6,12 +6,14 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from app import ai_memory_mcp, dedupe_backfill, dedupe_candidates
+from app import ai_memory_mcp, dedupe_backfill, dedupe_candidates, schedule_state, scheduler
 from app import ai_memory_runtime as rt
 
 Vec = list[float]
@@ -388,6 +390,7 @@ def test_run_respects_write_rows_and_always_writes_report(
     assert wrote == [1]
     assert reports == [tmp_path, tmp_path]
 
+
 # --- 扫描存量近重与回填 ----------------------------------------------------
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -412,6 +415,7 @@ def _reset_scan_globals(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(dedupe_backfill, "_THREAD", None)
     monkeypatch.setattr(dedupe_backfill, "_LAST_PAIRS", [])
     monkeypatch.setattr(dedupe_backfill, "_LAST", dict(_SCAN_DEFAULTS))
+    monkeypatch.setattr(dedupe_backfill, "_NEXT", 0.0)
 
 
 def _qdrant_point(point_id: str, payload: dict[str, Any], vector: Vec | None = None) -> Any:
@@ -505,8 +509,7 @@ def test_scan_marks_truncated_when_visible_points_exceed_the_cap(
 ) -> None:
     monkeypatch.setattr(dedupe_backfill, "_HARD_CAP", 2)
     points = [
-        _qdrant_point(f"p{index}", _scroll_payload(f"visible memory {index}"))
-        for index in range(3)
+        _qdrant_point(f"p{index}", _scroll_payload(f"visible memory {index}")) for index in range(3)
     ]
     monkeypatch.setattr(world.qdrant, "scroll", _scroll_points(points))
     monkeypatch.setattr(dedupe_backfill.write, "near_matches", _no_neighbors)
@@ -525,9 +528,7 @@ def test_hidden_points_are_not_examined_or_paired(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     visible = _qdrant_point("p1", _scroll_payload("visible text"))
-    hidden = _qdrant_point(
-        "p2", _scroll_payload("hidden text", superseded_by="p1")
-    )
+    hidden = _qdrant_point("p2", _scroll_payload("hidden text", superseded_by="p1"))
     monkeypatch.setattr(world.qdrant, "scroll", _scroll_points([visible, hidden]))
     seen: list[str] = []
 
@@ -629,9 +630,9 @@ def test_protected_memory_is_suggested_keep_over_a_longer_newer_memory() -> None
 def test_plain_pairs_keep_longer_text_for_contains_and_newer_time_for_near() -> None:
     short = _point("a", "hello world", at="2026-02-01T00:00:00+00:00")
     long = _point("b", "hello world and more", at="2026-01-01T00:00:00+00:00")
-    contains_pair = dedupe_backfill.candidate_pairs(
-        [short, long], _paired_neighbors(short, long)
-    )[0][0]
+    contains_pair = dedupe_backfill.candidate_pairs([short, long], _paired_neighbors(short, long))[
+        0
+    ][0]
     assert contains_pair["relation"] == "contains"
     assert contains_pair["suggested_keep"] == "b"
     assert not contains_pair["left_core"] and not contains_pair["right_core"]
@@ -639,9 +640,9 @@ def test_plain_pairs_keep_longer_text_for_contains_and_newer_time_for_near() -> 
 
     older = _point("c", "alpha fact", at="2026-01-01T00:00:00+00:00")
     newer = _point("d", "alpha different", at="2026-03-01T00:00:00+00:00")
-    near_pair = dedupe_backfill.candidate_pairs(
-        [older, newer], _paired_neighbors(older, newer)
-    )[0][0]
+    near_pair = dedupe_backfill.candidate_pairs([older, newer], _paired_neighbors(older, newer))[0][
+        0
+    ]
     assert near_pair["relation"] == "near"
     assert near_pair["suggested_keep"] == "d"
     assert not near_pair["left_core"] and not near_pair["right_core"]
@@ -721,8 +722,6 @@ def _join_scan() -> None:
 def test_start_scans_dry_run_in_background_and_refuses_a_second_start(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import threading
-
     entered, release = threading.Event(), threading.Event()
     calls: list[dict[str, Any]] = []
 
@@ -825,9 +824,7 @@ def test_dedupe_panel_exposes_scan_store_and_layer_locks() -> None:
     review_page = (_ROOT / "web" / "src" / "pages" / "ReviewQueuePage.tsx").read_text(
         encoding="utf-8"
     )
-    panel = (_ROOT / "web" / "src" / "components" / "DedupePanel.tsx").read_text(
-        encoding="utf-8"
-    )
+    panel = (_ROOT / "web" / "src" / "components" / "DedupePanel.tsx").read_text(encoding="utf-8")
 
     assert "{ value: 'dedupe', label: '可合并' }," in review_page
     assert "扫描存量" in panel
@@ -843,3 +840,359 @@ def test_dedupe_panel_exposes_scan_store_and_layer_locks() -> None:
     assert "dropBlocked={locked(left)}" in panel
     assert "disabled={busy || missing || dropBlocked}" in panel
     assert "另一条是核心槽或受保护记忆，不能合并掉。" in panel
+
+
+# --- 四、定时一轮：写报告、写候选、自动合并 -------------------------------
+
+
+def _scan_pairs(*pairs: dict[str, Any]) -> Any:
+    def fake_scan(**_kwargs: Any) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "examined": len(pairs),
+            "failures": 0,
+            "pairs": list(pairs),
+            "truncated": False,
+        }
+
+    return fake_scan
+
+
+def _clock(monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
+    now = {"now": 0.0}
+    monkeypatch.setattr(
+        dedupe_backfill,
+        "time",
+        SimpleNamespace(monotonic=lambda: now["now"]),
+    )
+    return now
+
+
+def test_scheduled_pass_writes_report_rows_and_leaves_closed_rows_alone(
+    world: Any, db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    monkeypatch.setattr(dedupe_backfill, "scan", _scan_pairs(_pair()))
+
+    first = dedupe_backfill.scheduled_pass()
+
+    assert first["ok"] is True
+    assert first["dry_run"] is False
+    assert first["stored"] == 1
+    assert Path(first["report"]).is_file()
+    rows = dedupe_candidates.listing(db)["records"]
+    assert len(rows) == 1 and rows[0]["status"] == "pending"
+    assert dedupe_backfill.scanning() is False
+
+    assert dedupe_candidates.set_status(db, int(rows[0]["id"]), "merged")
+
+    second = dedupe_backfill.scheduled_pass()
+
+    assert second["ok"] is True and second["stored"] == 0
+    assert dedupe_candidates.get(db, int(rows[0]["id"]))["status"] == "merged"
+    assert dedupe_candidates.listing(db)["pagination"]["total"] == 1
+
+
+def test_scheduled_pass_refuses_while_another_scan_holds_the_slot(
+    world: Any, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    monkeypatch.setattr(dedupe_backfill, "_BUSY", True)
+    called: list[bool] = []
+    monkeypatch.setattr(
+        dedupe_backfill, "run", lambda **_kwargs: called.append(True) or {"ok": True}
+    )
+
+    result = dedupe_backfill.scheduled_pass()
+
+    assert result == {"ok": False, "error": "扫描进行中"}
+    assert called == []
+    assert dedupe_backfill.scanning() is True
+
+
+def test_scheduled_pass_requires_qdrant(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    monkeypatch.setattr(rt, "QDRANT_CLIENT", None)
+
+    result = dedupe_backfill.scheduled_pass()
+
+    assert result == {"ok": False, "error": "dedupe scan requires Qdrant"}
+    assert dedupe_backfill.scanning() is False
+
+
+def test_auto_merge_off_leaves_contains_pairs_pending(
+    world: Any, db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    monkeypatch.setattr(rt, "DEDUPE_AUTO_MERGE", False)
+    world.add("a", "hello world", user_id="test:alice")
+    world.add("b", "hello world and more", user_id="test:alice")
+    pair = _pair(left_id="a", right_id="b", suggested_keep="b", relation="contains")
+    monkeypatch.setattr(dedupe_backfill, "scan", _scan_pairs(pair))
+
+    result = dedupe_backfill.scheduled_pass()
+
+    assert result["ok"] is True
+    assert result["auto_merge"] is False
+    assert result["merged"] == 0
+    assert "superseded_by" not in world.points["a"]
+    assert dedupe_candidates.listing(db)["records"][0]["status"] == "pending"
+    ok, text, _stats = dedupe_backfill.pass_outcome(result)
+    assert ok is True
+    assert "自动合并" not in text
+
+
+def test_auto_merge_on_hides_the_shorter_contains_side(
+    world: Any, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    world.add("a", "hello world", user_id="test:alice")
+    world.add("b", "hello world and more", user_id="test:alice")
+    dedupe_candidates.upsert(
+        db, [_pair(left_id="a", right_id="b", suggested_keep="b", relation="contains")]
+    )
+
+    applied = dedupe_backfill.auto_merge_pending()
+
+    assert applied == {"merged": 1, "skipped": 0, "failed": 0}
+    dropped = world.points["a"]
+    assert dropped["superseded_by"] == "b"
+    assert dropped["invalid_at"]
+    assert "superseded_by" not in world.points["b"]
+    assert dedupe_candidates.listing(db)["records"][0]["status"] == "merged"
+
+
+@pytest.mark.parametrize(
+    ("relation", "extra"),
+    [
+        ("near", {}),
+        ("contains", {"left_extra": {"core": True}}),
+        ("contains", {"right_extra": {"protected": True}}),
+    ],
+)
+def test_auto_merge_leaves_near_core_and_protected_pairs_pending(
+    world: Any,
+    db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    relation: str,
+    extra: dict[str, Any],
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    world.add("a", "hello world", user_id="test:alice", **(extra.get("left_extra") or {}))
+    world.add("b", "hello world and more", user_id="test:alice", **(extra.get("right_extra") or {}))
+    dedupe_candidates.upsert(
+        db, [_pair(left_id="a", right_id="b", suggested_keep="b", relation=relation)]
+    )
+
+    applied = dedupe_backfill.auto_merge_pending()
+
+    assert applied == {"merged": 0, "skipped": 1, "failed": 0}
+    assert "superseded_by" not in world.points["a"]
+    assert dedupe_candidates.listing(db)["records"][0]["status"] == "pending"
+
+
+def test_auto_merge_skips_a_pair_whose_texts_no_longer_nest(
+    world: Any, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    world.add("a", "hello world", user_id="test:alice")
+    world.add("b", "unrelated text entirely", user_id="test:alice")
+    dedupe_candidates.upsert(
+        db, [_pair(left_id="a", right_id="b", suggested_keep="b", relation="contains")]
+    )
+
+    applied = dedupe_backfill.auto_merge_pending()
+
+    assert applied == {"merged": 0, "skipped": 1, "failed": 0}
+    assert "superseded_by" not in world.points["a"]
+
+
+def test_scheduled_pass_reports_auto_merge_counts(
+    world: Any, db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    monkeypatch.setattr(rt, "DEDUPE_AUTO_MERGE", True)
+    world.add("a", "hello world", user_id="test:alice")
+    world.add("b", "hello world and more", user_id="test:alice")
+    pair = _pair(left_id="a", right_id="b", suggested_keep="b", relation="contains")
+    monkeypatch.setattr(dedupe_backfill, "scan", _scan_pairs(pair))
+
+    result = dedupe_backfill.scheduled_pass()
+
+    assert result["ok"] is True
+    assert result["auto_merge"] is True
+    assert result["merged"] == 1 and result["failed"] == 0
+    assert world.points["a"]["superseded_by"] == "b"
+    ok, text, stats = dedupe_backfill.pass_outcome(result)
+    assert ok is True and "自动合并 1" in text
+    assert stats["merged"] == 1
+
+
+# --- 五、按钮：马上返回，线程扫完再写一行 ---------------------------------
+
+
+def test_start_scheduled_returns_before_the_worker_records(
+    world: Any, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_scan(**_kwargs: Any) -> dict[str, Any]:
+        entered.set()
+        assert release.wait(10.0), "测试没有放行后台扫描"
+        return {
+            "ok": True,
+            "examined": 4,
+            "failures": 0,
+            "pairs": [_pair()],
+            "truncated": False,
+        }
+
+    monkeypatch.setattr(dedupe_backfill, "scan", slow_scan)
+
+    started = dedupe_backfill.start_scheduled()
+
+    assert started == {"ok": True, "text": "扫描已开始"}
+    assert dedupe_backfill.scanning() is True
+    # 线程还没扫完，这一刻没有 schedule_run 行。
+    assert schedule_state.snapshot(path=db)["dedupe_scan"] == []
+    assert entered.wait(5.0)
+
+    release.set()
+    _join_scan()
+
+    assert dedupe_backfill.scanning() is False
+    rows = schedule_state.snapshot(path=db)["dedupe_scan"]
+    assert len(rows) == 1
+    assert rows[0]["ok"] is True
+    assert "扫描 4 条" in rows[0]["text"]
+    assert "候选 1 对" in rows[0]["text"]
+    assert "写入 1" in rows[0]["text"]
+    assert rows[0]["stats"]["stored"] == 1
+
+
+def test_start_scheduled_refuses_a_second_start(
+    world: Any, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    monkeypatch.setattr(dedupe_backfill, "_BUSY", True)
+
+    result = dedupe_backfill.start_scheduled()
+
+    assert result == {"ok": False, "error": "扫描进行中"}
+    assert dedupe_backfill._THREAD is None
+
+
+def test_start_scheduled_fails_without_qdrant(
+    world: Any, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    monkeypatch.setattr(rt, "QDRANT_CLIENT", None)
+
+    result = dedupe_backfill.start_scheduled()
+
+    assert result == {"ok": False, "error": "dedupe scan requires Qdrant"}
+    assert dedupe_backfill._THREAD is None
+    assert schedule_state.snapshot(path=db)["dedupe_scan"] == []
+
+
+def test_worker_records_a_failed_scan_and_releases_the_slot(
+    world: Any, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", db)
+    monkeypatch.setattr(
+        dedupe_backfill,
+        "scan",
+        lambda **_kwargs: {"ok": False, "error": "dedupe scan failed"},
+    )
+
+    started = dedupe_backfill.start_scheduled()
+    assert started["ok"] is True
+    _join_scan()
+
+    rows = schedule_state.snapshot(path=db)["dedupe_scan"]
+    assert len(rows) == 1
+    assert rows[0]["ok"] is False
+    assert rows[0]["text"] == "dedupe scan failed"
+    assert dedupe_backfill.scanning() is False
+
+
+# --- 六、maybe_due：先计时，扫描中不动下次时间 ----------------------------
+
+
+def test_maybe_due_is_silent_when_the_switch_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = _clock(monkeypatch)
+    monkeypatch.setattr(rt, "DEDUPE_SCAN", False)
+    calls: list[tuple[str, bool]] = []
+    monkeypatch.setattr(scheduler, "invoke", lambda key, *, manual: calls.append((key, manual)))
+
+    dedupe_backfill.maybe_due()
+
+    assert calls == []
+    assert dedupe_backfill._NEXT == 0.0
+    now["now"] = 10_000.0
+    dedupe_backfill.maybe_due()
+    assert calls == []
+
+
+def test_maybe_due_arms_first_then_invokes_and_respects_a_shorter_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = _clock(monkeypatch)
+    monkeypatch.setattr(rt, "DEDUPE_SCAN", True)
+    monkeypatch.setattr(rt, "DEDUPE_SCAN_INTERVAL", 3600)
+    calls: list[tuple[str, bool]] = []
+
+    def fake_invoke(key: str, *, manual: bool) -> scheduler.Outcome:
+        calls.append((key, manual))
+        return scheduler.Outcome(text="扫描 2 条")
+
+    monkeypatch.setattr(scheduler, "invoke", fake_invoke)
+
+    dedupe_backfill.maybe_due()
+    assert calls == []
+    assert dedupe_backfill._NEXT == 3600.0
+
+    now["now"] = 3599.0
+    dedupe_backfill.maybe_due()
+    assert calls == []
+
+    now["now"] = 3600.0
+    dedupe_backfill.maybe_due()
+    assert calls == [("dedupe_scan", False)]
+    assert dedupe_backfill._NEXT == 7200.0
+
+    monkeypatch.setattr(rt, "DEDUPE_SCAN_INTERVAL", 600)
+    now["now"] = 3700.0
+    dedupe_backfill.maybe_due()
+    assert calls == [("dedupe_scan", False)]
+    assert dedupe_backfill._NEXT == 4300.0
+
+    now["now"] = 4300.0
+    dedupe_backfill.maybe_due()
+    assert calls == [("dedupe_scan", False), ("dedupe_scan", False)]
+    assert dedupe_backfill._NEXT == 4900.0
+
+
+def test_maybe_due_skips_a_pass_while_scanning_and_keeps_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = _clock(monkeypatch)
+    monkeypatch.setattr(rt, "DEDUPE_SCAN", True)
+    monkeypatch.setattr(rt, "DEDUPE_SCAN_INTERVAL", 3600)
+    monkeypatch.setattr(dedupe_backfill, "_NEXT", 100.0)
+    monkeypatch.setattr(dedupe_backfill, "_BUSY", True)
+    calls: list[tuple[str, bool]] = []
+    monkeypatch.setattr(scheduler, "invoke", lambda key, *, manual: calls.append((key, manual)))
+
+    now["now"] = 500.0
+    dedupe_backfill.maybe_due()
+
+    assert calls == []
+    assert dedupe_backfill._NEXT == 100.0
+
+    monkeypatch.setattr(dedupe_backfill, "_BUSY", False)
+    dedupe_backfill.maybe_due()
+
+    assert calls == [("dedupe_scan", False)]
+    assert dedupe_backfill._NEXT == 4100.0

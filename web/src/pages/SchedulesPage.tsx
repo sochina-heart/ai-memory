@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   errorText,
   isAbort,
@@ -133,8 +133,8 @@ function JobModal({
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onRun} disabled={busy}>
-            立即运行
+          <Button onClick={onRun} disabled={busy || Boolean(job.running)}>
+            {job.running ? "扫描中…" : "立即运行"}
           </Button>
           <Button onClick={onClose} disabled={busy}>
             取消
@@ -200,6 +200,7 @@ export function SchedulesPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const awaitingScan = useRef<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -214,19 +215,37 @@ export function SchedulesPage() {
     return () => controller.abort();
   }, [token]);
 
+  const noteFinishedScan = useCallback((next: SchedulesView) => {
+    const waiting = awaitingScan.current;
+    if (waiting === null) return;
+    const job = next.jobs.find((item) => item.key === "dedupe_scan");
+    if (!job || job.running) return;
+    if ((job.last?.at ?? "") === waiting) return;
+    awaitingScan.current = null;
+    if (job.last) setNotice(job.last.text);
+  }, []);
+
   const refresh = useCallback(() => {
     loadSchedules(token)
       .then((next) => {
         setView(next);
         setError(null);
+        noteFinishedScan(next);
       })
       .catch((reason: unknown) => setError(errorText(reason)));
-  }, [token]);
+  }, [token, noteFinishedScan]);
 
   useEffect(() => {
     const timer = window.setInterval(refresh, POLL_MS);
     return () => window.clearInterval(timer);
   }, [refresh]);
+
+  const scanRunning = Boolean(view?.jobs.some((item) => item.running));
+  useEffect(() => {
+    if (!scanRunning) return;
+    const timer = window.setInterval(refresh, 2_000);
+    return () => window.clearInterval(timer);
+  }, [scanRunning, refresh]);
 
   const job = view?.jobs.find((item) => item.key === editing) ?? null;
 
@@ -267,7 +286,14 @@ export function SchedulesPage() {
   async function onRun(key: string) {
     setBusy(true);
     try {
-      applyResult(await runSchedule(key, token));
+      const before =
+        view?.jobs.find((item) => item.key === "dedupe_scan")?.last?.at ?? "";
+      const next = await runSchedule(key, token);
+      applyResult(next);
+      if (key === "dedupe_scan" && next.ran?.text === "扫描已开始") {
+        awaitingScan.current = before;
+        noteFinishedScan(next);
+      }
     } catch (reason) {
       setError(errorText(reason));
     } finally {
@@ -342,7 +368,9 @@ export function SchedulesPage() {
                       {item.next_at ? nextText(item.next_at) : "—"}
                     </td>
                     <td>
-                      {item.last ? (
+                      {item.running ? (
+                        <span className="muted-cell">正在扫描</span>
+                      ) : item.last ? (
                         <>
                           <span className="muted-cell">
                             {stampText(item.last.at)}

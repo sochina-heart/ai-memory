@@ -946,6 +946,13 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
         "fields": ("triage_interval", "triage_buckets", "triage_limit"),
     },
     {
+        "key": "dedupe_scan",
+        "label": "存量近重",
+        "group": "审核",
+        "switch": "dedupe_scan",
+        "fields": ("dedupe_scan_interval", "dedupe_auto_merge"),
+    },
+    {
         "key": "summary",
         "label": "日终总结",
         "group": "生成",
@@ -1036,6 +1043,11 @@ def _schedule_values(key: str) -> dict[str, Any]:
             "triage_buckets": ",".join(rt.TRIAGE_BUCKETS),
             "triage_limit": rt.TRIAGE_LIMIT,
         }
+    if key == "dedupe_scan":
+        return {
+            "dedupe_scan_interval": rt.DEDUPE_SCAN_INTERVAL,
+            "dedupe_auto_merge": rt.DEDUPE_AUTO_MERGE,
+        }
     if key == "summary":
         return {"summary_at": _clock_text(rt.SUMMARY_AT), **_scan_values()}
     if key == "backup":
@@ -1074,6 +1086,8 @@ def _schedule_enabled(key: str) -> bool:
         return rt.REVIEW_TTL_HOURS > 0
     if key == "triage":
         return bool(rt.TRIAGE)
+    if key == "dedupe_scan":
+        return bool(rt.DEDUPE_SCAN)
     if key == "summary":
         return bool(rt.DAILY_SUMMARY)
     if key == "backup":
@@ -1114,6 +1128,9 @@ def _schedule_cadence(key: str) -> str:
         return f"超 {_duration(rt.REVIEW_TTL_HOURS * 3600)} · 每 5 分钟扫"
     if key == "triage":
         return f"每 {_duration(rt.TRIAGE_INTERVAL)} · {','.join(rt.TRIAGE_BUCKETS)}"
+    if key == "dedupe_scan":
+        merge = "自动合并包含对" if rt.DEDUPE_AUTO_MERGE else "不自动合并"
+        return f"每 {_duration(rt.DEDUPE_SCAN_INTERVAL)} · 写入候选 · {merge}"
     if key == "summary":
         return f"每天 {_clock_text(rt.SUMMARY_AT)} · 每轮 {rt.SCAN_PAGES}×{rt.SCAN_PAGE}"
     if key == "backup":
@@ -1152,6 +1169,7 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "health_report": rt.HEALTH_REPORT_INTERVAL,
         "health_check": rt.HEALTH_CHECK_INTERVAL,
         "triage": rt.TRIAGE_INTERVAL,
+        "dedupe_scan": rt.DEDUPE_SCAN_INTERVAL,
         "backup": getattr(rt.BACKUP, "interval", 0),
         "eval_recall": rt.EVAL_RECALL_INTERVAL,
         "eval_feedback": rt.EVAL_FEEDBACK_INTERVAL,
@@ -1172,11 +1190,12 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
 
 def _schedules_payload() -> dict[str, Any]:
     """One row per periodic job: switch, knobs, cadence, next run, last runs."""
-    from app import schedule_state
+    from app import dedupe_backfill, schedule_state
 
     now = datetime.now().astimezone()
     history = schedule_state.snapshot()
     jobs: list[dict[str, Any]] = []
+    scanning = dedupe_backfill.scanning()
     for job in _SCHEDULE_JOBS:
         key = str(job["key"])
         runs = history.get(key, [])
@@ -1194,6 +1213,7 @@ def _schedules_payload() -> dict[str, Any]:
                 "fields": secret_store.field_views("runtime", job["fields"]),
                 "last": last,
                 "history": runs,
+                "running": key == "dedupe_scan" and scanning,
             }
         )
     return {"ok": True, "now": now.isoformat(timespec="seconds"), "jobs": jobs}

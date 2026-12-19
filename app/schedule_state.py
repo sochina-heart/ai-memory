@@ -34,6 +34,7 @@ JOBS: tuple[tuple[str, str, str], ...] = (
     ("health_check", "服务健康检查", "维护"),
     ("review", "审核归档", "审核"),
     ("triage", "自动分类", "审核"),
+    ("dedupe_scan", "存量近重", "审核"),
     ("summary", "日终总结", "生成"),
     ("backup", "每日备份", "备份"),
     ("eval_recall", "召回测评", "测评"),

@@ -131,6 +131,8 @@ distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决
 
 存量近重在审核页的「可合并」。写入时已经按 `AI_MEMORY_DEDUPE_COSINE`（默认 0.92）拦过同 scope 近邻；这一页处理的是当时没对上的旧点，包括核心槽、日终摘要和蒸馏事实之间的近似句。`扫描存量` 只读向量、在 `data/dedupe/` 写报告，不改记忆，也不进候选表。看过报告后再 `写入候选表`。合并把没选中的那条标上 `invalid_at`，不删点。核心槽和受保护记忆不能被合并掉；建议保留会优先留这两类。驳回只关掉这一对。同一套动作也可以跑 `python scripts/dedupe_backfill.py`：默认 dry-run 扫完整库（上限 20000 条），`--write` 才写入候选，`--merge` / `--dismiss` 仍要人指定。对正式库执行前要单独确认。
 
+「定时任务 → 存量近重」默认开，间隔 `AI_MEMORY_DEDUPE_SCAN_INTERVAL`（默认 86400 秒，范围 3600–31622400）。进程启动后首轮先计时，弹窗可「立即运行」。立即运行在后台扫描，请求马上返回「扫描已开始」，扫完后写入最近一次记录；扫描期间页面显示「正在扫描」。每一轮扫完整库、写 `data/dedupe/` 报告，并把新对写入 `dedupe_candidate`；已合并或已驳回的对不会重新打开。默认不自动合并。打开 `AI_MEMORY_DEDUPE_AUTO_MERGE` 后，只隐藏同时满足这些条件的待审对：关系是 `contains`，建议保留明确，两侧都还可见，且两侧都不是核心槽或受保护记忆。普通近重、牵涉核心槽或受保护记忆的对继续留在「可合并」。
+
 队列收谁由「审核范围」决定，对应 `AI_MEMORY_REVIEW_SCOPE`，默认 `low_trust`：只有写入时被 `staging` 拦下的产物，以及写入者在低信誉名单里的产物才排队等人工，其余产物写入后直接进检索。想看全量排队就改成 `all`，行为和 2026-12-13 之前一样。日终摘要两种口径都排队，因为它本来就不进默认检索。待审超过「审核过期小时」（`AI_MEMORY_REVIEW_TTL_HOURS`，默认 24，填 `0` 关掉）会被后台扫进归档表，审核页的「已归档」标签页能看到它们：恢复把这条放回待审并重新计时，删除只删归档记录。过期归档不等于采纳——行离开队列后门禁不再拦它，但低信任写入的 `staging` 还在，检索里依旧看不见。
 
 同一 scope、同一 category 的未隐藏蒸馏事实达到 5 条后，会多写一张主题卡：`source=topic_card`，`kind=fact`，正文是一句结论，`evidence_ids` 指向原文（最多 20 条，新的在前）。原文不删，不写 `supersedes`，也不写 `invalid_at`。卡片不是 `daily_summary`，所以默认检索能返回它；search、brief、list 和 `memory_get` 都带 `evidence_ids`。brief 不会把它折进同类别的事实。文档块、核心槽、命令、已隐藏、staging、private 的点不计入那 5 条。结论为 `NONE`、不止一句、或筛密没通过时不写卡。证据 id 集合没变时不再调模型。这张卡不进审核队列，也不写进图。`memory_search` 和 `memory_add` 的返回路径不调这个模型。库还小时实际很少触发。
@@ -171,7 +173,7 @@ distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决
 
 brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有对应项，所以不写 `reason`。`core` 写 `core_pinned`。交互式调用时 `limit` 不要超过 10；search 的硬上限仍是 20，brief 仍是 30。`docs/design/performance.md` 里 limit 12 以内耗时基本持平，20 会到约 62ms。
 
-召回测评在「系统设置 → 召回测评」。默认定时关闭。打开后只重跑已经落在 `data/eval-questions.json` 的题面，算 recall@5 和 top1，不调对话模型。造题是同一页的手动按钮。题面由记忆正文反推，只留在服务器的 `data/`，不进仓库。没有题面时定时跑会记一笔「还没有题面」，然后等到下一个间隔。每次成功的造题和跑分另存一份题面 / 报告到 `data/questions/<编号>.json`、`data/reports/<编号>.json`，页面「造题记录」「评测记录」可查看历次编号、时间和文件；失败的不归档。同一套题跑过两次以后，页面画出 recall@5 和 top1 的走势；换题之后从新的一套重新计。检索页把一条命中标成不对时，会带上当前问句，另存成回归题。这些题不写进冻结题面，跑分结果单独显示，页面不展示问句正文。负反馈回归也可在「定时任务 → 负反馈回归」按 `AI_MEMORY_EVAL_FEEDBACK_INTERVAL`（默认 3600 秒，进程启动后首轮先计时）独立定时或立即运行；`GET /dashboard/eval-feedback` 读结果，`POST /dashboard/eval-feedback` 带 `{"action":"run"}` 立即执行。召回测评的 `GET /dashboard/eval-recall` 返回最近报告与运行记录，`GET /dashboard/eval-recall/runs` 返回历次归档摘要，`GET /dashboard/eval-recall/questions` 返回题面归档元数据。记忆列表和演化时间线里标不对时没有问句，不编回归题。
+召回测评在「系统设置 → 召回测评」。默认定时关闭。定时开关、间隔和造题条数在「定时任务 → 召回测评」。打开后只重跑已经落在 `data/eval-questions.json` 的题面，算 recall@5 和 top1，不调对话模型。造题是召回测评页的手动按钮。题面由记忆正文反推，只留在服务器的 `data/`，不进仓库。没有题面时定时跑会记一笔「还没有题面」，然后等到下一个间隔。每次成功的造题和跑分另存一份题面 / 报告到 `data/questions/<编号>.json`、`data/reports/<编号>.json`，页面「造题记录」「评测记录」可查看历次编号、时间和文件；失败的不归档。同一套题跑过两次以后，页面画出 recall@5 和 top1 的走势；换题之后从新的一套重新计。检索页把一条命中标成不对时，会带上当前问句，另存成回归题。这些题不写进冻结题面，跑分结果单独显示，页面不展示问句正文。负反馈回归也可在「定时任务 → 负反馈回归」按 `AI_MEMORY_EVAL_FEEDBACK_INTERVAL`（默认 3600 秒，进程启动后首轮先计时）独立定时或立即运行；`GET /dashboard/eval-feedback` 读结果，`POST /dashboard/eval-feedback` 带 `{"action":"run"}` 立即执行。召回测评的 `GET /dashboard/eval-recall` 返回最近报告与运行记录，`GET /dashboard/eval-recall/runs` 返回历次归档摘要，`GET /dashboard/eval-recall/questions` 返回题面归档元数据。记忆列表和演化时间线里标不对时没有问句，不编回归题。
 
 `GET /metrics` 用 Prometheus 文本给出检索耗时、拒答次数、队列深度、备份失败和图库熔断。设了访问令牌就要带 Bearer。告警 webhook 在「系统设置 → 应用配置」里改，抓取方式见 [operations.md](../operations/operations.md)。
 

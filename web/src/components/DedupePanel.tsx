@@ -310,7 +310,7 @@ export function DedupePanel() {
           />
         </label>
       </div>
-      <p className="help">合并只把没被选中的那条标成失效，不从库里删掉。受保护的记忆和核心槽不能被合并掉。</p>
+      <p className="help">合并只把没被选中的那条标成失效，不从库里删掉。受保护的记忆和核心槽不能被合并掉。定时任务「存量近重」默认每天扫一次并写入候选，不自动合并。</p>
       {!records || records.length === 0 ? (
         <p className="empty">
           {loading ? '正在读取…' : error ? '读取失败。' : '没有候选对。先扫描存量，确认报告后再写入候选表。'}

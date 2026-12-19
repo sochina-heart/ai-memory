@@ -7,13 +7,17 @@ used to miss each other. It never deletes a point. A merge only writes
 
 `candidate_pairs` is pure. `scan` is the Qdrant pass. Dry-run writes a report
 and does not insert rows. The dashboard starts that pass on a background
-thread so a full collection does not sit on the request.
+thread so a full collection does not sit on the request. The schedules page
+runs the same scan, writes the report, and stores new pairs. Auto-merge stays
+off unless the operator turns it on, and even then only a contains pair whose
+two sides are neither core nor protected is hidden.
 """
 
 from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +36,7 @@ _NEIGHBOR_LIMIT = 32
 _LOCK = threading.Lock()
 _BUSY = False
 _THREAD: threading.Thread | None = None
+_NEXT = 0.0
 _LAST_PAIRS: list[dict[str, Any]] = []
 _LAST: dict[str, Any] = {
     "running": False,
@@ -367,6 +372,233 @@ def _merged(candidate_id: int, keep: str, drop: str, invalid_at: str) -> dict[st
         "drop_id": drop,
         "invalid_at": invalid_at,
     }
+
+
+def auto_merge_keep(row: Mapping[str, Any]) -> str | None:
+    """Keeper id when this pending pair is safe to hide without a person.
+
+    Only a live contains pair qualifies, and neither side may be a core slot
+    or a protected memory. Near paraphrases stay pending. The returned id is
+    the longer text, which must also be `suggested_keep`.
+    """
+    if str(row.get("status") or "") != "pending":
+        return None
+    if str(row.get("relation") or "") != "contains":
+        return None
+    left = str(row.get("left_id") or "")
+    right = str(row.get("right_id") or "")
+    keep = str(row.get("suggested_keep") or "")
+    if not left or not right or keep not in {left, right}:
+        return None
+    loaded = rt._load_points([left, right])
+    left_point = loaded.get(left)
+    right_point = loaded.get(right)
+    if left_point is None or right_point is None:
+        return None
+    left_payload = left_point.payload or {}
+    right_payload = right_point.payload or {}
+    if rt._is_hidden(left_payload) or rt._is_hidden(right_payload):
+        return None
+    if policy.is_core(left_payload) or policy.is_core(right_payload):
+        return None
+    if policy.is_protected(left_payload) or policy.is_protected(right_payload):
+        return None
+    left_text = rt._payload_text(left_payload)
+    right_text = rt._payload_text(right_payload)
+    drop = right if keep == left else left
+    keep_text = left_text if keep == left else right_text
+    drop_text = right_text if drop == right else left_text
+    if not write._extends(keep_text, drop_text):
+        return None
+    return keep
+
+
+def auto_merge_pending() -> dict[str, int]:
+    """Hide the drop side of every eligible pending contains pair.
+
+    Near pairs, core slots, and protected memories stay pending. A merge
+    failure leaves that row pending and counts as failed.
+    """
+    merged = 0
+    skipped = 0
+    failed = 0
+    for row in dedupe_candidates.pending(rt.BACKUP_HISTORY_DB):
+        keep = auto_merge_keep(row)
+        if keep is None:
+            skipped += 1
+            continue
+        raw_id = row.get("id")
+        if isinstance(raw_id, bool) or not isinstance(raw_id, int):
+            skipped += 1
+            continue
+        result = merge(raw_id, keep)
+        if result.get("ok"):
+            merged += 1
+        else:
+            failed += 1
+    return {"merged": merged, "skipped": skipped, "failed": failed}
+
+
+def scanning() -> bool:
+    """True while this process is already scanning the collection."""
+    with _LOCK:
+        return _BUSY
+
+
+def _claim_scan() -> str:
+    """Take the scan slot. Empty string means this caller owns it."""
+    global _BUSY
+    if rt.QDRANT_CLIENT is None:
+        return "dedupe scan requires Qdrant"
+    with _LOCK:
+        if _BUSY:
+            return "扫描进行中"
+        _BUSY = True
+        _LAST.update({"running": True, "error": "", "project": ""})
+    return ""
+
+
+def _release_scan() -> None:
+    global _BUSY
+    with _LOCK:
+        _BUSY = False
+        _LAST["running"] = False
+
+
+def _scheduled_body() -> dict[str, Any]:
+    """Scan, store pairs, and auto-merge when that switch is on. Caller holds the slot."""
+    try:
+        result = run(write_rows=True)
+        if not result.get("ok"):
+            return result
+        merged = 0
+        skipped = 0
+        failed = 0
+        if rt.DEDUPE_AUTO_MERGE:
+            applied = auto_merge_pending()
+            merged = applied["merged"]
+            skipped = applied["skipped"]
+            failed = applied["failed"]
+        result = {
+            **result,
+            "merged": merged,
+            "skipped": skipped,
+            "failed": failed,
+            "auto_merge": bool(rt.DEDUPE_AUTO_MERGE),
+        }
+        if failed:
+            result["ok"] = False
+            result["error"] = "部分自动合并失败"
+        return result
+    except Exception:
+        rt.logger.exception("scheduled dedupe scan failed")
+        return {"ok": False, "error": "dedupe scan failed"}
+
+
+def pass_outcome(result: Mapping[str, Any]) -> tuple[bool, str, dict[str, Any] | None]:
+    """One schedule sentence for a finished stock scan."""
+    if not result.get("ok") and not result.get("examined"):
+        return False, str(result.get("error") or "存量近重扫描失败"), None
+    text = (
+        f"扫描 {result.get('examined') or 0} 条，失败 {result.get('failures') or 0} 次，"
+        f"候选 {result.get('pairs') or 0} 对，写入 {result.get('stored') or 0}"
+    )
+    if result.get("truncated"):
+        text += "，未扫完整库"
+    if result.get("auto_merge"):
+        text += f"，自动合并 {result.get('merged') or 0}"
+        failed = int(result.get("failed") or 0)
+        if failed:
+            text += f"，失败 {failed}"
+    stats = {
+        "examined": result.get("examined"),
+        "failures": result.get("failures"),
+        "pairs": result.get("pairs"),
+        "stored": result.get("stored"),
+        "merged": result.get("merged"),
+        "skipped": result.get("skipped"),
+        "failed": result.get("failed"),
+        "truncated": result.get("truncated"),
+        "auto_merge": result.get("auto_merge"),
+        "report": result.get("report"),
+    }
+    return bool(result.get("ok")), text, stats
+
+
+def scheduled_pass() -> dict[str, Any]:
+    """Scan the collection, write a report, and store new candidate pairs.
+
+    Auto-merge runs only when `AI_MEMORY_DEDUPE_AUTO_MERGE` is on. A scan
+    already running on this process is left alone.
+    """
+    error = _claim_scan()
+    if error:
+        return {"ok": False, "error": error}
+    try:
+        return _scheduled_body()
+    finally:
+        _release_scan()
+
+
+def start_scheduled() -> dict[str, Any]:
+    """Start the stock scan on a background thread. The button does not wait."""
+    global _THREAD
+    error = _claim_scan()
+    if error:
+        return {"ok": False, "error": error}
+    thread = threading.Thread(
+        target=_scheduled_worker,
+        name="ai-memory-dedupe-schedule",
+        daemon=True,
+    )
+    with _LOCK:
+        _THREAD = thread
+    try:
+        thread.start()
+    except Exception:
+        _release_scan()
+        raise
+    return {"ok": True, "text": "扫描已开始"}
+
+
+def _scheduled_worker() -> None:
+    from app import schedule_state
+
+    try:
+        result = _scheduled_body()
+        ok, text, stats = pass_outcome(result)
+        schedule_state.record("dedupe_scan", text, ok=ok, stats=stats)
+    except Exception:
+        rt.logger.warning("manual dedupe scan failed", exc_info=True)
+        schedule_state.record("dedupe_scan", "手动运行失败", ok=False)
+    finally:
+        _release_scan()
+
+
+def maybe_due() -> None:
+    """Run one scheduled scan after the configured interval. The first tick arms."""
+    global _NEXT
+    if not rt.DEDUPE_SCAN:
+        return
+    now = time.monotonic()
+    wait = max(1.0, float(rt.DEDUPE_SCAN_INTERVAL))
+    if _NEXT <= 0:
+        _NEXT = now + wait
+        return
+    sooner = now + wait
+    if sooner < _NEXT:
+        _NEXT = sooner
+    if now < _NEXT:
+        return
+    if scanning():
+        return
+    _NEXT = now + wait
+    from app import scheduler
+
+    try:
+        scheduler.invoke("dedupe_scan", manual=False)
+    except Exception:
+        rt.logger.exception("dedupe scan pass failed")
 
 
 def dismiss(candidate_id: int) -> dict[str, Any]:

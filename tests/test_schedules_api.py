@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from app import ai_memory_runtime as rt
-from app import dashboard
+from app import dashboard, dedupe_backfill, schedule_state
 
 
 @pytest.fixture()
@@ -32,6 +32,7 @@ def test_all_eight_jobs_are_listed(db: Path) -> None:
         "health_check",
         "review",
         "triage",
+        "dedupe_scan",
         "summary",
         "backup",
         "eval_recall",
@@ -96,3 +97,82 @@ def test_run_reports_the_result(db: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert status == 200
     assert payload["ran"] == {"key": "cold", "ok": True, "text": "跑了 cold"}
     assert payload["ok"] is True
+
+
+def test_dedupe_scan_job_lists_switch_knobs_and_cadence(db: Path) -> None:
+    _status, payload = dashboard._schedules_read()
+    job = next(item for item in payload["jobs"] if item["key"] == "dedupe_scan")
+    assert job["label"] == "存量近重"
+    assert job["group"] == "审核"
+    assert job["switch"] == "dedupe_scan"
+    assert job["enabled"] is True
+    assert [field["name"] for field in job["fields"]] == [
+        "dedupe_scan_interval",
+        "dedupe_auto_merge",
+    ]
+    assert job["values"] == {
+        "dedupe_scan_interval": rt.DEDUPE_SCAN_INTERVAL,
+        "dedupe_auto_merge": rt.DEDUPE_AUTO_MERGE,
+    }
+    assert "写入候选" in job["cadence"]
+    assert "不自动合并" in job["cadence"]
+    assert job["next_at"]
+    assert job["running"] is False
+
+
+def test_dedupe_scan_cadence_says_auto_merge_when_it_is_on(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "DEDUPE_AUTO_MERGE", True)
+    _status, payload = dashboard._schedules_read()
+    job = next(item for item in payload["jobs"] if item["key"] == "dedupe_scan")
+    assert "自动合并包含对" in job["cadence"]
+    assert "不自动合并" not in job["cadence"]
+
+
+def test_schedules_payload_marks_dedupe_scan_running_while_scanning(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dedupe_backfill, "scanning", lambda: True)
+
+    _status, payload = dashboard._schedules_read()
+
+    flags = {job["key"]: job["running"] for job in payload["jobs"]}
+    assert flags["dedupe_scan"] is True
+    assert [key for key, running in flags.items() if running] == ["dedupe_scan"]
+
+
+def test_run_route_reports_the_started_scan_and_no_finished_row(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dedupe_backfill, "scanning", lambda: True)
+    monkeypatch.setattr(
+        dashboard,
+        "run_schedule_now",
+        lambda key: {"ok": True, "text": "扫描已开始"},
+    )
+
+    status, payload = dashboard._schedules_run({"key": "dedupe_scan"})
+
+    assert status == 200
+    assert payload["ran"] == {"key": "dedupe_scan", "ok": True, "text": "扫描已开始"}
+    assert payload["ok"] is True
+    job = next(item for item in payload["jobs"] if item["key"] == "dedupe_scan")
+    assert job["running"] is True
+    assert job["last"] is None
+    assert schedule_state.snapshot(path=db)["dedupe_scan"] == []
+
+
+def test_run_route_surfaces_a_refused_scan(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        dashboard,
+        "run_schedule_now",
+        lambda key: {"ok": False, "text": "扫描进行中"},
+    )
+
+    status, payload = dashboard._schedules_run({"key": "dedupe_scan"})
+
+    assert status == 200
+    assert payload["ok"] is False
+    assert payload["error"] == "扫描进行中"
+    assert payload["ran"] == {"key": "dedupe_scan", "ok": False, "text": "扫描进行中"}

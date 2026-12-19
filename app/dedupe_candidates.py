@@ -127,6 +127,28 @@ def set_status(path: Path, candidate_id: int, status: str) -> bool:
     return cursor.rowcount == 1
 
 
+def pending(path: Path) -> list[dict[str, Any]]:
+    """Every pending pair, oldest id first. A read error returns an empty list."""
+    try:
+        connection = audit_log.connect(path)
+        try:
+            rows = connection.execute(
+                """
+                SELECT id, created_at, updated_at, user_id, project, left_id, right_id,
+                       suggested_keep, cosine, relation, status, origin
+                FROM dedupe_candidate
+                WHERE status = 'pending'
+                ORDER BY id ASC
+                """
+            ).fetchall()
+        finally:
+            connection.close()
+    except sqlite3.Error, OSError:
+        logger.warning("dedupe candidate pending read failed", exc_info=True)
+        return []
+    return [_row(row) for row in rows if row is not None]
+
+
 def listing(
     path: Path,
     *,

@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   errorText,
   isAbort,
   loadEvalQuestions,
   loadEvalRecall,
   loadEvalRuns,
-  saveEvalRecall,
   startEvalRecall,
   type EvalQuestionRecord,
   type EvalRecallView,
@@ -122,8 +121,6 @@ function EvalTrend({ rows }: { rows: EvalRunRecord[] }) {
 export function EvalRecallPage() {
   const { token } = useSession()
   const [view, setView] = useState<EvalRecallView | null>(null)
-  const [interval, setInterval] = useState('')
-  const [questions, setQuestions] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -131,15 +128,9 @@ export function EvalRecallPage() {
   const [questionRows, setQuestionRows] = useState<EvalQuestionRecord[]>([])
   const [runRows, setRunRows] = useState<EvalRunRecord[]>([])
   const [recordError, setRecordError] = useState<string | null>(null)
-  const dirty = useRef(false)
 
-  const apply = useCallback((next: EvalRecallView, syncForm: boolean) => {
+  const apply = useCallback((next: EvalRecallView) => {
     setView(next)
-    if (syncForm) {
-      dirty.current = false
-      setInterval(String(next.interval))
-      setQuestions(String(next.questions_limit))
-    }
     setError(null)
   }, [])
 
@@ -151,7 +142,7 @@ export function EvalRecallPage() {
 
   const refresh = useCallback(() => {
     loadEvalRecall(token)
-      .then((next) => apply(next, !dirty.current))
+      .then((next) => apply(next))
       .catch((reason: unknown) => setError(errorText(reason)))
     refreshRuns()
   }, [apply, refreshRuns, token])
@@ -159,7 +150,7 @@ export function EvalRecallPage() {
   useEffect(() => {
     const controller = new AbortController()
     loadEvalRecall(token, controller.signal)
-      .then((next) => apply(next, true))
+      .then((next) => apply(next))
       .catch((reason: unknown) => {
         if (!isAbort(reason)) setError(errorText(reason))
       })
@@ -173,44 +164,10 @@ export function EvalRecallPage() {
   }, [refresh])
 
   function note(next: EvalRecallView, fallback: string) {
-    apply(next, true)
+    apply(next)
     if (next.apply_error) setNotice(next.apply_error)
     else if (next.restart_required) setNotice('已保存，这一项要重启服务才生效。')
     else setNotice(next.text || fallback)
-  }
-
-  async function onToggle(enabled: boolean) {
-    setBusy(true)
-    try {
-      note(await saveEvalRecall({ eval_recall: enabled }, token), enabled ? '定时测评已打开。' : '定时测评已关闭。')
-    } catch (reason) {
-      setError(errorText(reason))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function onSave() {
-    const seconds = Number(interval)
-    const count = Number(questions)
-    if (!Number.isInteger(seconds) || !Number.isInteger(count)) {
-      setError('间隔和题数要是整数。')
-      return
-    }
-    setBusy(true)
-    try {
-      note(
-        await saveEvalRecall(
-          { eval_recall_interval: seconds, eval_recall_questions: count },
-          token,
-        ),
-        '已保存，下一轮生效。',
-      )
-    } catch (reason) {
-      setError(errorText(reason))
-    } finally {
-      setBusy(false)
-    }
   }
 
   function openRecords(kind: 'questions' | 'runs') {
@@ -261,77 +218,29 @@ export function EvalRecallPage() {
           </div>
         </header>
         <p className="muted-hint">
-          定时只重跑已经造好的题面，不调对话模型。打开后，到了间隔就跑；还没有跑过时，打开即算到点。造题用模型页勾选的「测评造题」，没有勾选就用默认语言模型。题面留在服务器的
+          定时开关、间隔和造题条数在「定时任务 → 召回测评」。定时只重跑已经造好的题面，不调对话模型。造题用模型页勾选的「测评造题」，没有勾选就用默认语言模型。题面留在服务器的
           data/eval-questions.json，不进仓库。每次造题另存 data/questions/编号.json，路径记在库里。
         </p>
         <div className="schedule-switch eval-toolbar">
-          <label className="switch">
-            <input
-              type="checkbox"
-              checked={view?.enabled === true}
-              disabled={busy || !view}
-              onChange={(event) => void onToggle(event.target.checked)}
-            />
-            <span className="switch-track" aria-hidden="true">
-              <span className="switch-thumb" />
-            </span>
-          </label>
           <Tag tone={view?.enabled ? 'success' : 'info'}>{view?.enabled ? '定时开' : '定时关'}</Tag>
           {running ? (
             <Tag tone="warning">{view?.phase === 'generate' ? '正在造题' : '正在测评'}</Tag>
           ) : null}
         </div>
-        <form
-          className="model-form-body model-form-body--two-col"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void onSave()
-          }}
-        >
-          <label>
-            间隔秒数
-            <input
-              inputMode="numeric"
-              value={interval}
-              disabled={busy || !view}
-              onChange={(event) => {
-                dirty.current = true
-                setInterval(event.target.value)
-              }}
-            />
-            <span className="muted-hint">范围 3600 到 31622400，默认 86400</span>
-          </label>
-          <label>
-            造题条数
-            <input
-              inputMode="numeric"
-              value={questions}
-              disabled={busy || !view}
-              onChange={(event) => {
-                dirty.current = true
-                setQuestions(event.target.value)
-              }}
-            />
-            <span className="muted-hint">范围 20 到 400，默认 200。只在下次造题时用</span>
-          </label>
-          <div className="span-2 row-actions">
-            <Button variant="primary" type="submit" disabled={busy || !view}>
-              保存
-            </Button>
-            <Button disabled={busy || !view || running} onClick={() => void onStart('generate')}>
-              造题
-            </Button>
-            <Button disabled={!view} onClick={() => openRecords('questions')}>
-              造题记录
-            </Button>
-            <Button disabled={busy || !view || running || !ready} onClick={() => void onStart('run')}>
-              立即测评
-            </Button>
-            <Button disabled={!view} onClick={() => openRecords('runs')}>
-              评测记录
-            </Button>
-          </div>
-        </form>
+        <div className="row-actions">
+          <Button disabled={busy || !view || running} onClick={() => void onStart('generate')}>
+            造题
+          </Button>
+          <Button disabled={!view} onClick={() => openRecords('questions')}>
+            造题记录
+          </Button>
+          <Button disabled={busy || !view || running || !ready} onClick={() => void onStart('run')}>
+            立即测评
+          </Button>
+          <Button disabled={!view} onClick={() => openRecords('runs')}>
+            评测记录
+          </Button>
+        </div>
       </section>
 
       <div className="health-grid">

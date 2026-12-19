@@ -1,6 +1,9 @@
 # 测试
 
-已经进套件的行为以 `tests/` 为准。目前没有待生成项；这份清单只列待生成项，已生成的用例直接进 `tests/`。
+已经进套件的行为以 `tests/` 为准。这份清单只列待生成项，已生成的用例直接进 `tests/`。
+
+- [存量近重定时扫描](2026-12-19-pending-dedupe-scan.md)
+- [召回测评定时只留在定时任务页](2026-12-19-pending-eval-schedule-place.md)
 
 评测基线在 [eval-history.md](eval-history.md)。协议和重跑脚本是 `scripts/eval-recall.py`。召回测评与负反馈回归定时任务的页面、接口和调度在 `tests/test_eval_recall_job.py`；服务健康检查定时任务和结果接口在 `tests/test_health_check.py`；定时任务页与运行时开关在 `tests/test_schedules_api.py`、`tests/test_runtime_switches.py`、`tests/test_scheduler.py`。
 

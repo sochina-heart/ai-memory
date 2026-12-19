@@ -733,6 +733,8 @@ export type ScheduleJob = {
   fields: ConfigField[]
   last: ScheduleRun | null
   history: ScheduleRun[]
+  /** 存量近重正在后台扫描。其它任务没有这一项时当作未在跑。 */
+  running?: boolean
 }
 
 export type SchedulesView = {
