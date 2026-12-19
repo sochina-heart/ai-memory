@@ -34,6 +34,10 @@ multi-tenant SaaS.
   queue, retrieval gaps, graph views, activity trends, backups and scheduled tasks; daily local
   archives, with optional FTP / S3 / WebDAV. `memory_export` / `memory_import` move between
   collections or models.
+- **Recall eval**: system settings can rerun the live question set on a schedule or by hand;
+  `recall@5` / `top1` are a regression ruler, not an absolute score. Every generation and scoring
+  pass archives its question file and report, and the page lists past runs. Questions are
+  reverse-generated from stored memories and stay on the server under `data/`, never in the repo.
 
 See [docs/guides/usage.md](docs/guides/usage.md) for the full tool list and field conventions.
 
@@ -140,7 +144,7 @@ The sidebar has nine entries in four groups:
 - **History and maintenance**: data maintenance (backup and restore / project migration and purge / retention).
 - **Service configuration**: models and storage (models, vectors, Graphiti, object storage, cache,
   queues), document parsing (config / records), system settings (encryption, dictionaries,
-  scheduled tasks, app config).
+  scheduled tasks, recall eval, app config).
 
 Use the **Sign in** button in the top-right with `AI_MEMORY_ACCESS_TOKEN`. The token is stored only
 in `sessionStorage`, never in a URL or in `.env`. Private memories are not listed by default, and

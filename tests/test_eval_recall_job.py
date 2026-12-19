@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import threading
 from collections.abc import Iterator
 from datetime import datetime, timedelta
@@ -18,7 +19,7 @@ from typing import Any, Callable
 import pytest
 
 from app import ai_memory_runtime as rt
-from app import dashboard, eval_recall, schedule_state, secret_store
+from app import dashboard, eval_archive, eval_recall, schedule_state, secret_store, sqlite_store
 from app.activity import ActivityLog
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -636,3 +637,163 @@ def test_system_settings_and_eval_page_contract() -> None:
     )
     assert "const ready = (view?.questions?.count ?? 0) > 0" in page
     assert "!ready" in page
+
+
+def _archive_rows(table: str) -> list[dict[str, Any]]:
+    """直接数归档表，不走带补登记副作用的 question_sets() / runs()。"""
+    assert table in {"eval_question_set", "eval_recall_run"}
+    connection = sqlite_store.connect(str(rt.BACKUP_HISTORY_DB))
+    try:
+        connection.row_factory = sqlite3.Row
+        return [dict(row) for row in connection.execute(f"SELECT * FROM {table}")]
+    finally:
+        connection.close()
+
+
+def _css_rule(css: str, selector: str) -> str:
+    """取一条 CSS 规则的正文，断言钉在规则上而不是整份样式表。"""
+    start = css.index(selector)
+    return css[start : css.index("}", start)]
+
+
+def test_successful_generate_archives_the_question_file(tmp_path: Path, cli: _FakeCli) -> None:
+    """造题成功多一行 eval_question_set，归档文件就是当时的题面。"""
+    assert eval_recall.start("generate")["ok"] is True
+    _join()
+
+    records = eval_archive.question_sets()
+    assert len(records) == 1
+    record = records[0]
+    archived = tmp_path / "questions" / f"{record['id']}.json"
+    assert Path(record["path"]) == archived
+    assert archived.read_bytes() == eval_recall.questions_path().read_bytes()
+    assert record["count"] == 1
+    assert record["llm_model"] == "writer-model"
+    assert record["llm_profile"] == "writer"
+    assert len(_archive_rows("eval_question_set")) == 1
+
+
+def test_successful_run_archives_the_report_and_links_the_newest_question_set(
+    tmp_path: Path, cli: _FakeCli
+) -> None:
+    """跑分成功多一行 eval_recall_run，指向最新题面，归档文件就是当时的报告。"""
+    eval_recall.start("generate")
+    _join()
+    eval_recall.start("generate")
+    _join()
+    sets = eval_archive.question_sets()
+    assert len(sets) == 2
+    newest = max(sets, key=lambda item: item["id"])
+
+    eval_recall.start("run")
+    _join()
+
+    records = eval_archive.runs()
+    assert len(records) == 1
+    record = records[0]
+    assert record["question_set_id"] == newest["id"]
+    archived = tmp_path / "reports" / f"{record['id']}.json"
+    assert Path(record["path"]) == archived
+    assert archived.read_bytes() == eval_recall.report_path().read_bytes()
+    assert record["recall_at_5"] == 0.75
+    assert record["top1"] == 0.5
+    assert len(_archive_rows("eval_recall_run")) == 1
+
+
+def test_failed_generate_and_run_do_not_archive(cli: _FakeCli) -> None:
+    """失败的造题和跑分都不写归档表。"""
+    cli.on_generate = lambda limit, seed, out: 1
+    assert eval_recall.start("generate")["ok"] is True
+    _join()
+    assert _archive_rows("eval_question_set") == []
+    assert _archive_rows("eval_recall_run") == []
+
+    _write_questions(eval_recall.questions_path())
+    cli.on_run = lambda questions, report, limit, mode: 1
+    assert eval_recall.start("run")["ok"] is True
+    _join()
+    assert _archive_rows("eval_question_set") == []
+    assert _archive_rows("eval_recall_run") == []
+    assert not eval_recall.report_path().exists()
+
+
+def test_first_list_backfills_files_already_on_disk(tmp_path: Path) -> None:
+    """两张表都空、磁盘上已有题面和报告时，各补登记一次，再查不重复复制。"""
+    _write_questions(eval_recall.questions_path())
+    _write_report(eval_recall.report_path())
+
+    first_sets = eval_archive.question_sets()
+    assert len(first_sets) == 1
+    assert eval_archive.question_sets() == first_sets
+
+    first_runs = eval_archive.runs()
+    assert len(first_runs) == 1
+    assert first_runs[0]["question_set_id"] == first_sets[0]["id"]
+    assert eval_archive.runs() == first_runs
+    assert len(_archive_rows("eval_question_set")) == 1
+    assert len(_archive_rows("eval_recall_run")) == 1
+
+
+def test_archive_endpoints_expose_metadata_without_question_text(
+    tmp_path: Path, cli: _FakeCli
+) -> None:
+    """两个列表接口返回编号、时间、路径，不把题面正文或命中明细带出去。"""
+    eval_recall.start("generate")
+    _join()
+    eval_recall.start("run")
+    _join()
+
+    for route in ("/dashboard/eval-recall/questions", "/dashboard/eval-recall/runs"):
+        status, payload = dashboard.handle(
+            "GET", route, {}, None, journal=_journal(tmp_path)
+        )
+        assert status == 200
+        assert payload["ok"] is True
+        records = payload["records"]
+        assert len(records) == 1
+        record = records[0]
+        assert {"id", "created_at", "path"} <= record.keys()
+        assert Path(record["path"]).is_file()
+        assert "items" not in record
+        assert "results" not in record
+        body = json.dumps(payload, ensure_ascii=False)
+        assert QUESTION_TEXT not in body
+        assert HIT_TEXT not in body
+        assert "库里没有的主题" not in body
+
+
+def test_eval_recall_page_has_two_record_buttons_and_a_wide_dialog() -> None:
+    """两个记录按钮打开宽窗口，表格按列宽铺满、长文本省略可悬停、不出横向滚动条。"""
+    page = (ROOT / "web" / "src" / "pages" / "EvalRecallPage.tsx").read_text(encoding="utf-8")
+    assert "onClick={() => openRecords('questions')}" in page
+    assert "onClick={() => openRecords('runs')}" in page
+    assert "造题记录" in page
+    assert "评测记录" in page
+    assert "<Modal wide title={drawer === 'questions' ? '造题记录' : '评测记录'}" in page
+    assert "loadEvalQuestions(token)" in page
+    assert "loadEvalRuns(token)" in page
+    assert "eval-question-table" in page
+    assert "eval-run-table" in page
+    assert "<HoverText text={model}>{model}</HoverText>" in page
+    assert "<HoverText text={row.path}>{row.path}</HoverText>" in page
+    assert "<colgroup>" in page
+
+    css = (ROOT / "web" / "src" / "styles.css").read_text(encoding="utf-8")
+    assert "1040px" in _css_rule(css, ".dialog.wide:has(.eval-record-table)")
+    assert "overflow-x: hidden" in _css_rule(
+        css, ".dialog-body:has(.eval-record-table),"
+    )
+    assert "table-layout: fixed" in _css_rule(css, ".eval-record-table {")
+    table_rule = _css_rule(css, ".eval-record-table th,")
+    assert "text-overflow: ellipsis" in table_rule
+    assert "white-space: nowrap" in table_rule
+    clip_rule = _css_rule(css, ".eval-record-table td.clip > span,")
+    assert "text-overflow: ellipsis" in clip_rule
+    for selector in (
+        ".eval-question-table col.id",
+        ".eval-question-table col.model",
+        ".eval-question-table col.path",
+        ".eval-run-table col.id",
+        ".eval-run-table col.path",
+    ):
+        assert selector in css

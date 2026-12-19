@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import httpx
 import importlib.util
 import inspect
 import json
@@ -231,3 +232,101 @@ def test_run_never_reads_the_eval_generate_field() -> None:
     assert "eval_generate" not in source
     assert "_question_model" not in source
     assert "secret_store" not in source
+
+
+def _fact_row(
+    fid: str, *, project: str = "project-a", text: str | None = None, **payload: Any
+) -> dict[str, Any]:
+    """A row in the shape `_scroll_all` emits, with visibility flags in `payload`."""
+    return {
+        "id": fid,
+        "text": text or f"这是一段足够长的普通记忆正文，编号 {fid}，用来通过取样长度门槛。" * 2,
+        "kind": "fact",
+        "category": "fact",
+        "project": project,
+        "scope": "project",
+        "payload": payload,
+    }
+
+
+def _status_error(code: int) -> httpx.HTTPStatusError:
+    """httpx keeps the code on `response`, not on the exception itself."""
+    request = httpx.Request("POST", "http://llm.example/v1")
+    response = httpx.Response(code, request=request)
+    return httpx.HTTPStatusError(f"status {code}", request=request, response=response)
+
+
+def test_candidates_excludes_hidden_facts_in_the_length_range(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(eval_recall.rt, "REVIEW_GATE", False)
+    rows = [
+        _fact_row("staged", staging=True),
+        _fact_row("superseded", superseded_by="newer"),
+        _fact_row("expired", expiration_date="2000-01-01"),
+        _fact_row("cold", storage_tier="cold"),
+        _fact_row("private", sensitivity="private"),
+        _fact_row("normal"),
+    ]
+    # 长度都在 30–600 内，排除只能来自可见性门禁，不能是长度过滤。
+    assert all(eval_recall._MIN_CHARS <= len(row["text"]) <= eval_recall._MAX_CHARS for row in rows)
+
+    groups = eval_recall._candidates(rows)
+    picked = [row["id"] for bucket in groups.values() for row in bucket]
+    assert picked == ["normal"]
+
+
+def test_candidates_groups_normal_facts_by_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(eval_recall.rt, "REVIEW_GATE", False)
+    rows = [
+        _fact_row("a1", project="alpha"),
+        _fact_row("b1", project="beta"),
+        _fact_row("a2", project="alpha"),
+    ]
+
+    groups = eval_recall._candidates(rows)
+    assert set(groups) == {"alpha", "beta"}
+    assert [row["id"] for row in groups["alpha"]] == ["a1", "a2"]
+    assert [row["id"] for row in groups["beta"]] == ["b1"]
+
+
+@pytest.mark.parametrize("code", [429, 500, 503], ids=["429", "500", "503"])
+def test_ask_retries_rate_limit_and_server_errors(
+    monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    monkeypatch.setattr(eval_recall.time, "sleep", lambda delay: None)
+    monkeypatch.setattr(eval_recall.random, "uniform", lambda low, high: 0.0)
+    calls = {"n": 0}
+
+    class FlakyLLM:
+        def generate_response(self, messages: Any) -> str:
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise _status_error(code)
+            return "重试后生成的问题"
+
+    assert eval_recall._ask(FlakyLLM(), "prompt") == "重试后生成的问题"
+    assert calls["n"] == 3
+
+
+def test_ask_raises_immediately_on_other_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(eval_recall.time, "sleep", lambda delay: pytest.fail("不该重试"))
+    calls = {"n": 0}
+
+    class BadRequestLLM:
+        def generate_response(self, messages: Any) -> str:
+            calls["n"] += 1
+            raise _status_error(400)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        eval_recall._ask(BadRequestLLM(), "prompt")
+    assert calls["n"] == 1
+
+
+@pytest.mark.parametrize("answer", ["", "   ", "\n\n"], ids=["blank", "spaces", "newlines"])
+def test_ask_returns_empty_string_for_a_blank_reply(answer: str) -> None:
+    class BlankLLM:
+        def generate_response(self, messages: Any) -> str:
+            return answer
+
+    assert eval_recall._ask(BlankLLM(), "prompt") == ""

@@ -169,7 +169,7 @@ distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决
 
 brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有对应项，所以不写 `reason`。`core` 写 `core_pinned`。交互式调用时 `limit` 不要超过 10；search 的硬上限仍是 20，brief 仍是 30。`docs/design/performance.md` 里 limit 12 以内耗时基本持平，20 会到约 62ms。
 
-召回测评在「系统设置 → 召回测评」。默认定时关闭。打开后只重跑已经落在 `data/eval-questions.json` 的题面，算 recall@5 和 top1，不调对话模型。造题是同一页的手动按钮。题面由记忆正文反推，只留在服务器的 `data/`，不进仓库。没有题面时定时跑会记一笔「还没有题面」，然后等到下一个间隔。
+召回测评在「系统设置 → 召回测评」。默认定时关闭。打开后只重跑已经落在 `data/eval-questions.json` 的题面，算 recall@5 和 top1，不调对话模型。造题是同一页的手动按钮。题面由记忆正文反推，只留在服务器的 `data/`，不进仓库。没有题面时定时跑会记一笔「还没有题面」，然后等到下一个间隔。每次成功的造题和跑分另存一份题面 / 报告到 `data/questions/<编号>.json`、`data/reports/<编号>.json`，页面「造题记录」「评测记录」可查看历次编号、时间和文件；失败的不归档。
 
 `GET /metrics` 用 Prometheus 文本给出检索耗时、拒答次数、队列深度、备份失败和图库熔断。设了访问令牌就要带 Bearer。告警 webhook 在「系统设置 → 应用配置」里改，抓取方式见 [operations.md](../operations/operations.md)。
 
