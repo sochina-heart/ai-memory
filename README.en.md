@@ -225,6 +225,8 @@ for before/after comparison, not as an external quality score.** Records are in
 - [Deployment and operations](docs/operations/operations.md)
 - [Comparison of common memory approaches](docs/design/memory-approaches.md)
 - [Evaluation records](docs/testing/eval-history.md)
+- [Test workflow and data cleanup](docs/testing/pending-tests.md)
+- [Performance measurements](docs/design/performance.md)
 - [Design trade-offs and open questions](docs/design/open-questions.md)
 - [Computations that can move into an extension](docs/design/native-extensions.md)
 

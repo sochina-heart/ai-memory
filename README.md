@@ -153,6 +153,8 @@ uv run pytest
 - [部署与运维](docs/operations/operations.md)
 - [常见记忆做法对照](docs/design/memory-approaches.md)
 - [评测记录](docs/testing/eval-history.md)
+- [测试跑法与数据清理](docs/testing/pending-tests.md)
+- [性能测量](docs/design/performance.md)
 - [设计取舍与未决问题](docs/design/open-questions.md)
 - [可以拆成扩展的计算](docs/design/native-extensions.md)
 
