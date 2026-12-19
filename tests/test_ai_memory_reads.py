@@ -563,6 +563,75 @@ def test_memory_list_offset_pages_results(world: World) -> None:
     assert [item["id"] for item in page["results"]] == ["p2", "p1"]
 
 
+def test_memory_list_all_projects_reads_every_scope_once(world: World) -> None:
+    first_project = policy.project_user_id("ai-memory")
+    second_project = policy.project_user_id("other/repo")
+    group_id = policy.group_user_id("platform")
+    world.add(
+        "g1",
+        "global fact",
+        category="fact",
+        updated_at="2026-01-04T00:00:00+00:00",
+    )
+    world.add(
+        "p1",
+        "project fact",
+        user_id=first_project,
+        project="ai-memory",
+        category="fact",
+        updated_at="2026-01-03T00:00:00+00:00",
+    )
+    world.add(
+        "p2",
+        "other decision",
+        user_id=second_project,
+        project="other/repo",
+        category="decision",
+        updated_at="2026-01-02T00:00:00+00:00",
+    )
+    world.add(
+        "grp1",
+        "group fact",
+        user_id=group_id,
+        category="fact",
+        updated_at="2026-01-01T00:00:00+00:00",
+    )
+    world.add(
+        "hidden1",
+        "retired project fact",
+        user_id=first_project,
+        project="ai-memory",
+        category="fact",
+        invalid_at="2020-01-01T00:00:00+00:00",
+    )
+
+    listed = ai_memory_mcp.memory_list(all_projects=True, limit=10)
+    assert listed["ok"] is True
+    assert listed["total"] == 4
+    assert [item["id"] for item in listed["results"]] == ["g1", "p1", "p2", "grp1"]
+    assert [item["scope"] for item in listed["results"]] == [
+        "global",
+        "project",
+        "project",
+        "group",
+    ]
+
+    projects_only = ai_memory_mcp.memory_list(
+        all_projects=True, include_global=False, limit=10
+    )
+    assert [item["id"] for item in projects_only["results"]] == ["p1", "p2", "grp1"]
+
+    decisions = ai_memory_mcp.memory_list(
+        all_projects=True, category="decision", limit=10
+    )
+    assert [item["id"] for item in decisions["results"]] == ["p2"]
+    assert decisions["total"] == 1
+
+    second_page = ai_memory_mcp.memory_list(all_projects=True, limit=2, offset=2)
+    assert second_page["total"] == 4
+    assert [item["id"] for item in second_page["results"]] == ["p2", "grp1"]
+
+
 def test_purge_removes_old_superseded_without_expiration(world: World, monkeypatch) -> None:
     """R2: real supersede chains only set invalid_at, never expiration_date."""
     _patch_hub(monkeypatch, "PURGE", True)

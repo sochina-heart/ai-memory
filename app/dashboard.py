@@ -1839,6 +1839,9 @@ def _memories(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
     include_global, error = _bool(query.get("include_global"), True, "include_global")
     if error:
         return 400, {"ok": False, "error": error}
+    all_projects, error = _bool(query.get("all_projects"), False, "all_projects")
+    if error:
+        return 400, {"ok": False, "error": error}
     include_cold, error = _bool(query.get("include_cold"), False, "include_cold")
     if error:
         return 400, {"ok": False, "error": error}
@@ -1861,6 +1864,7 @@ def _memories(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
         include_cold=include_cold,
         include_private=include_private,
         group=_blank(query.get("group")),
+        all_projects=all_projects,
     )
     return _status(result), result
 

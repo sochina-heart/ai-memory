@@ -264,6 +264,7 @@ export async function loadSummary(day: string | null, token: string, signal: Abo
 
 export type MemoryListQuery = {
   project?: string
+  allProjects?: boolean
   includeGlobal: boolean
   includeCold: boolean
   includePrivate: boolean
@@ -277,7 +278,8 @@ export function listMemories(query: MemoryListQuery, token: string, signal: Abor
   const params = new URLSearchParams()
   params.set('limit', String(query.limit))
   params.set('offset', String(query.offset))
-  if (query.project) params.set('project', query.project)
+  if (query.allProjects) params.set('all_projects', 'true')
+  else if (query.project) params.set('project', query.project)
   if (!query.includeGlobal) params.set('include_global', 'false')
   if (query.includeCold) params.set('include_cold', 'true')
   if (query.includePrivate) params.set('include_private', 'true')

@@ -7,14 +7,18 @@ import type { ProjectInfo } from '../types.ts'
 export function ProjectField({
   value,
   placeholder = '留空为 global',
+  allProjects = false,
   onChange,
   onSelect,
+  onSelectAll,
   onFlush,
 }: {
   value: string
   placeholder?: string
+  allProjects?: boolean
   onChange: (value: string) => void
   onSelect: (value: string) => void
+  onSelectAll?: () => void
   onFlush: () => void
 }) {
   const { token } = useSession()
@@ -109,20 +113,37 @@ export function ProjectField({
           }
         }}
       />
-      {open && (options.length > 0 || value) ? (
+      {open && (allProjects || onSelectAll || options.length > 0 || value) ? (
         <ul className="project-menu" id={listId} role="listbox">
-          <li className="project-menu-head">已有项目</li>
-          {value ? (
-            <li role="option" aria-selected={false}>
+          {onSelectAll ? (
+            <li role="option" aria-selected={allProjects}>
+              <button
+                type="button"
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  onChange('')
+                  onSelectAll()
+                  setOpen(false)
+                  setActive(-1)
+                }}
+              >
+                <span>全部项目</span>
+                {allProjects ? <b>当前</b> : null}
+              </button>
+            </li>
+          ) : null}
+          {value || allProjects ? (
+            <li role="option" aria-selected={!allProjects && !value.trim()}>
               <button
                 type="button"
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={() => choose('')}
               >
-                <span>global（清除项目）</span>
+                <span>{allProjects ? 'global（仅全局）' : 'global（清除项目）'}</span>
               </button>
             </li>
           ) : null}
+          <li className="project-menu-head">已有项目</li>
           {options.map((item, index) => (
             <li
               key={item.project}

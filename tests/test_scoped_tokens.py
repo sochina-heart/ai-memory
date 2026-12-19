@@ -256,6 +256,35 @@ def test_project_token_narrows_calls_and_denies_other_project_or_group(
     assert world.points[point_id]["user_id"] == project_id
 
 
+def test_all_projects_requires_unscoped_token(
+    token_db: Path, world: World, tmp_path: Path
+) -> None:
+    from app import policy
+
+    project_id = policy.project_user_id("ai-memory")
+    world.add("p1", "project alpha", user_id=project_id, project="ai-memory")
+    world.add("g1", "global alpha")
+    project_token = _create(role="read", scope="project", project="ai-memory")
+    global_token = _create(role="read", scope="global")
+    all_token = _create(role="read", scope="all")
+
+    _grant(project_token["token"])
+    assert ai_memory_mcp.memory_list(all_projects=True)["error"] == "forbidden"
+    journal = ActivityLog(tmp_path, enabled=False)
+    status, payload = dashboard.handle(
+        "GET", "/dashboard/memories", {"all_projects": "true"}, None, journal=journal
+    )
+    assert status == 403 and payload["error"] == "forbidden"
+
+    _grant(global_token["token"])
+    assert ai_memory_mcp.memory_list(all_projects=True)["error"] == "forbidden"
+
+    _grant(all_token["token"])
+    listed = ai_memory_mcp.memory_list(all_projects=True)
+    assert listed["ok"] is True
+    assert {item["id"] for item in listed["results"]} == {"p1", "g1"}
+
+
 def test_global_token_refuses_nonempty_project_and_cannot_write_into_project(
     token_db: Path, world: World
 ) -> None:

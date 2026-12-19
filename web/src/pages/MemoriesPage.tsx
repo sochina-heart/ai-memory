@@ -40,6 +40,7 @@ export function MemoriesPage() {
       : MEMORY_STATUSES
   const queryKey = params.toString()
   const project = params.get('project') ?? ''
+  const allProjects = readFlag(params, 'all_projects', false)
   const includeGlobal = readFlag(params, 'include_global', true)
   const includeCold = readFlag(params, 'include_cold', false)
   const includePrivate = readFlag(params, 'include_private', false)
@@ -53,6 +54,7 @@ export function MemoriesPage() {
       const plainScope = !includeCold && !includePrivate && !only
       setQuery({
         project: trimmed || null,
+        all_projects: null,
         offset: null,
         ...(trimmed && includeGlobal && plainScope ? { include_global: '0' } : {}),
         ...(!trimmed && !includeGlobal && plainScope ? { include_global: null } : {}),
@@ -60,6 +62,9 @@ export function MemoriesPage() {
     },
     [setQuery, includeGlobal, includeCold, includePrivate, only],
   )
+  const selectAllProjects = useCallback(() => {
+    setQuery({ project: null, all_projects: '1', include_global: null, offset: null })
+  }, [setQuery])
   const [projectDraft, setProjectDraft, flushProject] = useDraftParam(project, commitProject)
   const [rows, setRows] = useState<MemoryItem[]>([])
   const [total, setTotal] = useState(0)
@@ -81,7 +86,7 @@ export function MemoriesPage() {
   const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0
   const categoryInvalid = Boolean(category) && !CATEGORIES.some((item) => item === category)
   const asOfInvalid = Boolean(asOf) && !isDay(asOf)
-  const scopeBlocked = !includeGlobal && !project.trim()
+  const scopeBlocked = !includeGlobal && !project.trim() && !allProjects
 
   useEffect(() => {
     if (scopeBlocked) {
@@ -104,7 +109,8 @@ export function MemoriesPage() {
     setBlocked(null)
     listMemories(
       {
-        project: project.trim() || undefined,
+        project: allProjects ? undefined : project.trim() || undefined,
+        allProjects,
         includeGlobal,
         includeCold,
         includePrivate,
@@ -136,6 +142,7 @@ export function MemoriesPage() {
     categoryInvalid,
     asOfInvalid,
     project,
+    allProjects,
     includeGlobal,
     includeCold,
     includePrivate,
@@ -192,8 +199,11 @@ export function MemoriesPage() {
           项目
           <ProjectField
             value={projectDraft}
+            placeholder={allProjects ? '全部项目' : '留空为 global'}
+            allProjects={allProjects}
             onChange={setProjectDraft}
             onSelect={commitProject}
+            onSelectAll={selectAllProjects}
             onFlush={flushProject}
           />
         </label>

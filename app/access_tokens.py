@@ -113,6 +113,8 @@ def narrow(name: str, arguments: MutableMapping[str, Any]) -> str | None:
         return "forbidden"
     if arguments.get("group"):
         return "forbidden"
+    if arguments.get("all_projects") and grant.scope_kind != "all":
+        return "forbidden"
     if grant.scope_kind == "global":
         project = arguments.get("project")
         if isinstance(project, str) and project.strip() not in {"", "global"}:
@@ -175,6 +177,8 @@ def constrain(
             "project": query.get("project", ""),
             "include_global": query.get("include_global", "true") not in {"0", "false"},
             "group": query.get("group") or None,
+            "all_projects": (query.get("all_projects") or "").strip().lower()
+            in {"1", "true"},
         }
         error = narrow(tool, args)
         if error:
@@ -183,6 +187,8 @@ def constrain(
         query["project"] = "" if not isinstance(project, str) else project
         if "include_global" in args and path != "/dashboard/core":
             query["include_global"] = "true" if args["include_global"] else "false"
+        if args["all_projects"]:
+            query["all_projects"] = "true"
         query["group"] = ""
         return None
     if method == "GET" and path.startswith("/dashboard/memories/"):

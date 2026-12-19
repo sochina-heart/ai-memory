@@ -916,6 +916,59 @@ def _brief_rank(item: dict[str, Any]) -> float:
     return score * quality
 
 
+def _all_scope_items(
+    category: str | None = None,
+    as_of: datetime | None = None,
+    *,
+    include_global: bool = True,
+    include_cold: bool = False,
+    include_private: bool = False,
+    include_staged: bool = False,
+) -> list[dict[str, Any]]:
+    """Read every visible payload in the collection once, across all scopes."""
+    if rt.QDRANT_CLIENT is None or rt.VECTOR_STORE != "qdrant":
+        return []
+    scroll_filter = None
+    if category:
+        scroll_filter = rt.models.Filter(
+            must=[
+                rt.models.FieldCondition(
+                    key="category", match=rt.models.MatchValue(value=category)
+                )
+            ]
+        )
+    items: list[dict[str, Any]] = []
+    offset = None
+    while True:
+        points, offset = rt.QDRANT_CLIENT.scroll(
+            collection_name=rt.COLLECTION,
+            scroll_filter=scroll_filter,
+            limit=256,
+            offset=offset,
+            with_payload=True,
+            with_vectors=False,
+        )
+        for point in points:
+            payload = point.payload or {}
+            user_id = str(payload.get("user_id") or "global")
+            if user_id == "global" and not include_global:
+                continue
+            if rt._skip_for_retrieval(
+                payload,
+                as_of=as_of,
+                include_cold=include_cold,
+                include_private=include_private,
+                include_staged=include_staged,
+                memory_id=str(point.id),
+            ):
+                continue
+            items.append(
+                rt._payload_item(str(point.id), None, payload, rt._scope_of(payload))
+            )
+        if offset is None:
+            return items
+
+
 def _scope_items(
     user_id: str,
     scope: str,
@@ -2341,10 +2394,13 @@ def memory_list(
     include_private: bool = False,
     include_staged: bool = False,
     group: str | None = None,
+    all_projects: bool = False,
 ) -> dict[str, Any]:
     """List stored memories, optionally filtered by project and category.
 
-    include_global=false lists only the project scope. Superseded, expired, and
+    include_global=false lists only the project scope. all_projects=true lists
+    every project and group scope in one result set (and global unless
+    include_global=false), ignoring project and group. Superseded, expired, and
     cold-tier memories are omitted unless include_cold=true. Private memories
     are omitted unless include_private=true. Staged facts are omitted unless
     include_staged=true. Use offset with
@@ -2366,9 +2422,14 @@ def memory_list(
                 started,
                 "memory_list",
             )
-        users, ref, scope_error = rt._read_scopes(
-            project, include_global=include_global, group=group
-        )
+        if all_projects:
+            users: list[tuple[str, str]] = []
+            ref = None
+            scope_error = None
+        else:
+            users, ref, scope_error = rt._read_scopes(
+                project, include_global=include_global, group=group
+            )
         if scope_error:
             return rt._finish({"ok": False, "error": scope_error}, started, "memory_list")
         moment, as_of_error = policy.parse_as_of(as_of)
@@ -2383,18 +2444,30 @@ def memory_list(
         private = bool(include_private)
         staged = bool(include_staged)
         collected: list[dict[str, Any]] = []
-        for user_id, scope in users:
+        if all_projects:
             collected.extend(
-                _scope_items(
-                    user_id,
-                    scope,
+                _all_scope_items(
                     wanted,
                     moment,
+                    include_global=include_global,
                     include_cold=cold,
                     include_private=private,
                     include_staged=staged,
                 )
             )
+        else:
+            for user_id, scope in users:
+                collected.extend(
+                    _scope_items(
+                        user_id,
+                        scope,
+                        wanted,
+                        moment,
+                        include_cold=cold,
+                        include_private=private,
+                        include_staged=staged,
+                    )
+                )
 
         if wanted:
             collected = [item for item in collected if item.get("category") == wanted]

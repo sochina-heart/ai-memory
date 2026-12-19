@@ -338,6 +338,38 @@ def test_project_list_counts_distinct_projects(world: World, tmp_path) -> None:
     ]
 
 
+def test_dashboard_memories_all_projects_reads_every_scope(world: World, tmp_path) -> None:
+    from app import policy
+
+    project_id = policy.project_user_id("ai-memory")
+    world.add("g1", "global fact", updated_at="2026-01-02T00:00:00+00:00")
+    world.add(
+        "p1",
+        "project fact",
+        user_id=project_id,
+        project="ai-memory",
+        updated_at="2026-01-01T00:00:00+00:00",
+    )
+
+    status, payload = _request(
+        "GET",
+        "/dashboard/memories",
+        query={"all_projects": "true", "limit": "10"},
+        tmp_path=tmp_path,
+    )
+    assert status == 200
+    assert payload["total"] == 2
+    assert [item["id"] for item in payload["results"]] == ["g1", "p1"]
+
+    status, payload = _request(
+        "GET",
+        "/dashboard/memories",
+        query={"all_projects": "maybe"},
+        tmp_path=tmp_path,
+    )
+    assert status == 400
+
+
 def test_search_graph_view_returns_brief_memories(
     world: World, monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
