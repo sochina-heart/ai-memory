@@ -2435,6 +2435,10 @@ tr.failed td:first-child {
   width: min(680px, 100%);
 }
 
+.dialog.wide:has(.eval-record-table) {
+  width: min(1040px, calc(100vw - 48px));
+}
+
 .dialog-meta {
   display: flex;
   flex-wrap: wrap;
@@ -4146,17 +4150,47 @@ label.switch .switch-state {
   margin: 12px 0 16px;
 }
 
+.dialog-body:has(.eval-record-table),
+.dialog-body .table-wrap-new:has(.eval-record-table) {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
 .eval-record-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 13px;
 }
+
+.eval-question-table col.id { width: 7%; }
+.eval-question-table col.time { width: 15%; }
+.eval-question-table col.num { width: 8%; }
+.eval-question-table col.model { width: 44%; }
+.eval-question-table col.path { width: 18%; }
+
+.eval-run-table col.id { width: 6%; }
+.eval-run-table col.time { width: 13%; }
+.eval-run-table col.num { width: 8%; }
+.eval-run-table col.score { width: 11%; }
+.eval-run-table col.path { width: 32%; }
 
 .eval-record-table th,
 .eval-record-table td {
   padding: 8px 10px;
   border-bottom: 1px solid var(--line);
   text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.eval-record-table td.clip > span,
+.eval-record-table td.clip > div {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

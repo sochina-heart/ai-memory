@@ -12,6 +12,7 @@ import {
   type EvalRunRecord,
 } from '../api.ts'
 import { Banner, FlashBanner } from '../components/Banner.tsx'
+import { HoverText } from '../components/HoverText.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Card } from '../components/ui/Card.tsx'
 import { Modal } from '../components/ui/Modal.tsx'
@@ -289,7 +290,15 @@ export function EvalRecallPage() {
               <p className="empty">还没有造题记录。</p>
             ) : (
               <div className="table-wrap-new">
-                <table className="eval-record-table">
+                <table className="eval-record-table eval-question-table">
+                  <colgroup>
+                    <col className="id" />
+                    <col className="time" />
+                    <col className="num" />
+                    <col className="model" />
+                    <col className="num" />
+                    <col className="path" />
+                  </colgroup>
                   <thead>
                     <tr>
                       <th>编号</th>
@@ -301,16 +310,25 @@ export function EvalRecallPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {questionRows.map((row) => (
-                      <tr key={row.id}>
-                        <td>{row.id}</td>
-                        <td>{stampText(row.created_at)}</td>
-                        <td>{row.count}</td>
-                        <td>{row.llm_profile ? `${row.llm_profile}（${row.llm_model || '—'}）` : row.llm_model || '—'}</td>
-                        <td>{row.overlap_violations}</td>
-                        <td className="mono">{row.path}</td>
-                      </tr>
-                    ))}
+                    {questionRows.map((row) => {
+                      const model = row.llm_profile
+                        ? `${row.llm_profile}（${row.llm_model || '—'}）`
+                        : row.llm_model || '—'
+                      return (
+                        <tr key={row.id}>
+                          <td>{row.id}</td>
+                          <td>{stampText(row.created_at)}</td>
+                          <td>{row.count}</td>
+                          <td className="clip">
+                            <HoverText text={model}>{model}</HoverText>
+                          </td>
+                          <td>{row.overlap_violations}</td>
+                          <td className="mono clip">
+                            <HoverText text={row.path}>{row.path}</HoverText>
+                          </td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -319,7 +337,17 @@ export function EvalRecallPage() {
             <p className="empty">还没有评测记录。</p>
           ) : (
             <div className="table-wrap-new">
-              <table className="eval-record-table">
+              <table className="eval-record-table eval-run-table">
+                <colgroup>
+                  <col className="id" />
+                  <col className="time" />
+                  <col className="num" />
+                  <col className="score" />
+                  <col className="score" />
+                  <col className="num" />
+                  <col className="score" />
+                  <col className="path" />
+                </colgroup>
                 <thead>
                   <tr>
                     <th>编号</th>
@@ -342,7 +370,9 @@ export function EvalRecallPage() {
                       <td>{score(row.top1 ?? undefined)}</td>
                       <td>{whole(row.misses ?? undefined)}</td>
                       <td>{row.p99_ms == null ? '—' : `${whole(row.p99_ms)} ms`}</td>
-                      <td className="mono">{row.path}</td>
+                      <td className="mono clip">
+                        <HoverText text={row.path}>{row.path}</HoverText>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
