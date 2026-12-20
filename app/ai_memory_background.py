@@ -3484,7 +3484,7 @@ def _distill_loop() -> None:
             next_purge=next_purge,
         )
         if rt.REVIEW_TTL_HOURS > 0 and time.monotonic() >= next_review_expire:
-            next_review_expire = time.monotonic() + 300
+            next_review_expire = time.monotonic() + float(rt.REVIEW_SWEEP_SECONDS)
             ran_idle = _expire_review_queue() or ran_idle
         if rt.TRIAGE and time.monotonic() >= next_triage:
             triage_ran, delay = _run_triage_if_due()

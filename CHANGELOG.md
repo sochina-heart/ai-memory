@@ -9,6 +9,7 @@
 - 定时任务页「调整」改为任务详情窗口：可切换定时开关、修改参数，并新增「执行记录」页；执行日志改为只写 `data/<任务英文名>/<自增编号>.json`（每个任务保留最新 2000 份），不再重复写 SQLite 的 `schedule_run`；新增 `GET /dashboard/schedules/logs` 和 `GET /dashboard/schedules/log`。
 - 同步客户端集成文档：Linux / Windows 都补齐 `UserPromptSubmit` 通道、Grok 的 `SessionStart` 顶层 `systemMessage`，以及 Claude / CodeBuddy / Codex / Grok 的最新事件表。
 - 系统设置移除「召回测评」tab：召回测评只保留「定时任务 → 召回测评」的开关、参数、立即运行和执行记录，结果改从 `/dashboard/eval-recall` 接口读取；定时任务页去掉「最近一次」列和调整弹窗里的「最近一次」区块。
+- 定时任务执行记录的「时间」改为完整年月日 + 时分；「审核归档」补上「下次」运行时间（按 5 分钟清扫间隔估算，TTL 关闭时不显示）。
 
 ## v0.0.1 — 2026-12-15
 

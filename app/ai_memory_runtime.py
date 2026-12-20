@@ -460,6 +460,8 @@ REVIEW_GATE = False
 REVIEW_SCOPE = "low_trust"
 # Hours before a pending row is archived. 0 keeps rows forever.
 REVIEW_TTL_HOURS = 24.0
+# 审核归档在 distill 循环里的扫描间隔；页面用它估算下次运行。
+REVIEW_SWEEP_SECONDS = 300
 # Interval triage of the review queue. `accept` only ever touches daily
 # summaries; `reject` never clears staging; `suggest` is opt-in.
 TRIAGE = True

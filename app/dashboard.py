@@ -1174,7 +1174,7 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         return _next_clock(now, rt.SUMMARY_AT[0], rt.SUMMARY_AT[1]).isoformat(timespec="minutes")
     if key == "backup" and rt.BACKUP_AT is not None:
         return _next_clock(now, rt.BACKUP_AT[0], rt.BACKUP_AT[1]).isoformat(timespec="minutes")
-    if key == "review":
+    if key == "review" and rt.REVIEW_TTL_HOURS <= 0:
         return ""
     if key in {"eval_recall", "dedupe_review"} and not last_at:
         return now.isoformat(timespec="minutes")
@@ -1187,6 +1187,7 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "tally": rt.TALLY_INTERVAL,
         "health_report": rt.HEALTH_REPORT_INTERVAL,
         "health_check": rt.HEALTH_CHECK_INTERVAL,
+        "review": rt.REVIEW_SWEEP_SECONDS,
         "triage": rt.TRIAGE_INTERVAL,
         "dedupe_scan": rt.DEDUPE_SCAN_INTERVAL,
         "dedupe_review": rt.DEDUPE_REVIEW_INTERVAL,

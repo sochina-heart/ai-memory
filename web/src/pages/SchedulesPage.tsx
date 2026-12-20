@@ -48,16 +48,14 @@ function nextText(value: string): string {
   return `${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")} ${clock}`;
 }
 
-/** 最近一次：只到分钟，跨天补日期。 */
-function stampText(value: string): string {
+/** 执行记录：完整年月日 + 时分。 */
+function fullStamp(value: string): string {
   if (!value) return "—";
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
+  const date = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")}`;
   const clock = `${String(parsed.getHours()).padStart(2, "0")}:${String(parsed.getMinutes()).padStart(2, "0")}`;
-  const diff = dayDiff(parsed);
-  if (diff === 0) return clock;
-  if (diff === -1) return `昨天 ${clock}`;
-  return `${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")} ${clock}`;
+  return `${date} ${clock}`;
 }
 
 function valuesOf(job: ScheduleJob): Record<string, string> {
@@ -136,7 +134,7 @@ function LogTable({
               }}
             >
               <td>{row.id}</td>
-              <td>{stampText(row.at)}</td>
+              <td>{fullStamp(row.at)}</td>
               <td>
                 <Tag tone={row.ok ? "success" : "danger"}>
                   {row.ok ? "成功" : "失败"}
@@ -279,7 +277,7 @@ function JobModal({
               <header>
                 <h3>{detail.path ?? `data/${job.key}/${detail.id}.json`}</h3>
                 <span className="muted-hint">
-                  {stampText(detail.at)} · {detail.text}
+                  {fullStamp(detail.at)} · {detail.text}
                 </span>
               </header>
               <pre>{JSON.stringify(detail, null, 2)}</pre>

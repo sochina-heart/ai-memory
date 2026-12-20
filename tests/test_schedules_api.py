@@ -238,3 +238,21 @@ def test_log_routes_refuse_bad_input(db: Path) -> None:
 
     status, _payload = dashboard._schedules_log({"key": "purge", "id": "9"})
     assert status == 404
+
+
+def test_review_job_shows_the_five_minute_sweep(db: Path) -> None:
+    _status, payload = dashboard._schedules_read()
+    job = next(item for item in payload["jobs"] if item["key"] == "review")
+    assert job["next_at"]
+    assert "T" in job["next_at"]
+
+
+def test_review_job_has_no_next_run_when_ttl_is_off(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "REVIEW_TTL_HOURS", 0.0)
+
+    _status, payload = dashboard._schedules_read()
+
+    job = next(item for item in payload["jobs"] if item["key"] == "review")
+    assert job["next_at"] == ""
