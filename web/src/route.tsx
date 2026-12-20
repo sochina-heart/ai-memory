@@ -41,7 +41,7 @@ export const ROUTES = [
     path: '/diagnostics',
     label: '智能诊断',
     group: '记忆与检索',
-    keywords: '诊断 答案 eval 评测 缺口 gap 聚类 冲突 conflict 过时 supersede 失效',
+    keywords: '诊断 答案 eval 评测 缺口 gap 聚类 冲突 conflict 过时 supersede 失效 注入 injection 重排 rerank onnx 改写 rewrite 简报 compress',
   },
   // 历史与维护
   {

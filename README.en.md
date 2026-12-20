@@ -71,7 +71,10 @@ in each session. See [docs/guides/cli.md](docs/guides/cli.md).
 
 You need Python 3.14, `uv`, a Qdrant instance, and OpenAI-compatible LLM and embedding endpoints.
 Using the default redaction mode `both` / `model` / `reject` also requires a local AstrLink Guard
-int8 model directory (`model_int8.onnx`, `tokenizer.json`, `labels.json`). Tokenization and BM25
+int8 model directory (`model_int8.onnx`, `tokenizer.json`, `labels.json`). Toolchain versions are
+pinned in `.mise.toml` (Python 3.14.10 / uv 0.10.6 / Node 26.15.0 / npm 11.21.3 / Rust 1.100.1);
+run `mise install` to match. Optional local ONNX rerank and injection models are documented in
+[docs/operations/operations.md](docs/operations/operations.md). Tokenization and BM25
 live in `ai_memory_retrieval`. Document packing lives in `ai_memory_document`. Legacy SM3 / SM4
 lives in `ai_memory_gm`. The container image builds all three. On bare metal, install a Rust
 toolchain and build them into the virtual environment; otherwise importing `app.retrieval`,
@@ -141,12 +144,14 @@ through `/mcp`. It is React 19 + TypeScript + Vite, and the built assets are ser
 on the same port `8765` at `/`. Without `web/dist`, MCP and the APIs still work — only the pages
 are missing.
 
-The sidebar has nine entries in four groups:
+The sidebar has ten entries in four groups:
 
 - **Operations**: overview, request records (filter by date / tool / result, paginated failure details).
 - **Memory and retrieval**: memory management (list / three core slots / memory health), review
   (pending queue / merge candidates with AI pre-review / archived / skill drafts), retrieval and
-  graph (smart search / knowledge graph / evolution timeline).
+  graph (smart search / knowledge graph / evolution timeline), smart diagnostics (answer eval /
+  gap clustering / conflict review / injection marks / rerank eval / injection eval / rewrite
+  eval / brief compression).
 - **History and maintenance**: data maintenance (backup and restore / project migration and purge / retention).
 - **Service configuration**: models and storage (models, vectors, Graphiti, object storage, cache,
   queues), document parsing (config / records), system settings (encryption, dictionaries,

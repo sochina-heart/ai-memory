@@ -260,6 +260,23 @@ def _bounded_switch(name: str, default: int, low: int, high: int) -> int:
     return min(high, max(low, _env_int(name, default)))
 
 
+def parse_rewrite_eval_modes(raw: str | None) -> tuple[str, ...]:
+    """Parse the comma-separated eval strategies, keeping valid choices in order."""
+    allowed = {"rewrite", "hyde", "multi"}
+    text = (raw or "").strip()
+    if not text:
+        return ("rewrite", "hyde", "multi")
+    found: list[str] = []
+    for item in text.split(","):
+        value = item.strip().lower()
+        if value in allowed and value not in found:
+            found.append(value)
+    if not found:
+        logger.warning("AI_MEMORY_REWRITE_EVAL_MODES=%r is invalid; using all", raw)
+        return ("rewrite", "hyde", "multi")
+    return tuple(found)
+
+
 def reload_operator_switches() -> None:
     """Re-read the runtime-profile switches that the settings page can change.
 
@@ -287,6 +304,8 @@ def reload_operator_switches() -> None:
     global INJECTION_HIGH, INJECTION_TIMEOUT_MS, INJECTION_MAX_LENGTH, INJECTION_THREADS
     global QUERY_REWRITE, QUERY_REWRITE_MODE, QUERY_REWRITE_COUNT, QUERY_REWRITE_TIMEOUT_MS
     global BRIEF_COMPRESS, BRIEF_COMPRESS_TIMEOUT_MS, BRIEF_COMPRESS_CACHE_TTL
+    global SKILL_DRAFT_LLM, SKILL_DRAFT_TIMEOUT_MS, SKILL_DRAFT_MIN, SKILL_DRAFT_DIR
+    global REWRITE_EVAL, REWRITE_EVAL_INTERVAL, REWRITE_EVAL_LIMIT, REWRITE_EVAL_MODES
     global DEDUPE_SCAN, DEDUPE_SCAN_INTERVAL, DEDUPE_AUTO_MERGE
     global DEDUPE_REVIEW, DEDUPE_REVIEW_INTERVAL
     global LOG_LEVEL, WRITE_LOCK_TIMEOUT, WRITE_LOCK_WARN_S
@@ -420,6 +439,20 @@ def reload_operator_switches() -> None:
     )
     BRIEF_COMPRESS_CACHE_TTL = max(
         0.0, _env_float("AI_MEMORY_BRIEF_COMPRESS_CACHE_TTL", 3600.0)
+    )
+    SKILL_DRAFT_LLM = _env_bool("AI_MEMORY_SKILL_DRAFT_LLM", False)
+    SKILL_DRAFT_TIMEOUT_MS = _bounded_switch(
+        "AI_MEMORY_SKILL_DRAFT_TIMEOUT_MS", 5000, 100, 60000
+    )
+    SKILL_DRAFT_MIN = _bounded_switch("AI_MEMORY_SKILL_DRAFT_MIN", 3, 1, 100)
+    SKILL_DRAFT_DIR = _env("AI_MEMORY_SKILL_DRAFT_DIR", "")
+    REWRITE_EVAL = _env_bool("AI_MEMORY_REWRITE_EVAL", False)
+    REWRITE_EVAL_INTERVAL = _bounded_switch(
+        "AI_MEMORY_REWRITE_EVAL_INTERVAL", 86400, 3600, 31622400
+    )
+    REWRITE_EVAL_LIMIT = _bounded_switch("AI_MEMORY_REWRITE_EVAL_LIMIT", 30, 1, 200)
+    REWRITE_EVAL_MODES = parse_rewrite_eval_modes(
+        os.getenv("AI_MEMORY_REWRITE_EVAL_MODES")
     )
     # On by default. The pass writes a report and candidate rows. Auto-merge
     # stays off unless the page turns it on, and then only contains pairs.
@@ -863,6 +896,16 @@ BRIEF_COMPRESS_TIMEOUT_MS = _bounded_switch(
     "AI_MEMORY_BRIEF_COMPRESS_TIMEOUT_MS", 3000, 100, 60000
 )
 BRIEF_COMPRESS_CACHE_TTL = max(0.0, _env_float("AI_MEMORY_BRIEF_COMPRESS_CACHE_TTL", 3600.0))
+SKILL_DRAFT_LLM = _env_bool("AI_MEMORY_SKILL_DRAFT_LLM", False)
+SKILL_DRAFT_TIMEOUT_MS = _bounded_switch("AI_MEMORY_SKILL_DRAFT_TIMEOUT_MS", 5000, 100, 60000)
+SKILL_DRAFT_MIN = _bounded_switch("AI_MEMORY_SKILL_DRAFT_MIN", 3, 1, 100)
+SKILL_DRAFT_DIR = _env("AI_MEMORY_SKILL_DRAFT_DIR", "")
+REWRITE_EVAL = _env_bool("AI_MEMORY_REWRITE_EVAL", False)
+REWRITE_EVAL_INTERVAL = _bounded_switch(
+    "AI_MEMORY_REWRITE_EVAL_INTERVAL", 86400, 3600, 31622400
+)
+REWRITE_EVAL_LIMIT = _bounded_switch("AI_MEMORY_REWRITE_EVAL_LIMIT", 30, 1, 200)
+REWRITE_EVAL_MODES = parse_rewrite_eval_modes(os.getenv("AI_MEMORY_REWRITE_EVAL_MODES"))
 DEDUPE_SCAN = _env_bool("AI_MEMORY_DEDUPE_SCAN", True)
 DEDUPE_SCAN_INTERVAL = _bounded_switch("AI_MEMORY_DEDUPE_SCAN_INTERVAL", 86400, 3600, 31622400)
 DEDUPE_AUTO_MERGE = _env_bool("AI_MEMORY_DEDUPE_AUTO_MERGE", False)

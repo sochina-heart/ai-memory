@@ -314,6 +314,7 @@ def methods_for(path: str) -> str | None:
         "/dashboard/injections",
         "/dashboard/rerank-eval",
         "/dashboard/injection-eval",
+        "/dashboard/brief-compress-eval",
     }:
         return _GET
     if path == "/dashboard/review-queue":
@@ -398,6 +399,7 @@ def methods_for(path: str) -> str | None:
         "/dashboard/eval-answer",
         "/dashboard/gap-clusters",
         "/dashboard/conflict-review",
+        "/dashboard/rewrite-eval",
     }:
         return "GET, POST, OPTIONS"
     if path == "/dashboard/conflict-review/decide":
@@ -513,6 +515,10 @@ def handle(
         if _method == "POST":
             return _eval_answer_post(body or {})
         return _eval_answer_read()
+    if path == "/dashboard/rewrite-eval":
+        if _method == "POST":
+            return _rewrite_eval_post(body or {})
+        return _rewrite_eval_read()
     if path == "/dashboard/gap-clusters":
         if _method == "POST":
             return _gap_cluster_post(body or {})
@@ -529,6 +535,10 @@ def handle(
         return 200, onnx_eval.snapshot("rerank")
     if path == "/dashboard/injection-eval":
         return 200, onnx_eval.snapshot("injection")
+    if path == "/dashboard/brief-compress-eval":
+        from app import brief_eval
+
+        return 200, brief_eval.snapshot()
     if path == "/dashboard/injections/review":
         return _injection_review(body or {})
     if path == "/dashboard/graph":
@@ -1048,6 +1058,17 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "key": "rewrite_eval",
+        "label": "查询改写评测",
+        "group": "测评",
+        "switch": "rewrite_eval",
+        "fields": (
+            "rewrite_eval_interval",
+            "rewrite_eval_limit",
+            "rewrite_eval_modes",
+        ),
+    },
+    {
         "key": "gap_cluster",
         "label": "检索缺口聚类",
         "group": "测评",
@@ -1156,6 +1177,12 @@ def _schedule_values(key: str) -> dict[str, Any]:
             "eval_answer_limit": rt.EVAL_ANSWER_LIMIT,
             "eval_answer_top_k": rt.EVAL_ANSWER_TOP_K,
         }
+    if key == "rewrite_eval":
+        return {
+            "rewrite_eval_interval": rt.REWRITE_EVAL_INTERVAL,
+            "rewrite_eval_limit": rt.REWRITE_EVAL_LIMIT,
+            "rewrite_eval_modes": ",".join(rt.REWRITE_EVAL_MODES),
+        }
     if key == "gap_cluster":
         return {
             "gap_cluster_interval": rt.GAP_CLUSTER_INTERVAL,
@@ -1207,6 +1234,8 @@ def _schedule_enabled(key: str) -> bool:
         return True
     if key == "eval_answer":
         return bool(rt.EVAL_ANSWER)
+    if key == "rewrite_eval":
+        return bool(rt.REWRITE_EVAL)
     if key == "gap_cluster":
         return bool(rt.GAP_CLUSTER)
     if key == "conflict_review":
@@ -1264,6 +1293,11 @@ def _schedule_cadence(key: str) -> str:
             f"每 {_duration(rt.EVAL_ANSWER_INTERVAL)} · 前 {rt.EVAL_ANSWER_TOP_K} 条作答"
             f" · 每轮 {rt.EVAL_ANSWER_LIMIT} 题"
         )
+    if key == "rewrite_eval":
+        return (
+            f"每 {_duration(rt.REWRITE_EVAL_INTERVAL)} · 每轮 {rt.REWRITE_EVAL_LIMIT} 题"
+            f" · {','.join(rt.REWRITE_EVAL_MODES)}"
+        )
     if key == "gap_cluster":
         return (
             f"每 {_duration(rt.GAP_CLUSTER_INTERVAL)} · 回看 {rt.GAP_CLUSTER_DAYS} 天"
@@ -1293,6 +1327,7 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "eval_recall",
         "dedupe_review",
         "eval_answer",
+        "rewrite_eval",
         "gap_cluster",
         "conflict_review",
     } and not last_at:
@@ -1656,6 +1691,45 @@ def _eval_answer_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     if not result.get("ok"):
         payload["ok"] = False
         payload["error"] = result.get("error") or "答案评测失败"
+        return 409, payload
+    payload["text"] = result.get("text") or ""
+    return 200, payload
+
+
+def _rewrite_eval_payload() -> dict[str, Any]:
+    from app import rewrite_eval
+
+    view = rewrite_eval.snapshot()
+    history = view.get("history") or []
+    payload = {"ok": True, **view}
+    payload["last"] = history[0] if history else None
+    return payload
+
+
+def _rewrite_eval_read() -> tuple[int, dict[str, Any]]:
+    return 200, _rewrite_eval_payload()
+
+
+def _rewrite_eval_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import rewrite_eval
+
+    action = body.get("action")
+    if action == "save":
+        status, saved = _schedules_config({"key": "rewrite_eval", "values": body.get("values")})
+        if status != 200:
+            return status, saved
+        payload = _rewrite_eval_payload()
+        payload["restart_required"] = saved.get("restart_required")
+        if saved.get("apply_error"):
+            payload["apply_error"] = saved["apply_error"]
+        return 200, payload
+    if action not in {None, "", "run"}:
+        return 400, {"ok": False, "error": "未知动作"}
+    result = rewrite_eval.start()
+    payload = _rewrite_eval_payload()
+    if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "查询改写评测失败"
         return 409, payload
     payload["text"] = result.get("text") or ""
     return 200, payload

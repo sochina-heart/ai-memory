@@ -423,6 +423,18 @@ def _eval_answer(manual: bool) -> Outcome:
     return Outcome(text=str(result.get("text") or "答案评测已开始"), record=False)
 
 
+def _rewrite_eval(manual: bool) -> Outcome:
+    from app import rewrite_eval
+
+    if not manual:
+        rewrite_eval.maybe_due()
+        return Outcome(record=False)
+    result = rewrite_eval.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "查询改写评测失败"), record=False)
+    return Outcome(text=str(result.get("text") or "查询改写评测已开始"), record=False)
+
+
 def _gap_cluster(manual: bool) -> Outcome:
     from app import gap_clusters
 
@@ -490,6 +502,7 @@ JOBS: dict[str, Job] = {
         Job("eval_recall", _eval_recall, enabled=_flag("EVAL_RECALL")),
         Job("eval_feedback", _eval_feedback),
         Job("eval_answer", _eval_answer),
+        Job("rewrite_eval", _rewrite_eval),
         Job("gap_cluster", _gap_cluster),
         Job("conflict_review", _conflict_review),
     )
@@ -633,6 +646,12 @@ def run_due(
         eval_answer.maybe_due()
     except Exception:
         rt.logger.exception("eval answer pass failed")
+    try:
+        from app import rewrite_eval
+
+        rewrite_eval.maybe_due()
+    except Exception:
+        rt.logger.exception("rewrite eval pass failed")
     try:
         from app import gap_clusters
 

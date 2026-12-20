@@ -16,6 +16,8 @@
 
 第 4、5 项产品代码已完成（均默认关闭）：本地 ONNX 重排（`AI_MEMORY_ONNX_RERANK*`，hybrid 只重排 RRF 前 20 条，失败/超时回退原排序，`timing` 增 `rerank_ms`；离线评测 `scripts/eval-rerank.py`）与本地注入标记（`AI_MEMORY_INJECTION_WRITE` / `_SEARCH`，只标记不拒绝不改写，记录落 SQLite `injection_mark`，`GET /dashboard/injections` 和「智能诊断 → 注入标记」可回看并可显式送审；样例评测 `scripts/eval-injection.py`）。模型文件需人工拷贝到 NAS，打开开关前先在 NAS 跑离线评测确认收益和 CPU 延迟。用例见 `tests/test_local_rerank.py`、`tests/test_injection_guard.py`。
 
+第二批产品代码已落地（默认关闭）：ONNX 预热、`memory_health.onnx` 健康状态、`/metrics` 的 ONNX/简报指标和「智能诊断 → 重排评测 / 注入评测」；查询改写（`AI_MEMORY_QUERY_REWRITE*`，`rewrite` / `hyde` / `multi`）与消融评测（`app/rewrite_eval.py`、`GET/POST /dashboard/rewrite-eval`、定时任务 `rewrite_eval`、页面「改写评测」）；`memory_brief` 压缩（`AI_MEMORY_BRIEF_COMPRESS*`）与质量评测（`scripts/eval-brief-compress.py`、`GET /dashboard/brief-compress-eval`、页面「简报压缩」）；技能草稿 LLM 增强（`AI_MEMORY_SKILL_DRAFT_LLM*`，失败回退原文草稿）。所有配置在「系统设置 → 应用配置 → 运行时开关」对应分组修改，保存后热生效。待生成用例见 `docs/testing/2026-12-21-pending-*.md`；查询改写启用前仍需在 NAS 上用真实题面跑一次 `scripts/eval-rewrite.py` 并记入评测记录。
+
 ## 约束
 
 - 新增能力默认关闭，或只在后台 / 低置信场景触发。
@@ -84,11 +86,10 @@
 
 这些项可以做，但不进本轮：
 
-1. **查询改写**：仅在 `no_relevant_match`、低分或缺口场景触发；默认关闭；失败回退原查询；改写前先脱敏。HyDE 和 multi-query 会叠加嵌入和二次检索，要单独量延迟和弃答误召回。
-2. **技能草稿增强**：LLM 根据 workflow 记忆写更完整的草稿，仍只写 `data/skill-drafts/`，带来源记忆 id，不自动发布。
-3. **`memory_brief` 压缩**：仅在超出 token 预算时可选启用；结果可缓存；失败回退规则裁剪；核心槽不丢；默认路径保持现在的确定性和便宜读取。
-4. **多模态文档**：现网还没配 parser 档案和 `doc_dir`。Markdown 增量同步已经可用。以后按格式逐类接入 PDF、Word、HTML、代码和 OCR；`source=document` 仍不蒸馏，文档块不走版本链；单文件失败不影响其他文件。
-5. **本地小模型**：做成可选 OpenAI 兼容 provider，后台任务可配比例和回退。检索微调只在独立集合和独立评测里做，不替换现网嵌入。
+1. **多模态文档**：现网还没配 parser 档案和 `doc_dir`。Markdown 增量同步已经可用。以后按格式逐类接入 PDF、Word、HTML、代码和 OCR；`source=document` 仍不蒸馏，文档块不走版本链；单文件失败不影响其他文件。
+2. **本地小模型**：做成可选 OpenAI 兼容 provider，后台任务可配比例和回退。若候选模型只有一二百 MB 级别，优先继续走进程内 `onnxruntime` / 现有本地模型路径，不引入 llama.cpp 或 Ollama；检索微调只在独立集合和独立评测里做，不替换现网嵌入。
+
+已完成并保留在历史记录里的：查询改写、技能草稿增强、`memory_brief` 压缩（见上方已落地说明和 [usage.md](../guides/usage.md)）。
 
 ## 本轮不做
 

@@ -45,7 +45,7 @@ Codex / Claude Code / 其他 MCP 客户端
 
 ## 快速开始
 
-需要 Python 3.14、`uv`、一个 Qdrant 实例、OpenAI 兼容 LLM 与 embedding 端点；用默认脱敏档 `both` / `model` / `reject` 时还要本地 AstrLink Guard int8 模型目录（`model_int8.onnx`、`tokenizer.json`、`labels.json`）。分词和 BM25 在扩展 `ai_memory_retrieval` 里，文档切块在 `ai_memory_document` 里，旧密钥库的 SM3 / SM4 在 `ai_memory_gm` 里。容器镜像构建时会编进这三个扩展。裸机要自备 Rust 工具链并编进虚拟环境，否则导入 `app.retrieval`、`app.document_parser` 或 `app.gm_cipher` 会失败。
+需要 Python 3.14、`uv`、一个 Qdrant 实例、OpenAI 兼容 LLM 与 embedding 端点；用默认脱敏档 `both` / `model` / `reject` 时还要本地 AstrLink Guard int8 模型目录（`model_int8.onnx`、`tokenizer.json`、`labels.json`）。工具链版本固定在 `.mise.toml`（Python 3.14.10 / uv 0.10.6 / Node 26.15.0 / npm 11.21.3 / Rust 1.100.1），可用 `mise install` 对齐；可选本地 ONNX 重排和注入检测模型说明见 [docs/operations/operations.md](docs/operations/operations.md)。分词和 BM25 在扩展 `ai_memory_retrieval` 里，文档切块在 `ai_memory_document` 里，旧密钥库的 SM3 / SM4 在 `ai_memory_gm` 里。容器镜像构建时会编进这三个扩展。裸机要自备 Rust 工具链并编进虚拟环境，否则导入 `app.retrieval`、`app.document_parser` 或 `app.gm_cipher` 会失败。
 
 **容器**（带本地 Qdrant，零密钥起服务，配置在页面填；见 [docs/guides/docker.md](docs/guides/docker.md)）：
 
@@ -100,7 +100,7 @@ memory_brief（开场）
 侧边栏四组共 10 个入口：
 
 - **运行监控**：全局概览、请求记录（按日期 / 工具 / 结果筛选，分页看失败原因）。
-- **记忆与检索**：记忆管理（列表 / 核心记忆三槽 / 记忆健康）、审核（待审队列 / 可合并（含 AI 预审）/ 已归档 / 技能草稿）、检索与图谱（智能检索 / 知识图谱 / 演化时间线）、智能诊断（答案评测 / 缺口聚类 / 冲突建议）。
+- **记忆与检索**：记忆管理（列表 / 核心记忆三槽 / 记忆健康）、审核（待审队列 / 可合并（含 AI 预审）/ 已归档 / 技能草稿）、检索与图谱（智能检索 / 知识图谱 / 演化时间线）、智能诊断（答案评测 / 缺口聚类 / 冲突建议 / 注入标记 / 重排评测 / 注入评测 / 改写评测 / 简报压缩）。
 - **历史与维护**：数据维护（备份与恢复 / 项目维护的迁移和清空 / 保留策略）。
 - **服务配置**：模型与存储（模型、向量、Graphiti、对象存储、缓存、队列）、文档解析（配置 / 记录）、系统设置（加密、字典、定时任务、应用配置）。
 

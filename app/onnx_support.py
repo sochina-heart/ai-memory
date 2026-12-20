@@ -140,6 +140,7 @@ class BoundedRunner:
             "total_ms": 0.0,
             "last_ms": 0.0,
             "max_ms": 0.0,
+            "last_outcome": "",
         }
 
     def _record_stats(self, outcome: str, elapsed_ms: float) -> None:
@@ -149,6 +150,7 @@ class BoundedRunner:
             self._stats["total_ms"] += elapsed_ms
             self._stats["last_ms"] = elapsed_ms
             self._stats["max_ms"] = max(float(self._stats["max_ms"]), elapsed_ms)
+            self._stats["last_outcome"] = outcome
 
     def stats(self) -> dict[str, Any]:
         with self._stats_lock:

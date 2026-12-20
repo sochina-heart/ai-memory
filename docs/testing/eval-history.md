@@ -13,6 +13,8 @@
 
 原始题面与逐题报告 `docs/testing/eval-recall-*.json` 由生产记忆生成，含内部项目和数据，只留本地、不进公开仓库；本表只保留汇总数字。
 
+查询改写消融用 `scripts/eval-rewrite.py`（报告落 `data/rewrite/`，对照 baseline 与 `rewrite` / `hyde` / `multi`）；简报压缩质量评测用 `scripts/eval-brief-compress.py`（报告落 `data/brief-compress/`）。在把实际结果补进本表之前，查询改写和简报压缩都保持默认关闭。
+
 | 日期 | 题数 | recall@5 | top1 | 弃答集空结果 | 检索 p99 | 集合条数 | 备注 |
 |---|---|---|---|---|---|---|---|
 | 2026-12-12 | 200 + 30 | 0.790 | 0.205 | 0/30 | 1795.9ms | 1605 | 题面 `eval-recall-2026-12-12.json`，报告 `eval-recall-2026-12-12-report.json`。`git=10894df`，`text-embedding-v4` + `deepseek-v4.1-flash`。弃答只测检索层有没有返回结果，不是模型弃答率；检索层从不弃答，30 题全部返回满 5 条。19 条题面仍带 10 字以上的原文片段 |

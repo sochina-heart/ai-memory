@@ -38,9 +38,11 @@ def _brief(file_name: str, body: dict[str, Any]) -> dict[str, Any]:
     return {"file": file_name, "meta": meta, "summary": summary}
 
 
-def _history(kind: str) -> list[dict[str, Any]]:
-    folder = directory(kind)
-    prefix = _KINDS[kind]["prefix"]
+def read_archive(
+    folder: Path, prefix: str, *, history_limit: int = _HISTORY_LIMIT
+) -> dict[str, Any]:
+    """Latest full report plus summary rows of older reports in `folder`."""
+    latest = _read(folder / "latest.json")
     try:
         files = sorted(
             (
@@ -52,13 +54,18 @@ def _history(kind: str) -> list[dict[str, Any]]:
             reverse=True,
         )
     except OSError:
-        return []
+        files = []
     rows: list[dict[str, Any]] = []
-    for path in files[:_HISTORY_LIMIT]:
+    for path in files[:history_limit]:
         body = _read(path)
         if body is not None:
             rows.append(_brief(path.name, body))
-    return rows
+    return {
+        "directory": str(folder),
+        "has_report": latest is not None,
+        "latest": latest or {},
+        "history": rows,
+    }
 
 
 def _status(kind: str) -> dict[str, Any]:
@@ -75,14 +82,10 @@ def snapshot(kind: str) -> dict[str, Any]:
     if kind not in _KINDS:
         return {"ok": False, "error": "kind must be rerank or injection"}
     folder = directory(kind)
-    latest = _read(folder / "latest.json")
-    history = _history(kind)
+    archive = read_archive(folder, _KINDS[kind]["prefix"])
     return {
         "ok": True,
         "kind": kind,
         "status": _status(kind),
-        "directory": str(folder),
-        "has_report": latest is not None,
-        "latest": latest or {},
-        "history": history,
+        **archive,
     }

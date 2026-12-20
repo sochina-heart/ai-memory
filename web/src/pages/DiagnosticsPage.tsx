@@ -3,21 +3,26 @@ import {
   decideConflict,
   errorText,
   isAbort,
+  loadBriefCompressEval,
   loadConflictReview,
   loadEvalAnswer,
   loadGapClusters,
   loadInjections,
   loadOnnxEval,
+  loadRewriteEval,
   sendInjectionReview,
   startConflictReview,
   startEvalAnswer,
   startGapClusters,
+  startRewriteEval,
+  type BriefCompressEvalView,
   type ConflictReviewView,
   type ConflictSuggestion,
   type EvalAnswerView,
   type GapClusterView,
   type InjectionView,
   type OnnxEvalView,
+  type RewriteEvalView,
 } from '../api.ts'
 import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
@@ -35,6 +40,8 @@ const VIEWS = [
   { value: 'injections', label: '注入标记' },
   { value: 'rerank-eval', label: '重排评测' },
   { value: 'injection-eval', label: '注入评测' },
+  { value: 'rewrite-eval', label: '改写评测' },
+  { value: 'brief-compress', label: '简报压缩' },
 ] as const
 
 const VALUES = VIEWS.map((item) => item.value)
@@ -970,6 +977,288 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
   )
 }
 
+const REWRITE_MODE_LABEL: Record<string, string> = {
+  rewrite: '改写',
+  hyde: 'HyDE',
+  multi: '多查询',
+}
+
+function RewriteEvalPanel() {
+  const { token } = useSession()
+  const [view, setView] = useState<RewriteEvalView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [busy, setBusy] = useState(false)
+
+  const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
+  usePoll(view?.running, refresh)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    loadRewriteEval(token, controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setView(next)
+        setError(null)
+        setLoading(false)
+      })
+      .catch((reason: unknown) => {
+        if (isAbort(reason) || controller.signal.aborted) return
+        setError(errorText(reason))
+        setLoading(false)
+      })
+    return () => controller.abort()
+  }, [token, reloadKey])
+
+  async function run() {
+    setBusy(true)
+    try {
+      const next = await startRewriteEval(token)
+      setView(next)
+      setError(null)
+      setNotice(next.text ?? '查询改写评测已开始')
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (error) return <Banner tone="bad" text={error} />
+  if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有查询改写评测。'}</p>
+
+  const baseline = view.summary.baseline
+  const modes = view.summary.modes ?? {}
+  const modeNames = Object.keys(modes)
+  return (
+    <>
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
+      <div className="page-actions">
+        <Button variant="primary" disabled={busy || view.running} onClick={run}>
+          {view.running ? '评测中…' : '运行改写评测'}
+        </Button>
+      </div>
+      <section className="stats" aria-label="查询改写评测摘要">
+        <article>
+          <span>题数</span>
+          <strong>{countOf(view.summary.queries)}</strong>
+        </article>
+        <article>
+          <span>基线 recall@5 / top1</span>
+          <strong>
+            {pctOf(baseline?.recall_at_5)} / {pctOf(baseline?.top1)}
+          </strong>
+        </article>
+        <article>
+          <span>定时任务</span>
+          <strong>{view.enabled ? '已开' : '关闭'}</strong>
+        </article>
+        <article>
+          <span>每轮题数</span>
+          <strong>{view.limit}</strong>
+        </article>
+        <article>
+          <span>策略</span>
+          <strong>{view.modes.join(', ') || '—'}</strong>
+        </article>
+      </section>
+      <p className="muted-hint">
+        运行时间 {textOf(view.meta.ran_at) || '—'} · 报告 {view.directory}/latest.json · 离线评测强制关闭产品改写，避免双重改写。
+      </p>
+      <Card title="消融结果">
+        {modeNames.length === 0 ? (
+          <p className="muted-hint">还没有报告。点击「运行改写评测」或运行 scripts/eval-rewrite.py。</p>
+        ) : (
+          <div className="table-wrap-new">
+            <table className="table-new">
+              <thead>
+                <tr>
+                  <th>策略</th>
+                  <th>recall@5</th>
+                  <th>Δ recall</th>
+                  <th>top1</th>
+                  <th>Δ top1</th>
+                  <th>p50 / p95</th>
+                  <th>弃答误返回</th>
+                  <th>回退</th>
+                </tr>
+              </thead>
+              <tbody>
+                {modeNames.map((name) => {
+                  const row = modes[name]
+                  return (
+                    <tr key={name}>
+                      <td>{REWRITE_MODE_LABEL[name] ?? name}</td>
+                      <td>{pctOf(row.recall_at_5)}</td>
+                      <td>{row.recall_delta >= 0 ? '+' : ''}{row.recall_delta.toFixed(3)}</td>
+                      <td>{pctOf(row.top1)}</td>
+                      <td>{row.top1_delta >= 0 ? '+' : ''}{row.top1_delta.toFixed(3)}</td>
+                      <td>{row.latency_p50_ms} / {row.latency_p95_ms}ms</td>
+                      <td>{row.abstain_returned}/{row.abstain_queries}</td>
+                      <td>{row.rewrite_fallbacks}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+      {view.results.length > 0 ? (
+        <Card title="逐题结果">
+          <div className="table-wrap-new">
+            <table className="table-new">
+              <thead>
+                <tr>
+                  <th>来源 id</th>
+                  <th>问题</th>
+                  <th>基线排名</th>
+                  {modeNames.map((name) => (
+                    <th key={name}>{REWRITE_MODE_LABEL[name] ?? name}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {view.results.slice(0, 200).map((row, index) => (
+                  <tr key={`${row.id}-${index}`}>
+                    <td><code>{row.id}</code></td>
+                    <td>{row.question}</td>
+                    <td>{row.baseline_rank || '—'}</td>
+                    {modeNames.map((name) => (
+                      <td key={name}>{row.modes[name]?.rank || '—'}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : null}
+      {view.reports.length > 0 ? (
+        <Card title="历次报告">
+          <ul className="config-list">
+            {view.reports.map((item) => (
+              <li key={item.file}>
+                <code>{item.file}</code> · {textOf(item.meta.ran_at) || '—'}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
+    </>
+  )
+}
+
+function BriefCompressPanel() {
+  const { token } = useSession()
+  const [view, setView] = useState<BriefCompressEvalView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [reloadKey, setReloadKey] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    loadBriefCompressEval(token, controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setView(next)
+        setError(null)
+        setLoading(false)
+      })
+      .catch((reason: unknown) => {
+        if (isAbort(reason) || controller.signal.aborted) return
+        setError(errorText(reason))
+        setLoading(false)
+      })
+    return () => controller.abort()
+  }, [token, reloadKey])
+
+  if (error) return <Banner tone="bad" text={error} />
+  if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有简报压缩评测。'}</p>
+
+  const summary = view.summary
+  return (
+    <>
+      <div className="page-actions">
+        <Button
+          variant="primary"
+          className="refresh"
+          disabled={loading}
+          onClick={() => setReloadKey((value) => value + 1)}
+        >
+          {loading ? '读取中' : '刷新'}
+        </Button>
+      </div>
+      <section className="stats" aria-label="简报压缩评测摘要">
+        <article>
+          <span>压缩开关</span>
+          <strong>{view.enabled ? '已开' : '关闭'}</strong>
+        </article>
+        <article>
+          <span>条目</span>
+          <strong>{countOf(summary.items)}</strong>
+        </article>
+        <article>
+          <span>已压缩</span>
+          <strong>{countOf(summary.compressed_items)}</strong>
+        </article>
+        <article>
+          <span>字数比</span>
+          <strong>{typeof summary.compression_ratio === 'number' ? summary.compression_ratio : '—'}</strong>
+        </article>
+        <article>
+          <span>关键标识保留</span>
+          <strong>{pctOf(summary.key_retention)}</strong>
+        </article>
+        <article>
+          <span>核心槽未变</span>
+          <strong>{summary.core_unchanged === true ? '是' : '否'}</strong>
+        </article>
+      </section>
+      <p className="muted-hint">
+        运行时间 {textOf(view.meta.ran_at) || '—'} · 模型 {textOf(view.meta.llm_model) || '—'} · 字数{' '}
+        {countOf(summary.total_before_chars)} → {countOf(summary.total_after_chars)} · 耗时{' '}
+        {countOf(summary.elapsed_ms)}ms · 回退 {summary.fallback === true ? '是' : '否'} · 报告在{' '}
+        {view.directory}/latest.json
+      </p>
+      <Card title="逐条压缩结果">
+        {view.items.length === 0 ? (
+          <p className="muted-hint">还没有报告。在服务器上运行 scripts/eval-brief-compress.py。</p>
+        ) : (
+          <div className="table-wrap-new">
+            <table className="table-new">
+              <thead>
+                <tr>
+                  <th>来源 id</th>
+                  <th>字数变化</th>
+                  <th>比例</th>
+                  <th>关键标识</th>
+                  <th>压缩后</th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.items.map((item) => (
+                  <tr key={item.id}>
+                    <td><code>{item.id}</code></td>
+                    <td>{item.before_chars} → {item.after_chars}</td>
+                    <td>{item.ratio}</td>
+                    <td>{item.key_tokens_kept_count}/{item.key_tokens_total}</td>
+                    <td>{item.after}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </>
+  )
+}
+
 export function DiagnosticsPage() {
   const { params, setQuery } = useRoute()
   const tab = readEnum(params, 'tab', VALUES, 'answer')
@@ -987,6 +1276,8 @@ export function DiagnosticsPage() {
       {tab === 'injections' ? <InjectionPanel /> : null}
       {tab === 'rerank-eval' ? <OnnxEvalPanel kind="rerank" /> : null}
       {tab === 'injection-eval' ? <OnnxEvalPanel kind="injection" /> : null}
+      {tab === 'rewrite-eval' ? <RewriteEvalPanel /> : null}
+      {tab === 'brief-compress' ? <BriefCompressPanel /> : null}
     </div>
   )
 }

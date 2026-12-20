@@ -46,6 +46,10 @@ _abstain_window: deque[int] = deque(maxlen=_WINDOW)
 _onnx_requests: dict[tuple[str, str, tuple[tuple[str, str], ...]], int] = {}
 _onnx_duration: dict[tuple[str, tuple[tuple[str, str], ...]], list[float]] = {}
 _onnx_flagged: dict[tuple[str, str], int] = {}
+_brief_requests: dict[str, int] = {}
+_brief_duration = [0.0, 0.0]
+_brief_cache: dict[str, int] = {"hit": 0, "miss": 0}
+_brief_items = 0
 
 _alerter: _Alerter | None = None
 
@@ -378,6 +382,28 @@ def record_onnx_flagged(stage: str, risk: str) -> None:
         _onnx_flagged[key] = _onnx_flagged.get(key, 0) + 1
 
 
+def record_brief_compress(outcome: str, elapsed_ms: float) -> None:
+    """Count one brief compression call and its latency."""
+    key = str(outcome)[:32]
+    seconds = max(0.0, float(elapsed_ms)) / 1000.0
+    with _lock:
+        _brief_requests[key] = _brief_requests.get(key, 0) + 1
+        _brief_duration[0] += seconds
+        _brief_duration[1] += 1
+
+
+def record_brief_compress_cache(hit: bool) -> None:
+    key = "hit" if hit else "miss"
+    with _lock:
+        _brief_cache[key] = _brief_cache.get(key, 0) + 1
+
+
+def record_brief_compressed_items(count: int) -> None:
+    global _brief_items
+    with _lock:
+        _brief_items += max(0, int(count))
+
+
 def collect_gauges() -> dict[str, float]:
     """Queue depths and breaker flags. A missing number is omitted, not zero."""
     gauges: dict[str, float] = {}
@@ -447,6 +473,10 @@ def render() -> str:
         onnx_requests = dict(_onnx_requests)
         onnx_duration = {key: list(value) for key, value in _onnx_duration.items()}
         onnx_flagged = dict(_onnx_flagged)
+        brief_requests = dict(_brief_requests)
+        brief_duration = list(_brief_duration)
+        brief_cache = dict(_brief_cache)
+        brief_items = _brief_items
     lines = [
         "# HELP ai_memory_search_duration_seconds memory_search latency.",
         "# TYPE ai_memory_search_duration_seconds histogram",
@@ -534,4 +564,39 @@ def render() -> str:
                 _labels([("stage", stage), ("risk", risk)]),
             ).rstrip("\n")
         )
+    lines.append(
+        "# HELP ai_memory_brief_compress_requests_total Brief compression calls by outcome."
+    )
+    lines.append("# TYPE ai_memory_brief_compress_requests_total counter")
+    for outcome, count in sorted(brief_requests.items()):
+        lines.append(
+            _line(
+                "ai_memory_brief_compress_requests_total",
+                count,
+                _labels([("outcome", outcome)]),
+            ).rstrip("\n")
+        )
+    lines.append("# HELP ai_memory_brief_compress_duration_seconds Brief compression latency.")
+    lines.append("# TYPE ai_memory_brief_compress_duration_seconds summary")
+    lines.append(
+        _line("ai_memory_brief_compress_duration_seconds_sum", brief_duration[0]).rstrip("\n")
+    )
+    lines.append(
+        _line("ai_memory_brief_compress_duration_seconds_count", brief_duration[1]).rstrip("\n")
+    )
+    lines.append("# HELP ai_memory_brief_compress_cache_total Brief compression cache lookups.")
+    lines.append("# TYPE ai_memory_brief_compress_cache_total counter")
+    for result, count in sorted(brief_cache.items()):
+        lines.append(
+            _line(
+                "ai_memory_brief_compress_cache_total",
+                count,
+                _labels([("result", result)]),
+            ).rstrip("\n")
+        )
+    lines.append("# HELP ai_memory_brief_compressed_items_total Brief items actually shortened.")
+    lines.append("# TYPE ai_memory_brief_compressed_items_total counter")
+    lines.append(
+        _line("ai_memory_brief_compressed_items_total", brief_items).rstrip("\n")
+    )
     return "\n".join(lines) + "\n"

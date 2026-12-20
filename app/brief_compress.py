@@ -69,12 +69,17 @@ def _cache_get(key: str) -> dict[str, str] | None:
     now = time.monotonic()
     with _LOCK:
         found = _CACHE.get(key)
-        if found is None:
-            return None
-        if now - found[0] > ttl:
+        hit = found is not None and now - found[0] <= ttl
+        if found is not None and not hit:
             _CACHE.pop(key, None)
-            return None
-        return dict(found[1])
+        cached = dict(found[1]) if hit and found is not None else None
+    try:
+        from app import metrics
+
+        metrics.record_brief_compress_cache(hit)
+    except Exception:
+        logger.debug("brief compress cache metric failed", exc_info=True)
+    return cached
 
 
 def _cache_put(key: str, values: Mapping[str, str]) -> None:
@@ -162,13 +167,25 @@ def apply(body: dict[str, Any], budget: int) -> dict[str, Any]:
     summaries = _cache_get(key)
     if summaries is None:
         timeout = int(getattr(rt, "BRIEF_COMPRESS_TIMEOUT_MS", 3000))
+        started = time.perf_counter()
         summaries = _RUNNER.run(lambda: _ask(valid), timeout_ms=timeout)
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        outcome = str(_RUNNER.stats().get("last_outcome") or "error")
         if not isinstance(summaries, dict) or not summaries:
+            if outcome == "ok":
+                outcome = "fallback"
             logger.warning("brief compression unavailable; falling back to rule cut")
+        try:
+            from app import metrics
+
+            metrics.record_brief_compress(outcome, elapsed_ms)
+        except Exception:
+            logger.debug("brief compress metric failed", exc_info=True)
+        if not isinstance(summaries, dict) or not summaries:
             return body
         _cache_put(key, summaries)
     allowed = {str(item.get("id")) for item in valid}
-    changed = False
+    changed = 0
     copied: list[dict[str, Any]] = []
     for item in memories:
         if not isinstance(item, dict):
@@ -182,10 +199,16 @@ def apply(body: dict[str, Any], budget: int) -> dict[str, Any]:
             entry["memory"] = summary
             entry["compressed"] = True
             entry["compressed_from_chars"] = len(original)
-            changed = True
+            changed += 1
         copied.append(entry)
     if not changed:
         return body
+    try:
+        from app import metrics
+
+        metrics.record_brief_compressed_items(changed)
+    except Exception:
+        logger.debug("brief compress items metric failed", exc_info=True)
     presented = dict(body)
     presented["memories"] = copied
     presented["compressed"] = True

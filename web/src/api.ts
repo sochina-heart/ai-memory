@@ -1401,3 +1401,106 @@ export function loadOnnxEval(
   const path = kind === 'rerank' ? '/dashboard/rerank-eval' : '/dashboard/injection-eval'
   return expectOk(send(path, { token, signal, timeoutMs: 20_000 }))
 }
+
+export type RewriteModeSummary = {
+  queries: number
+  recall_at_5: number
+  recall_delta: number
+  top1: number
+  top1_delta: number
+  misses: number
+  latency_p50_ms: number
+  latency_p95_ms: number
+  rewrite_fallbacks: number
+  abstain_queries: number
+  abstain_returned: number
+}
+
+export type RewriteEvalResult = {
+  id: string
+  question: string
+  project: string | null
+  ok: boolean
+  baseline_rank: number
+  baseline_ms: number
+  modes: Record<string, { ids: string[]; rank: number; ms: number; rewrite_applied: boolean }>
+}
+
+export type RewriteEvalView = {
+  ok: boolean
+  running: boolean
+  error: string
+  report: string
+  meta: Record<string, unknown>
+  summary: {
+    queries?: number
+    baseline?: RewriteModeSummary
+    modes?: Record<string, RewriteModeSummary>
+  }
+  results: RewriteEvalResult[]
+  enabled: boolean
+  interval: number
+  limit: number
+  modes: string[]
+  directory: string
+  has_report: boolean
+  reports: OnnxEvalHistoryItem[]
+  history: ScheduleRun[]
+  last: ScheduleRun | null
+  text?: string
+  restart_required?: boolean
+  apply_error?: string
+}
+
+export function loadRewriteEval(token: string, signal?: AbortSignal): Promise<RewriteEvalView> {
+  return expectOk(send('/dashboard/rewrite-eval', { token, signal, timeoutMs: 20_000 }))
+}
+
+export function startRewriteEval(token: string): Promise<RewriteEvalView> {
+  return expectOk(
+    send('/dashboard/rewrite-eval', {
+      method: 'POST',
+      body: { action: 'run' },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export type BriefCompressEvalItem = {
+  id: string
+  category: string | null
+  before_chars: number
+  after_chars: number
+  ratio: number
+  key_tokens: string[]
+  key_tokens_kept: string[]
+  key_tokens_total: number
+  key_tokens_kept_count: number
+  key_retention: number
+  compressed: boolean
+  before: string
+  after: string
+}
+
+export type BriefCompressEvalView = {
+  ok: boolean
+  enabled: boolean
+  timeout_ms: number
+  cache_ttl: number
+  has_report: boolean
+  meta: Record<string, unknown>
+  summary: Record<string, unknown>
+  items: BriefCompressEvalItem[]
+  reports: OnnxEvalHistoryItem[]
+  directory: string
+}
+
+export function loadBriefCompressEval(
+  token: string,
+  signal?: AbortSignal,
+): Promise<BriefCompressEvalView> {
+  return expectOk(
+    send('/dashboard/brief-compress-eval', { token, signal, timeoutMs: 20_000 }),
+  )
+}

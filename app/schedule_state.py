@@ -42,6 +42,7 @@ JOBS: tuple[tuple[str, str, str], ...] = (
     ("eval_recall", "召回测评", "测评"),
     ("eval_feedback", "负反馈回归", "测评"),
     ("eval_answer", "答案级评测", "测评"),
+    ("rewrite_eval", "查询改写评测", "测评"),
     ("gap_cluster", "检索缺口聚类", "测评"),
     ("conflict_review", "冲突与失效建议", "审核"),
 )
