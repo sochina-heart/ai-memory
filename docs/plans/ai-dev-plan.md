@@ -8,9 +8,9 @@
 
 现网基线（2026-12-19）：集合 `ai-memory-v5` 约 2700 条；hybrid 热检索约 288 ms；冷查询 `embed_ms` 中位约 617 ms；召回 `recall@5 0.950`、`top1 0.635`。`memory_search` 不调对话模型。
 
-## 已落地（2026-12-20，未部署）
+## 已落地并部署（2026-12-20）
 
-本轮 1–3 的产品代码已落地，默认关闭：仪表盘新增「智能诊断」（`/diagnostics`），含答案级评测、检索缺口聚类、冲突与失效建议三页；接口为 `GET/POST /dashboard/eval-answer`、`/dashboard/gap-clusters`、`/dashboard/conflict-review`，人工决定走 `POST /dashboard/conflict-review/decide`；定时任务页新增同名三项。报告只写 `data/eval-answer/`、`data/gap-clusters/`、`data/conflicts/`，不改召回标尺、不改默认检索链路，`supersede` / `stale` 只有人工确认才标失效侧。用例见 `tests/test_eval_answer.py`、`tests/test_gap_clusters.py`、`tests/test_conflict_review.py`。
+本轮 1–3 的产品代码已落地并部署（默认关闭）：仪表盘新增「智能诊断」（`/diagnostics`），含答案级评测、检索缺口聚类、冲突与失效建议三页；接口为 `GET/POST /dashboard/eval-answer`、`/dashboard/gap-clusters`、`/dashboard/conflict-review`，人工决定走 `POST /dashboard/conflict-review/decide`；定时任务页新增同名三项。报告只写 `data/eval-answer/`、`data/gap-clusters/`、`data/conflicts/`，不改召回标尺、不改默认检索链路，`supersede` / `stale` 只有人工确认才标失效侧。用例见 `tests/test_eval_answer.py`、`tests/test_gap_clusters.py`、`tests/test_conflict_review.py`。
 
 ## 约束
 

@@ -70,7 +70,7 @@ Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选�
 
 运行时开关（脱敏策略、审核队列、检索调参、定时任务、请求与日志等）可在页面「服务配置」修改，多数保存即生效；脱敏策略、备份间隔和跨域来源仍需重启。召回测评在「定时任务 → 召回测评」，默认关。定时开关、间隔和造题条数在「定时任务 → 召回测评」。打开后按间隔重跑 `data/eval-questions.json`，不重新造题；造题走 `scripts/eval-recall.py`，或 `POST /dashboard/eval-recall` 的 `generate`；用模型页勾选的「测评造题」，没勾就用默认语言模型。每次成功的造题和跑分另存题面 / 报告到 `data/questions/<编号>.json`、`data/reports/<编号>.json`，`GET /dashboard/eval-recall/questions` 和 `/runs` 可查历次归档，失败不归档。同一套题的历次分数可从 `/dashboard/eval-recall/runs` 读取。`memory_feedback` 的 `wrong` 若带上检索问句，问句经凭证检查后写入 `eval_feedback_case`，最多留 200 条；冻结题面不动。跑分成功或「负反馈回归」定时/立即执行后另写 `data/eval-feedback-report.json`，接口只给条数和分数。召回测评结果接口：`GET /dashboard/eval-recall` 返回最近 `report`、`history`、`feedback` 与 `running`/`phase`，`GET /dashboard/eval-recall/runs` 返回历次归档跑分摘要，`GET /dashboard/eval-recall/questions` 返回题面归档元数据，`POST /dashboard/eval-recall` 支持 `{"action":"run"}` / `generate` / `save`；逐题明细与题面正文不通过接口返回。`AI_MEMORY_BACKUP_AT` / `AI_MEMORY_BACKUP_INTERVAL` 改动后页面会提示需要重启备份线程。字段分组与校验以配置页为准。
 
-周期性任务的间隔在配置值之外再叠加按优先级固定的错峰秒数（`app/schedule_plan.py`）：优先级高的任务先排，页面 `cadence` 标「错峰 +N 分钟」，`next_at`、到期判断和维护 tick 共用同一偏移，避免多个每日/每小时任务在同一时刻启动；日终总结和每日备份仍按固定钟点，不受错峰影响。
+周期性任务的间隔在配置值之外再叠加按优先级固定的错峰秒数（`app/schedule_plan.py`）：优先级高的任务先排，页面 `cadence` 标「错峰 +N 分钟」，`next_at`、到期判断和维护 tick 共用同一偏移，避免多个每日/每小时任务在同一时刻启动；同一分钟仍冲突时，`/dashboard/schedules` 按优先级将低优先级任务顺延 1 分钟显示，日终总结和每日备份的固定钟点优先保留，不受错峰影响。
 
 「系统设置 → 定时任务」的「调整」弹窗分为设置与执行记录两页：设置页能改开关和参数，执行记录页按编号倒序列出该任务的历次运行。每次跑完（定时或手动，成功或失败）只写一份 `data/<任务英文名>/<自增编号>.json`，内容为 `{id, job, label, at, ok, text, stats}`；每个任务保留最新 2000 份，不再重复写 SQLite 的 `schedule_run`。`GET /dashboard/schedules/logs?key=<任务>&limit=100` 和 `GET /dashboard/schedules/log?key=<任务>&id=<编号>` 供页面读取。
 

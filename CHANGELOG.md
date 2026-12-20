@@ -2,6 +2,8 @@
 
 ## 未发布 — 2026-12-20
 
+- 修复答案级评测执行记录里的「未命中」统计：按 `queries - retrieved` 计算并写入 `stats.retrieval_misses`。
+- 定时任务按优先级错峰：新增 `app/schedule_plan.py`，间隔类任务在配置间隔外叠加固定错峰；定时任务页 `next_at` 按优先级做分钟级去重，`cadence` 标「错峰 +N 分钟」，到期判断、维护 tick 与页面共用同一偏移；日终总结和每日备份仍按固定钟点。
 - 审核页「可合并」新增「AI 预审」：调用当前对话模型对存量近重候选逐对给出合并 / 忽略 / 需人工建议和理由，只写 `data/dedupe/` 报告与页面展示；核心槽和受保护记忆不会被建议失效，仍需人工确认，不自动合并、不物理删除。
 - `POST /dashboard/dedupe-candidates` 新增 `action=pre_review` 后台启动预审；`GET` 返回 `pre_review` 快照、运行历史和定时状态。
 - 新增定时任务「近重 AI 预审」：默认关闭，可在定时任务页修改开关与间隔（`AI_MEMORY_DEDUPE_REVIEW_INTERVAL`），无待审候选时不调用模型；审核页「预审记录」和定时任务页可查看最近运行日志。
