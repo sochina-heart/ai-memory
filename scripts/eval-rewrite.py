@@ -15,6 +15,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from app import ai_memory_runtime as rt  # noqa: E402
 from app import query_rewrite, rewrite_eval  # noqa: E402
 
 
@@ -35,6 +36,11 @@ def main(argv: list[str] | None = None) -> int:
     ]
     if not modes:
         print("没有有效策略，可选 rewrite,hyde,multi", file=sys.stderr)
+        return 1
+    try:
+        rt.load_secret_guard()
+    except Exception as exc:  # noqa: BLE001 - report screening setup failure clearly
+        print(f"脱敏模型加载失败：{exc}", file=sys.stderr)
         return 1
     result = rewrite_eval.run(
         args.questions,

@@ -136,7 +136,9 @@ def _ask(items: Sequence[Mapping[str, Any]]) -> dict[str, str]:
         remaining -= len(line)
     if not lines:
         return {}
-    raw = rt._llm_summary(_PROMPT.format(lines="\n".join(lines)), system=_SYSTEM)
+    raw = rt._llm_summary(
+        _PROMPT.format(lines="\n".join(lines)), system=_SYSTEM, task="brief_compress"
+    )
     if not isinstance(raw, str) or not raw.strip():
         return {}
     return _parse_summaries(raw)

@@ -307,7 +307,7 @@ def _commit_summary(day: date, batches: list[dict[str, Any]]) -> dict[str, Any]:
     for batch in batches:
         prompt = summary_lib.build_prompt(day, str(batch["label"]), batch["items"])
         try:
-            raw = rt._llm_summary(prompt)
+            raw = rt._llm_summary(prompt, task="summary")
         except Exception:
             rt.logger.exception("summary generation failed for scope %s", batch["user_id"])
             skipped.append({"scope": str(batch["label"]), "reason": "llm_failed"})
@@ -882,6 +882,7 @@ def _distill_group(user_id: str, episode_ids: Sequence[str]) -> dict[str, int]:
     raw = rt._llm_summary(
         consolidate_lib.build_prompt(label, episode_texts, [fact.text for fact in facts]),
         consolidate_lib.SYSTEM_PROMPT,
+        task="distill",
     )
     planned = consolidate_lib.plan(
         facts,
@@ -1202,6 +1203,7 @@ def _write_topic_card(user_id: str, category: str) -> str:
         raw = rt._llm_summary(
             consolidate_lib.build_topic_prompt(label, wanted, [row[1] for row in rows]),
             consolidate_lib.TOPIC_PROMPT,
+            task="topic_card",
         )
     except Exception:
         rt.logger.exception("topic card model failed")
@@ -1460,6 +1462,7 @@ def _absorb_transcript(
         raw = rt._llm_summary(
             consolidate_lib.build_absorb_prompt(label, text),
             consolidate_lib.ABSORB_PROMPT,
+            task="absorb",
         )
     except Exception as exc:  # noqa: BLE001 —— 模型侧失败不能让会话收尾报错
         rt.logger.exception("absorb llm failed")
@@ -1603,6 +1606,7 @@ def _relink_batch(
         raw = rt._llm_summary(
             consolidate_lib.build_link_prompt(scope_label, [text for _memory_id, text in kept]),
             consolidate_lib.LINK_PROMPT,
+            task="relink",
         )
     except Exception:
         rt.logger.exception("relink model failed")
@@ -2880,6 +2884,7 @@ def _evolve_group(user_id: str, fact_ids: Sequence[str]) -> dict[str, int]:
     raw = rt._llm_summary(
         consolidate_lib.build_evolve_prompt(label, fact_texts),
         consolidate_lib.EVOLVE_PROMPT,
+        task="evolve",
     )
     planned = consolidate_lib.plan_evolution(
         facts,
@@ -4408,6 +4413,7 @@ def memory_health() -> dict[str, Any]:
             and rt.QDRANT_CLIENT is not None,
             "rrf_k": rt.HYBRID_RRF_K,
             "onnx": onnx_status.health_payload(),
+            "small_llm": _small_llm_status(),
             "dedupe_enabled": rt.DEDUPE_ENABLED,
             "auth_required": bool(rt.ACCESS_TOKEN),
             "daily_summary": rt.DAILY_SUMMARY,
@@ -4465,6 +4471,16 @@ def memory_health() -> dict[str, Any]:
         return rt._finish(result, started, "memory_health")
     except Exception:
         return rt._internal_error(started, "memory_health")
+
+
+def _small_llm_status() -> dict[str, Any]:
+    try:
+        from app import small_llm
+
+        return small_llm.status()
+    except Exception:
+        rt.logger.warning("small llm status read failed", exc_info=True)
+        return {"enabled": False, "error": "status_unavailable"}
 
 
 def _mcp_transport_security() -> Any:
@@ -4795,6 +4811,7 @@ def _reload_models() -> str | None:
 
 _LIVE_GROUPS = {
     "llm": "models",
+    "small_llm": "small_llm",
     "embedding": "models",
     "cache": "cache",
     "redis": "cache",
@@ -4906,6 +4923,12 @@ _RUNTIME_HOT = frozenset(
         "AI_MEMORY_SKILL_DRAFT_TIMEOUT_MS",
         "AI_MEMORY_SKILL_DRAFT_MIN",
         "AI_MEMORY_SKILL_DRAFT_DIR",
+        "AI_MEMORY_SMALL_LLM",
+        "AI_MEMORY_SMALL_LLM_RATIO",
+        "AI_MEMORY_SMALL_LLM_TASKS",
+        "AI_MEMORY_SMALL_LLM_TIMEOUT_MS",
+        "AI_MEMORY_SMALL_LLM_FALLBACK",
+        "AI_MEMORY_SMALL_LLM_MAX_TOKENS",
         "AI_MEMORY_REWRITE_EVAL",
         "AI_MEMORY_REWRITE_EVAL_INTERVAL",
         "AI_MEMORY_REWRITE_EVAL_LIMIT",
@@ -4921,6 +4944,14 @@ _LIVE_ENV_KEYS = {
         "AI_MEMORY_EMBED_BASE_URL",
         "AI_MEMORY_EMBED_MODEL",
         "AI_MEMORY_EMBED_DIMS",
+    ),
+    "small_llm": (
+        "AI_MEMORY_SMALL_LLM_PROVIDER",
+        "AI_MEMORY_SMALL_LLM_MODEL",
+        "AI_MEMORY_SMALL_LLM_BASE_URL",
+        "AI_MEMORY_SMALL_LLM_DIR",
+        "AI_MEMORY_SMALL_LLM_CHAT_FORMAT",
+        "AI_MEMORY_SMALL_LLM_API_KEY",
     ),
     "cache": ("AI_MEMORY_EMBED_CACHE_BACKEND", "AI_MEMORY_REDIS_URL", "AI_MEMORY_GARNET_URL"),
     "queue": (
@@ -5108,6 +5139,13 @@ def apply_live_config(kind: str) -> tuple[bool, str | None]:
             ).start()
         return (not cold_changed), None
     after = {key: os.getenv(key, "") for key in keys}
+    if group == "small_llm":
+        if after != before:
+            rt.reload_operator_switches()
+            from app import small_llm
+
+            small_llm.reset_provider()
+        return True, None
     if after == before:
         return True, None
     if group == "models":

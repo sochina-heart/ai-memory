@@ -115,7 +115,7 @@ def _ask_llm(query: str, mode: str, count: int) -> str:
         prompt = _MULTI_PROMPT.format(query=query, count=count)
     else:
         prompt = _REWRITE_PROMPT.format(query=query)
-    return rt._llm_summary(prompt, system=_SYSTEM)
+    return rt._llm_summary(prompt, system=_SYSTEM, task="query_rewrite")
 
 
 def rewrite_queries(

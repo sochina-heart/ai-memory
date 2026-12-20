@@ -277,6 +277,45 @@ def parse_rewrite_eval_modes(raw: str | None) -> tuple[str, ...]:
     return tuple(found)
 
 
+SMALL_LLM_TASK_NAMES = (
+    "summary",
+    "distill",
+    "evolve",
+    "topic_card",
+    "absorb",
+    "relink",
+    "reflect",
+    "query_rewrite",
+    "brief_compress",
+    "skill_draft",
+)
+_SMALL_LLM_DEFAULT_TASKS = (
+    "summary",
+    "distill",
+    "evolve",
+    "topic_card",
+    "absorb",
+    "relink",
+    "reflect",
+)
+
+
+def parse_small_llm_tasks(raw: str | None) -> tuple[str, ...]:
+    text = (raw or "").strip()
+    if not text:
+        return _SMALL_LLM_DEFAULT_TASKS
+    allowed = set(SMALL_LLM_TASK_NAMES)
+    found: list[str] = []
+    for item in text.split(","):
+        value = item.strip().lower()
+        if value in allowed and value not in found:
+            found.append(value)
+    if not found:
+        logger.warning("AI_MEMORY_SMALL_LLM_TASKS=%r is invalid; using defaults", raw)
+        return _SMALL_LLM_DEFAULT_TASKS
+    return tuple(found)
+
+
 def reload_operator_switches() -> None:
     """Re-read the runtime-profile switches that the settings page can change.
 
@@ -306,6 +345,10 @@ def reload_operator_switches() -> None:
     global BRIEF_COMPRESS, BRIEF_COMPRESS_TIMEOUT_MS, BRIEF_COMPRESS_CACHE_TTL
     global SKILL_DRAFT_LLM, SKILL_DRAFT_TIMEOUT_MS, SKILL_DRAFT_MIN, SKILL_DRAFT_DIR
     global REWRITE_EVAL, REWRITE_EVAL_INTERVAL, REWRITE_EVAL_LIMIT, REWRITE_EVAL_MODES
+    global SMALL_LLM, SMALL_LLM_RATIO, SMALL_LLM_TASKS, SMALL_LLM_TIMEOUT_MS
+    global SMALL_LLM_FALLBACK, SMALL_LLM_MAX_TOKENS
+    global SMALL_LLM_PROVIDER, SMALL_LLM_MODEL, SMALL_LLM_BASE_URL, SMALL_LLM_API_KEY
+    global SMALL_LLM_DIR, SMALL_LLM_CHAT_FORMAT
     global DEDUPE_SCAN, DEDUPE_SCAN_INTERVAL, DEDUPE_AUTO_MERGE
     global DEDUPE_REVIEW, DEDUPE_REVIEW_INTERVAL
     global LOG_LEVEL, WRITE_LOCK_TIMEOUT, WRITE_LOCK_WARN_S
@@ -454,6 +497,24 @@ def reload_operator_switches() -> None:
     REWRITE_EVAL_MODES = parse_rewrite_eval_modes(
         os.getenv("AI_MEMORY_REWRITE_EVAL_MODES")
     )
+    SMALL_LLM = _env_bool("AI_MEMORY_SMALL_LLM", False)
+    SMALL_LLM_RATIO = _clamp01(_env_float("AI_MEMORY_SMALL_LLM_RATIO", 0.25))
+    SMALL_LLM_TASKS = parse_small_llm_tasks(os.getenv("AI_MEMORY_SMALL_LLM_TASKS"))
+    SMALL_LLM_TIMEOUT_MS = _bounded_switch(
+        "AI_MEMORY_SMALL_LLM_TIMEOUT_MS", 30000, 100, 120000
+    )
+    SMALL_LLM_FALLBACK = _env_bool("AI_MEMORY_SMALL_LLM_FALLBACK", True)
+    SMALL_LLM_MAX_TOKENS = _bounded_switch(
+        "AI_MEMORY_SMALL_LLM_MAX_TOKENS", 512, 32, 4096
+    )
+    small_provider = _env("AI_MEMORY_SMALL_LLM_PROVIDER", "openai").strip().lower()
+    SMALL_LLM_PROVIDER = small_provider if small_provider in {"openai", "onnx"} else "openai"
+    SMALL_LLM_MODEL = _env("AI_MEMORY_SMALL_LLM_MODEL", "")
+    SMALL_LLM_BASE_URL = _env("AI_MEMORY_SMALL_LLM_BASE_URL", "").rstrip("/")
+    SMALL_LLM_API_KEY = _env("AI_MEMORY_SMALL_LLM_API_KEY", "")
+    SMALL_LLM_DIR = _env("AI_MEMORY_SMALL_LLM_DIR", "")
+    chat_format = _env("AI_MEMORY_SMALL_LLM_CHAT_FORMAT", "auto").strip().lower()
+    SMALL_LLM_CHAT_FORMAT = chat_format if chat_format in {"auto", "chatml", "plain"} else "auto"
     # On by default. The pass writes a report and candidate rows. Auto-merge
     # stays off unless the page turns it on, and then only contains pairs.
     DEDUPE_SCAN = _env_bool("AI_MEMORY_DEDUPE_SCAN", True)
@@ -906,6 +967,20 @@ REWRITE_EVAL_INTERVAL = _bounded_switch(
 )
 REWRITE_EVAL_LIMIT = _bounded_switch("AI_MEMORY_REWRITE_EVAL_LIMIT", 30, 1, 200)
 REWRITE_EVAL_MODES = parse_rewrite_eval_modes(os.getenv("AI_MEMORY_REWRITE_EVAL_MODES"))
+SMALL_LLM = _env_bool("AI_MEMORY_SMALL_LLM", False)
+SMALL_LLM_RATIO = _clamp01(_env_float("AI_MEMORY_SMALL_LLM_RATIO", 0.25))
+SMALL_LLM_TASKS = parse_small_llm_tasks(os.getenv("AI_MEMORY_SMALL_LLM_TASKS"))
+SMALL_LLM_TIMEOUT_MS = _bounded_switch("AI_MEMORY_SMALL_LLM_TIMEOUT_MS", 30000, 100, 120000)
+SMALL_LLM_FALLBACK = _env_bool("AI_MEMORY_SMALL_LLM_FALLBACK", True)
+SMALL_LLM_MAX_TOKENS = _bounded_switch("AI_MEMORY_SMALL_LLM_MAX_TOKENS", 512, 32, 4096)
+_small_provider = _env("AI_MEMORY_SMALL_LLM_PROVIDER", "openai").strip().lower()
+SMALL_LLM_PROVIDER = _small_provider if _small_provider in {"openai", "onnx"} else "openai"
+SMALL_LLM_MODEL = _env("AI_MEMORY_SMALL_LLM_MODEL", "")
+SMALL_LLM_BASE_URL = _env("AI_MEMORY_SMALL_LLM_BASE_URL", "").rstrip("/")
+SMALL_LLM_API_KEY = _env("AI_MEMORY_SMALL_LLM_API_KEY", "")
+SMALL_LLM_DIR = _env("AI_MEMORY_SMALL_LLM_DIR", "")
+_small_chat = _env("AI_MEMORY_SMALL_LLM_CHAT_FORMAT", "auto").strip().lower()
+SMALL_LLM_CHAT_FORMAT = _small_chat if _small_chat in {"auto", "chatml", "plain"} else "auto"
 DEDUPE_SCAN = _env_bool("AI_MEMORY_DEDUPE_SCAN", True)
 DEDUPE_SCAN_INTERVAL = _bounded_switch("AI_MEMORY_DEDUPE_SCAN_INTERVAL", 86400, 3600, 31622400)
 DEDUPE_AUTO_MERGE = _env_bool("AI_MEMORY_DEDUPE_AUTO_MERGE", False)
@@ -1948,13 +2023,18 @@ def _reinforce(items: Sequence[dict[str, Any]]) -> None:
         item["last_accessed_at"] = now
 
 
-def _llm_summary(prompt: str, system: str | None = None) -> str:
-    raw = memory.llm.generate_response(
-        messages=[
-            {"role": "system", "content": system or summary_lib.SYSTEM_PROMPT},
-            {"role": "user", "content": prompt},
-        ]
-    )
+def _llm_summary(prompt: str, system: str | None = None, *, task: str = "") -> str:
+    messages = [
+        {"role": "system", "content": system or summary_lib.SYSTEM_PROMPT},
+        {"role": "user", "content": prompt},
+    ]
+    if task:
+        from app import small_llm
+
+        routed = small_llm.maybe_generate(messages, task=task)
+        if routed is not None:
+            return routed
+    raw = memory.llm.generate_response(messages=messages)
     if isinstance(raw, str):
         return raw
     if isinstance(raw, dict):

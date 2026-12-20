@@ -424,6 +424,7 @@ def memory_reflect(
         eval_raw = rt._llm_summary(
             reflexion_lib.build_eval_prompt(trajectory=path, outcome=result_text, success=success),
             reflexion_lib.EVALUATOR_PROMPT,
+            task="reflect",
         )
         eval_screen = rt.screen_secret(eval_raw, "memory_reflect")
         if eval_screen.action == "reject":
@@ -458,6 +459,7 @@ def memory_reflect(
                 cited=allowed,
             ),
             reflexion_lib.REFLECT_PROMPT,
+            task="reflect",
         )
         reflect_screen = rt.screen_secret(reflect_raw, "memory_reflect")
         if reflect_screen.action == "reject":

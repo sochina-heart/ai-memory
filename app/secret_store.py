@@ -96,6 +96,44 @@ KINDS: dict[str, KindSpec] = {
         ),
         (_field("api_key", "密钥", "AI_MEMORY_API_KEY"),),
     ),
+    "small_llm": KindSpec(
+        "small_llm",
+        "本地小模型",
+        True,
+        False,
+        (
+            FieldSpec(
+                "provider",
+                "提供方",
+                "AI_MEMORY_SMALL_LLM_PROVIDER",
+                choices=("openai", "onnx"),
+                optional=True,
+            ),
+            FieldSpec(
+                "model", "模型", "AI_MEMORY_SMALL_LLM_MODEL", optional=True
+            ),
+            FieldSpec(
+                "base_url",
+                "接口地址",
+                "AI_MEMORY_SMALL_LLM_BASE_URL",
+                optional=True,
+            ),
+            FieldSpec(
+                "model_dir",
+                "ONNX 模型目录",
+                "AI_MEMORY_SMALL_LLM_DIR",
+                optional=True,
+            ),
+            FieldSpec(
+                "chat_format",
+                "聊天格式",
+                "AI_MEMORY_SMALL_LLM_CHAT_FORMAT",
+                choices=("auto", "chatml", "plain"),
+                optional=True,
+            ),
+        ),
+        (FieldSpec("api_key", "密钥", "AI_MEMORY_SMALL_LLM_API_KEY", optional=True),),
+    ),
     "embedding": KindSpec(
         "embedding",
         "嵌入",
@@ -1056,6 +1094,59 @@ KINDS: dict[str, KindSpec] = {
                 "AI_MEMORY_SKILL_DRAFT_DIR",
                 optional=True,
                 group="技能草稿",
+            ),
+            FieldSpec(
+                "small_llm",
+                "本地小模型路由（默认关闭）",
+                "AI_MEMORY_SMALL_LLM",
+                input="bool",
+                optional=True,
+                group="本地小模型",
+            ),
+            FieldSpec(
+                "small_llm_ratio",
+                "小模型分流比例（0-1，默认 0.25）",
+                "AI_MEMORY_SMALL_LLM_RATIO",
+                input="float",
+                low=0.0,
+                high=1.0,
+                optional=True,
+                group="本地小模型",
+            ),
+            FieldSpec(
+                "small_llm_tasks",
+                "小模型任务（逗号分隔）",
+                "AI_MEMORY_SMALL_LLM_TASKS",
+                optional=True,
+                group="本地小模型",
+            ),
+            FieldSpec(
+                "small_llm_timeout_ms",
+                "小模型超时毫秒（默认 30000）",
+                "AI_MEMORY_SMALL_LLM_TIMEOUT_MS",
+                input="int",
+                low=100,
+                high=120000,
+                optional=True,
+                group="本地小模型",
+            ),
+            FieldSpec(
+                "small_llm_fallback",
+                "小模型失败回退主模型",
+                "AI_MEMORY_SMALL_LLM_FALLBACK",
+                input="bool",
+                optional=True,
+                group="本地小模型",
+            ),
+            FieldSpec(
+                "small_llm_max_tokens",
+                "小模型最大输出 token（默认 512）",
+                "AI_MEMORY_SMALL_LLM_MAX_TOKENS",
+                input="int",
+                low=32,
+                high=4096,
+                optional=True,
+                group="本地小模型",
             ),
             FieldSpec(
                 "activity",
@@ -3050,6 +3141,8 @@ def _secret_required(kind: str, field: str, public: Mapping[str, Any]) -> bool:
     if kind == "access" and field == "previous_token":
         return False
     if kind in {"alert", "audit"} and field == "webhook_secret":
+        return False
+    if kind == "small_llm" and field == "api_key":
         return False
     if kind == "neo4j" and field == "password":
         return bool(str(public.get("uri") or "").strip())

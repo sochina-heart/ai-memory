@@ -26,6 +26,10 @@ multi-tenant SaaS.
 - **Credential redaction**: regex + a local ONNX model replace secrets with `[REDACTED:<kind>]`;
   the client keeps the real value location in `secret_ref`, and missing pointers are marked
   explicitly. The redaction level can only be set on the server.
+- **Optional local small model**: add a local model profile in settings (`provider=onnx` decodes
+  100-200 MB int8 ONNX causal models in-process, or `provider=openai` points at a local
+  OpenAI-compatible server). Background tasks opt in by task name and ratio with fallback to the
+  primary model; disabled by default and the embedding model is never replaced.
 - **Review and continuous consolidation**: `staging` stays out of retrieval by default; the review
   page can accept or reject entries, and pending items are archived after a timeout. The merge
   candidates page handles stock near-duplicates and offers AI pre-review: the current chat model

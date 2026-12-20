@@ -52,7 +52,7 @@ def _llm_body(memory_id: str, text: str) -> str | None:
     timeout = int(getattr(rt, "SKILL_DRAFT_TIMEOUT_MS", 5000))
     raw = _RUNNER.run(
         lambda: rt._llm_summary(
-            _PROMPT.format(text=text[:3000]), system=_SYSTEM
+            _PROMPT.format(text=text[:3000]), system=_SYSTEM, task="skill_draft"
         ),
         timeout_ms=timeout,
     )

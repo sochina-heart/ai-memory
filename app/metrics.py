@@ -50,6 +50,8 @@ _brief_requests: dict[str, int] = {}
 _brief_duration = [0.0, 0.0]
 _brief_cache: dict[str, int] = {"hit": 0, "miss": 0}
 _brief_items = 0
+_small_llm_requests: dict[tuple[str, str], int] = {}
+_small_llm_fallbacks: dict[str, int] = {}
 
 _alerter: _Alerter | None = None
 
@@ -404,6 +406,18 @@ def record_brief_compressed_items(count: int) -> None:
         _brief_items += max(0, int(count))
 
 
+def record_small_llm(task: str, outcome: str) -> None:
+    key = (str(task)[:32], str(outcome)[:32])
+    with _lock:
+        _small_llm_requests[key] = _small_llm_requests.get(key, 0) + 1
+
+
+def record_small_llm_fallback(task: str) -> None:
+    key = str(task)[:32]
+    with _lock:
+        _small_llm_fallbacks[key] = _small_llm_fallbacks.get(key, 0) + 1
+
+
 def collect_gauges() -> dict[str, float]:
     """Queue depths and breaker flags. A missing number is omitted, not zero."""
     gauges: dict[str, float] = {}
@@ -477,6 +491,8 @@ def render() -> str:
         brief_duration = list(_brief_duration)
         brief_cache = dict(_brief_cache)
         brief_items = _brief_items
+        small_llm_requests = dict(_small_llm_requests)
+        small_llm_fallbacks = dict(_small_llm_fallbacks)
     lines = [
         "# HELP ai_memory_search_duration_seconds memory_search latency.",
         "# TYPE ai_memory_search_duration_seconds histogram",
@@ -599,4 +615,24 @@ def render() -> str:
     lines.append(
         _line("ai_memory_brief_compressed_items_total", brief_items).rstrip("\n")
     )
+    lines.append("# HELP ai_memory_small_llm_requests_total Local small-model attempts.")
+    lines.append("# TYPE ai_memory_small_llm_requests_total counter")
+    for (task, outcome), count in sorted(small_llm_requests.items()):
+        lines.append(
+            _line(
+                "ai_memory_small_llm_requests_total",
+                count,
+                _labels([("task", task), ("outcome", outcome)]),
+            ).rstrip("\n")
+        )
+    lines.append("# HELP ai_memory_small_llm_fallbacks_total Small-model calls that fell back.")
+    lines.append("# TYPE ai_memory_small_llm_fallbacks_total counter")
+    for task, count in sorted(small_llm_fallbacks.items()):
+        lines.append(
+            _line(
+                "ai_memory_small_llm_fallbacks_total",
+                count,
+                _labels([("task", task)]),
+            ).rstrip("\n")
+        )
     return "\n".join(lines) + "\n"

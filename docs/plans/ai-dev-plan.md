@@ -87,9 +87,8 @@
 这些项可以做，但不进本轮：
 
 1. **多模态文档**：现网还没配 parser 档案和 `doc_dir`。Markdown 增量同步已经可用。以后按格式逐类接入 PDF、Word、HTML、代码和 OCR；`source=document` 仍不蒸馏，文档块不走版本链；单文件失败不影响其他文件。
-2. **本地小模型**：做成可选 OpenAI 兼容 provider，后台任务可配比例和回退。若候选模型只有一二百 MB 级别，优先继续走进程内 `onnxruntime` / 现有本地模型路径，不引入 llama.cpp 或 Ollama；检索微调只在独立集合和独立评测里做，不替换现网嵌入。
 
-已完成并保留在历史记录里的：查询改写、技能草稿增强、`memory_brief` 压缩（见上方已落地说明和 [usage.md](../guides/usage.md)）。
+已完成并保留在历史记录里的：查询改写、技能草稿增强、`memory_brief` 压缩、本地小模型 provider（见上方已落地说明和 [usage.md](../guides/usage.md)）。本地小模型已支持 `provider=onnx` 的进程内解码（100–200MB 级 int8 模型无需 llama.cpp/Ollama）和 `provider=openai` 的本地 OpenAI 兼容端点，后台任务按比例分流并支持失败回退。
 
 ## 本轮不做
 
