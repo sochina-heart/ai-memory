@@ -3,14 +3,12 @@ import { readEnum, useRoute } from '../route.tsx'
 import { ConfigPage } from './ConfigPage.tsx'
 import { CryptoPage } from './CryptoPage.tsx'
 import { DictionaryPage } from './DictionaryPage.tsx'
-import { EvalRecallPage } from './EvalRecallPage.tsx'
 import { SchedulesPage } from './SchedulesPage.tsx'
 
 const TABS = [
   { value: 'crypto', label: '加密设置' },
   { value: 'dicts', label: '字典管理' },
   { value: 'schedules', label: '定时任务' },
-  { value: 'eval', label: '召回测评' },
   { value: 'app', label: '应用配置' },
 ] as const
 
@@ -34,7 +32,6 @@ export function SystemSettingsPage() {
       {tab === 'crypto' ? <CryptoPage /> : null}
       {tab === 'dicts' ? <DictionaryPage /> : null}
       {tab === 'schedules' ? <SchedulesPage /> : null}
-      {tab === 'eval' ? <EvalRecallPage /> : null}
       {tab === 'app' ? <ConfigPage /> : null}
     </>
   )

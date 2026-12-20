@@ -2,15 +2,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   errorText,
   isAbort,
+  loadScheduleLog,
+  loadScheduleLogs,
   loadSchedules,
   runSchedule,
   saveSchedule,
   type ConfigField,
   type ScheduleJob,
-  type ScheduleRun,
+  type ScheduleLogRecord,
   type SchedulesView,
 } from "../api.ts";
 import { Banner, FlashBanner } from "../components/Banner.tsx";
+import { HoverText } from "../components/HoverText.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Modal } from "../components/ui/Modal.tsx";
 import { Tag } from "../components/ui/Tag.tsx";
@@ -90,17 +93,66 @@ function Switch({
   );
 }
 
-function History({ runs }: { runs: ScheduleRun[] }) {
-  if (runs.length === 0) return <p className="empty">还没有运行记录。</p>;
+function LogTable({
+  rows,
+  selected,
+  onSelect,
+}: {
+  rows: ScheduleLogRecord[];
+  selected: number | null;
+  onSelect: (id: number) => void;
+}) {
   return (
-    <ul className="schedule-history">
-      {runs.map((run) => (
-        <li key={`${run.at}-${run.text}`}>
-          <span className="schedule-history-time">{stampText(run.at)}</span>
-          <span className={run.ok ? "" : "schedule-failed"}>{run.text}</span>
-        </li>
-      ))}
-    </ul>
+    <div className="table-wrap-new">
+      <table className="eval-record-table schedule-log-table">
+        <colgroup>
+          <col className="id" />
+          <col className="time" />
+          <col className="state" />
+          <col className="text" />
+          <col className="path" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>编号</th>
+            <th>时间</th>
+            <th>结果</th>
+            <th>说明</th>
+            <th>文件</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr
+              key={row.id}
+              className={`schedule-log-row${row.id === selected ? " is-selected" : ""}`}
+              tabIndex={0}
+              aria-selected={row.id === selected}
+              onClick={() => onSelect(row.id)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                onSelect(row.id);
+              }}
+            >
+              <td>{row.id}</td>
+              <td>{stampText(row.at)}</td>
+              <td>
+                <Tag tone={row.ok ? "success" : "danger"}>
+                  {row.ok ? "成功" : "失败"}
+                </Tag>
+              </td>
+              <td className="clip">
+                <HoverText text={row.text}>{row.text}</HoverText>
+              </td>
+              <td className="mono clip">
+                <HoverText text={row.path ?? ""}>{row.path ?? "—"}</HoverText>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -110,85 +162,214 @@ function JobModal({
   onClose,
   onSave,
   onRun,
+  onToggle,
 }: {
   job: ScheduleJob;
   busy: boolean;
   onClose: () => void;
   onSave: (values: Record<string, string>) => Promise<boolean>;
-  onRun: () => void;
+  onRun: () => Promise<void>;
+  onToggle: (next: boolean) => void;
 }) {
+  const { token } = useSession();
   const [draft, setDraft] = useState<Record<string, string>>(() =>
     valuesOf(job),
   );
+  const [tab, setTab] = useState<"settings" | "logs">("settings");
+  const [logs, setLogs] = useState<ScheduleLogRecord[]>([]);
+  const [logsError, setLogsError] = useState<string | null>(null);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [detail, setDetail] = useState<ScheduleLogRecord | null>(null);
 
   function patch(name: string, value: string) {
     setDraft((current) => ({ ...current, [name]: value }));
   }
 
+  const refreshLogs = useCallback(() => {
+    setLoadingLogs(true);
+    setLogsError(null);
+    loadScheduleLogs(job.key, token)
+      .then((payload) => setLogs(payload.records))
+      .catch((reason: unknown) => setLogsError(errorText(reason)))
+      .finally(() => setLoadingLogs(false));
+  }, [job.key, token]);
+
+  function openLogs() {
+    setTab("logs");
+    setSelected(null);
+    setDetail(null);
+    refreshLogs();
+  }
+
+  function openDetail(id: number) {
+    setSelected(id);
+    setDetail(null);
+    loadScheduleLog(job.key, id, token)
+      .then((payload) => setDetail(payload.record))
+      .catch((reason: unknown) => setLogsError(errorText(reason)));
+  }
+
+  const viewingLogs = tab === "logs";
+
   return (
     <Modal
-      title={job.label}
+      title={viewingLogs ? `${job.label} · 执行记录` : job.label}
       wide
       closeDisabled={busy}
       onClose={onClose}
       footer={
-        <>
-          <Button onClick={onRun} disabled={busy || Boolean(job.running)}>
-            {job.running ? "扫描中…" : "立即运行"}
-          </Button>
-          <Button onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button
-            variant="primary"
-            type="submit"
-            form="schedule-form"
-            disabled={busy}
-          >
-            {busy ? "保存中…" : "保存"}
-          </Button>
-        </>
+        viewingLogs ? (
+          <>
+            <Button
+              onClick={() => void onRun().then(refreshLogs)}
+              disabled={busy || Boolean(job.running) || loadingLogs}
+            >
+              {job.running ? "运行中…" : "立即运行"}
+            </Button>
+            <Button onClick={refreshLogs} disabled={loadingLogs}>
+              {loadingLogs ? "读取中…" : "刷新"}
+            </Button>
+            <Button onClick={() => setTab("settings")} disabled={busy}>
+              返回
+            </Button>
+            <Button variant="primary" onClick={onClose}>
+              关闭
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={() => void onRun()} disabled={busy || Boolean(job.running)}>
+              {job.running ? "扫描中…" : "立即运行"}
+            </Button>
+            <Button onClick={openLogs} disabled={busy}>
+              执行记录
+            </Button>
+            <Button onClick={onClose} disabled={busy}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              form="schedule-form"
+              disabled={busy}
+            >
+              {busy ? "保存中…" : "保存"}
+            </Button>
+          </>
+        )
       }
     >
-      <form
-        id="schedule-form"
-        className="model-form-body model-form-body--two-col"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void onSave(draft).then((ok) => {
-            if (ok) onClose();
-          });
-        }}
-      >
-        {job.fields.map((field: ConfigField) => (
-          <label key={field.name}>
-            {field.label}
-            {field.optional ? "（可留空）" : ""}
-            <input
-              inputMode={
-                field.input === "float"
-                  ? "decimal"
-                  : field.input === "int"
-                    ? "numeric"
-                    : undefined
-              }
-              value={draft[field.name] ?? ""}
-              disabled={busy}
-              placeholder={field.name.endsWith("_at") ? "HH:MM" : undefined}
-              onChange={(event) => patch(field.name, event.target.value)}
-            />
-            {field.low !== undefined || field.high !== undefined ? (
-              <span className="muted-hint">
-                范围 {field.low ?? "—"} 到 {field.high ?? "—"}
-              </span>
-            ) : null}
-          </label>
-        ))}
-        <div className="span-2">
-          <span className="form-field-label">最近三次</span>
-          <History runs={job.history} />
+      {viewingLogs ? (
+        <div className="dialog-body">
+          <p className="muted-hint">
+            每次运行写一份 data/{job.key}/&lt;编号&gt;.json，编号从 1
+            开始自增；点一行可看完整内容。这里只列最新的 100 份。
+          </p>
+          {logsError ? <Banner tone="bad" text={logsError} /> : null}
+          {loadingLogs && logs.length === 0 ? (
+            <p className="empty">正在读取…</p>
+          ) : logs.length === 0 ? (
+            <p className="empty">还没有运行记录。</p>
+          ) : (
+            <LogTable rows={logs} selected={selected} onSelect={openDetail} />
+          )}
+          {detail ? (
+            <div className="schedule-log-detail">
+              <header>
+                <h3>{detail.path ?? `data/${job.key}/${detail.id}.json`}</h3>
+                <span className="muted-hint">
+                  {stampText(detail.at)} · {detail.text}
+                </span>
+              </header>
+              <pre>{JSON.stringify(detail, null, 2)}</pre>
+            </div>
+          ) : selected !== null ? (
+            <p className="muted-hint">正在读取第 {selected} 条…</p>
+          ) : null}
         </div>
-      </form>
+      ) : (
+        <form
+          id="schedule-form"
+          className="model-form-body model-form-body--two-col"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void onSave(draft).then((ok) => {
+              if (ok) onClose();
+            });
+          }}
+        >
+          <div className="span-2 schedule-switch-row">
+            <span className="form-field-label">定时开关</span>
+            {job.switch ? (
+              <div className="schedule-switch">
+                <Switch
+                  checked={job.enabled}
+                  disabled={busy}
+                  onChange={onToggle}
+                />
+                <Tag tone={job.enabled ? "success" : "info"}>
+                  {job.enabled ? "开启" : "关闭"}
+                </Tag>
+              </div>
+            ) : (
+              <Tag>常驻</Tag>
+            )}
+          </div>
+          {job.fields.map((field: ConfigField) =>
+            field.input === "bool" ? (
+              <div key={field.name} className="form-field-row">
+                <span className="form-field-label">{field.label}</span>
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    checked={draft[field.name] === "true"}
+                    disabled={busy}
+                    onChange={(event) =>
+                      patch(
+                        field.name,
+                        event.target.checked ? "true" : "false",
+                      )
+                    }
+                  />
+                  <span className="switch-track" aria-hidden="true">
+                    <span className="switch-thumb" />
+                  </span>
+                </label>
+              </div>
+            ) : (
+              <label key={field.name}>
+                {field.label}
+                {field.optional ? "（可留空）" : ""}
+                <input
+                  inputMode={
+                    field.input === "float"
+                      ? "decimal"
+                      : field.input === "int"
+                        ? "numeric"
+                        : undefined
+                  }
+                  value={draft[field.name] ?? ""}
+                  disabled={busy}
+                  placeholder={
+                    field.input === "time"
+                      ? "HH:MM"
+                      : field.name.endsWith("_at")
+                        ? "HH:MM"
+                        : undefined
+                  }
+                  onChange={(event) => patch(field.name, event.target.value)}
+                />
+                {field.low !== undefined || field.high !== undefined ? (
+                  <span className="muted-hint">
+                    范围 {field.low ?? "—"} 到 {field.high ?? "—"}
+                  </span>
+                ) : null}
+              </label>
+            ),
+          )}
+        </form>
+      )}
     </Modal>
   );
 }
@@ -323,14 +504,13 @@ export function SchedulesPage() {
                 <th>状态</th>
                 <th>节奏</th>
                 <th>下次</th>
-                <th>最近一次</th>
                 <th style={{ textAlign: "right" }}>操作</th>
               </tr>
             </thead>
             <tbody>
               {!view ? (
                 <tr>
-                  <td colSpan={6} className="empty">
+                  <td colSpan={5} className="empty">
                     正在读取…
                   </td>
                 </tr>
@@ -342,48 +522,33 @@ export function SchedulesPage() {
                       <span className="muted-hint"> {item.key}</span>
                     </td>
                     <td>
-                      {item.switch ? (
-                        <div className="schedule-switch">
-                          <Switch
-                            checked={item.enabled}
-                            disabled={busy}
-                            onChange={(next) =>
-                              void onToggle(
-                                item.key,
-                                item.switch as string,
-                                next,
-                              )
-                            }
-                          />
-                          <Tag tone={item.enabled ? "success" : "info"}>
-                            {item.enabled ? "开启" : "关闭"}
-                          </Tag>
-                        </div>
-                      ) : (
-                        <Tag>常驻</Tag>
-                      )}
+                      <div className="schedule-switch">
+                        {item.switch ? (
+                          <>
+                            <Switch
+                              checked={item.enabled}
+                              disabled={busy}
+                              onChange={(next) =>
+                                void onToggle(
+                                  item.key,
+                                  item.switch as string,
+                                  next,
+                                )
+                              }
+                            />
+                            <Tag tone={item.enabled ? "success" : "info"}>
+                              {item.enabled ? "开启" : "关闭"}
+                            </Tag>
+                          </>
+                        ) : (
+                          <Tag>常驻</Tag>
+                        )}
+                        {item.running ? <Tag tone="warning">扫描中</Tag> : null}
+                      </div>
                     </td>
                     <td>{item.cadence}</td>
                     <td className="muted-cell">
                       {item.next_at ? nextText(item.next_at) : "—"}
-                    </td>
-                    <td>
-                      {item.running ? (
-                        <span className="muted-cell">正在扫描</span>
-                      ) : item.last ? (
-                        <>
-                          <span className="muted-cell">
-                            {stampText(item.last.at)}
-                          </span>{" "}
-                          <span
-                            className={item.last.ok ? "" : "schedule-failed"}
-                          >
-                            {item.last.text}
-                          </span>
-                        </>
-                      ) : (
-                        <span className="muted-cell">还没有记录</span>
-                      )}
                     </td>
                     <td style={{ textAlign: "right" }}>
                       <div className="row-actions">
@@ -410,7 +575,10 @@ export function SchedulesPage() {
           busy={busy}
           onClose={() => setEditing(null)}
           onSave={(values) => onSave(job.key, values)}
-          onRun={() => void onRun(job.key)}
+          onRun={() => onRun(job.key)}
+          onToggle={(next) =>
+            void onToggle(job.key, job.switch as string, next)
+          }
         />
       ) : null}
     </div>

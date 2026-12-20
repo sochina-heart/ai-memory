@@ -2,7 +2,7 @@
 
 协议在 `tests/eval_longmem.py`，重跑脚本是 `scripts/eval-recall.py`。本文件只记已经跑完的结果。上面那张 LongMemEval 表还没有填过一行。下面的自造题表才是现用标尺。
 
-正式环境 `wrong` / `useful` 的 scope 计数在 `GET /dashboard/feedback`，不写进这张表。负反馈回归题（`eval_feedback_case`）的单独打分写在 `data/eval-feedback-report.json`，用 `GET /dashboard/eval-feedback` 或召回测评页的「负反馈回归」查看，也不写进这张表。
+正式环境 `wrong` / `useful` 的 scope 计数在 `GET /dashboard/feedback`，不写进这张表。负反馈回归题（`eval_feedback_case`）的单独打分写在 `data/eval-feedback-report.json`，用 `GET /dashboard/eval-feedback` 查看，也不写进这张表。
 
 | 日期 | 协议 | recall@5 | top1 | 弃答率 | 注入 token | 检索 p99 | 备注 |
 |---|---|---|---|---|---|---|---|

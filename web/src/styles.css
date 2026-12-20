@@ -2052,6 +2052,16 @@ th {
   white-space: pre-wrap;
 }
 
+/* .clip 的三行截断只适合块元素；用在 td 上会把 display 改成 box，
+   单元格被挤出表格布局，后面的列会掉到下一行。 */
+td.clip {
+  display: table-cell;
+  max-width: none;
+  -webkit-line-clamp: unset;
+  -webkit-box-orient: initial;
+  white-space: normal;
+}
+
 tr.failed td:first-child {
   box-shadow: inset 3px 0 0 var(--bad);
 }
@@ -4281,6 +4291,67 @@ label.switch .switch-state {
   color: var(--bad);
 }
 
+/* 调整弹窗: 开关行、最近一次与执行日志 */
+.schedule-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.schedule-log-table col.id { width: 8%; }
+.schedule-log-table col.time { width: 15%; }
+.schedule-log-table col.state { width: 10%; }
+.schedule-log-table col.text { width: 39%; }
+.schedule-log-table col.path { width: 28%; }
+
+.schedule-log-row {
+  cursor: pointer;
+}
+
+.schedule-log-row:hover td {
+  background: var(--surface-3);
+}
+
+.schedule-log-row.is-selected td {
+  background: var(--accent-soft);
+}
+
+.schedule-log-detail {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.schedule-log-detail header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.schedule-log-detail h3 {
+  margin: 0;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-log-detail pre {
+  margin: 8px 0 0;
+  padding: 12px;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 /* 配置弹窗: 分组标题, 跨两列, 首段不带分隔线 */
 .model-form-body > .form-group-title {
   grid-column: 1 / -1;
@@ -4939,11 +5010,7 @@ p.empty {
   .maintenance-table td:nth-child(4) { display: none; }
 }
 
-/* 计划任务：1 任务 / 2 状态 / 3 节奏 / 4 下次 / 5 最近一次 / 6 操作 */
-@container (max-width: 1180px) {
-  .schedules-table th:nth-child(5),
-  .schedules-table td:nth-child(5) { display: none; }
-}
+/* 计划任务：1 任务 / 2 状态 / 3 节奏 / 4 下次 / 5 操作 */
 @container (max-width: 820px) {
   .schedules-table th:nth-child(4),
   .schedules-table td:nth-child(4),

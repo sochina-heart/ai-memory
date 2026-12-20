@@ -202,3 +202,39 @@ def test_run_route_surfaces_a_refused_scan(db: Path, monkeypatch: pytest.MonkeyP
     assert payload["ok"] is False
     assert payload["error"] == "扫描进行中"
     assert payload["ran"] == {"key": "dedupe_scan", "ok": False, "text": "扫描进行中"}
+
+
+def test_logs_route_lists_newest_files(db: Path) -> None:
+    schedule_state.record("purge", "清理 3 条", stats={"purged": 3})
+
+    status, payload = dashboard._schedules_logs({"key": "purge"})
+
+    assert status == 200
+    assert payload["label"] == "自动清理"
+    record = payload["records"][0]
+    assert record["id"] == 1
+    assert record["text"] == "清理 3 条"
+    assert record["stats"] == {"purged": 3}
+    assert record["path"].endswith("purge/1.json")
+
+
+def test_log_route_reads_one_file(db: Path) -> None:
+    schedule_state.record("purge", "清理 3 条")
+
+    status, payload = dashboard._schedules_log({"key": "purge", "id": "1"})
+
+    assert status == 200
+    assert payload["record"]["text"] == "清理 3 条"
+    assert payload["record"]["job"] == "purge"
+
+
+def test_log_routes_refuse_bad_input(db: Path) -> None:
+    status, payload = dashboard._schedules_logs({"key": "nope"})
+    assert status == 400
+    assert payload["ok"] is False
+
+    status, _payload = dashboard._schedules_log({"key": "purge", "id": "x"})
+    assert status == 400
+
+    status, _payload = dashboard._schedules_log({"key": "purge", "id": "9"})
+    assert status == 404

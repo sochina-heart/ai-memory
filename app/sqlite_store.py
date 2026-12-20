@@ -98,6 +98,8 @@ def connect(path: str) -> sqlite3.Connection:
         )
         """
     )
+    # Legacy: schedule runs now live in data/<job>/<id>.json. The table stays so
+    # an upgraded database keeps its old rows and schema checks stay stable.
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS schedule_run (

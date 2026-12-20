@@ -58,3 +58,56 @@ def test_records_win_over_the_old_state_file(db: Path) -> None:
     schedule_state.record("triage", "1 待审 · 处置 0")
     last = schedule_state.latest(schedule_state.snapshot(), "triage")
     assert last is not None and last["text"] == "1 待审 · 处置 0"
+
+
+def test_record_writes_numbered_log_files(db: Path) -> None:
+    start = datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
+    schedule_state.record("purge", "第一次", stats={"purged": 2}, at=start)
+    schedule_state.record("purge", "第二次", ok=False, at=start + timedelta(minutes=5))
+
+    directory = db.parent / "purge"
+    assert sorted(path.name for path in directory.glob("*.json")) == [
+        "1.json",
+        "2.json",
+    ]
+    first = json.loads((directory / "1.json").read_text(encoding="utf-8"))
+    assert first == {
+        "id": 1,
+        "job": "purge",
+        "label": "自动清理",
+        "at": "2026-12-20T08:00:00+00:00",
+        "ok": True,
+        "text": "第一次",
+        "stats": {"purged": 2},
+    }
+    rows = schedule_state.logs("purge")
+    assert [row["id"] for row in rows] == [2, 1]
+    assert rows[0]["ok"] is False
+    assert rows[0]["path"].endswith("purge/2.json")
+    assert schedule_state.log("purge", 1)["text"] == "第一次"
+    assert schedule_state.log("purge", 9) is None
+
+
+def test_unknown_job_writes_no_log_directory(db: Path) -> None:
+    schedule_state.record("nope", "不该落盘")
+    assert not (db.parent / "nope").exists()
+    assert schedule_state.logs("nope") == []
+    assert schedule_state.log("nope", 1) is None
+
+
+def test_record_keeps_only_the_json_file(db: Path) -> None:
+    schedule_state.record("evolve", "只留文件")
+    assert not db.exists()
+    assert schedule_state.snapshot()["evolve"][0]["text"] == "只留文件"
+
+
+def test_logs_keep_the_newest_files(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(schedule_state, "LOG_RETENTION", 3)
+    for index in range(5):
+        schedule_state.record("cold", f"第 {index} 次")
+    assert [row["id"] for row in schedule_state.logs("cold")] == [5, 4, 3]
+    assert sorted(path.name for path in (db.parent / "cold").glob("*.json")) == [
+        "3.json",
+        "4.json",
+        "5.json",
+    ]

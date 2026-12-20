@@ -377,6 +377,8 @@ def methods_for(path: str) -> str | None:
         return "GET, POST, OPTIONS"
     if path == "/dashboard/schedules/run":
         return _POST
+    if path in {"/dashboard/schedules/logs", "/dashboard/schedules/log"}:
+        return _GET
     if path == "/dashboard/eval-recall":
         return "GET, POST, OPTIONS"
     if path in {"/dashboard/eval-recall/questions", "/dashboard/eval-recall/runs"}:
@@ -466,6 +468,10 @@ def handle(
         return _schedules_read()
     if path == "/dashboard/schedules/run":
         return _schedules_run(body or {})
+    if path == "/dashboard/schedules/logs":
+        return _schedules_logs(query)
+    if path == "/dashboard/schedules/log":
+        return _schedules_log(query)
     if path == "/dashboard/health-check":
         if _method == "POST":
             return _health_check_run(body or {})
@@ -1237,6 +1243,44 @@ def _schedules_payload() -> dict[str, Any]:
 
 def _schedules_read() -> tuple[int, dict[str, Any]]:
     return 200, _schedules_payload()
+
+
+def _schedules_logs(query: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """一次运行一个文件：data/<任务英文名>/<自增编号>.json，最新在前。"""
+    from app import schedule_state
+
+    key = query.get("key")
+    if not isinstance(key, str) or key not in _SCHEDULE_BY_KEY:
+        return 400, {"ok": False, "error": "未知任务"}
+    try:
+        limit = int(query.get("limit") or 50)
+    except (TypeError, ValueError):
+        limit = 50
+    limit = max(1, min(200, limit))
+    job = _SCHEDULE_BY_KEY[key]
+    return 200, {
+        "ok": True,
+        "key": key,
+        "label": job["label"],
+        "records": schedule_state.logs(key, limit=limit),
+    }
+
+
+def _schedules_log(query: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import schedule_state
+
+    key = query.get("key")
+    if not isinstance(key, str) or key not in _SCHEDULE_BY_KEY:
+        return 400, {"ok": False, "error": "未知任务"}
+    raw = query.get("id")
+    try:
+        log_id = int(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 400, {"ok": False, "error": "id 必须是编号"}
+    record = schedule_state.log(key, log_id)
+    if record is None:
+        return 404, {"ok": False, "error": "没有这条记录"}
+    return 200, {"ok": True, "record": record}
 
 
 def _schedules_config(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:

@@ -1,7 +1,7 @@
 """Periodic memory_health monitor and its latest result.
 
 The schedules page configures the interval; the maintenance loop arms and runs
-the job, and the dashboard result endpoint reads the newest schedule_run row.
+the job, and the dashboard result endpoint reads the newest run log file.
 """
 
 from __future__ import annotations

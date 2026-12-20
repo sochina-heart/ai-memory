@@ -15,5 +15,5 @@
 9. 报告写入失败时仍返回建议且页面可用，不因日志目录不可写导致 worker 卡死。
 10. `DedupePanel` 显示「AI 预审」按钮、运行中禁用与轮询、每条候选的建议文案（合并保留左侧/右侧、忽略、需人工）以及模型/时间摘要；不出现自动提交合并的路径。
 11. 定时任务：`dedupe_review` 默认关闭，可在定时任务页开启并修改间隔（3600–31622400 秒）；`maybe_due()` 在关闭、未到期或运行中不启动，无待审候选记「无待审候选」并推进 `dedupe-review-state.json`，有待审时启动且同一间隔内不重复启动。
-12. 预审完成后写入 `schedule_run`（`dedupe_review`），审核页 `pre_review.history` 与「预审记录」弹窗能看到运行摘要、模型、报告路径和失败记录；`GET /dashboard/schedules` 的 `dedupe_review.running` 在运行期间为真。
+12. 预审完成后写入 `data/dedupe_review/<编号>.json`，审核页 `pre_review.history` 与「预审记录」弹窗能看到运行摘要、模型、报告路径和失败记录；`GET /dashboard/schedules` 的 `dedupe_review.running` 在运行期间为真。
 13. 定时任务页保存 `dedupe_review` 开关与 `dedupe_review_interval` 后实时生效（`reload_operator_switches` 更新 globals 和环境变量）。

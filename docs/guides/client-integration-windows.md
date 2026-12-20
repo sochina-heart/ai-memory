@@ -10,19 +10,22 @@
 2. **客户端要人工授权**：部分客户端需要点“信任”或审阅 hook，忘了就静默失效。
 3. **没人主动调用**：MCP 只提供工具，调不调靠模型自觉。
 
-因此方案是**三条通道各管一段**。
+因此方案是**四条通道各管一段**。
 
-## 三条通道
+## 四条通道
 
 | 通道 | 触发时机 | 内容 | 开销 | 依赖 |
 |---|---|---|---|---|
 | MCP `initialize.instructions` | 每次建立 MCP 连接 | playbook + core 三槽（who / where / task） | 约 2.5 KB，一次 | 客户端支持 MCP |
 | `SessionStart` hook | 每个新会话 | 只注入 core 三槽 | 约 0.7 KB，一次 | 客户端支持 hook 且已注册 |
+| `UserPromptSubmit` hook | 每次用户提交（Claude Code / CodeBuddy 默认注册） | `memory_search` 命中前 5 条，并保守写入显式偏好/决策 | 每次一次检索 | 客户端支持 hook 且允许在提交时注入上下文 |
 | `Stop` / `SessionEnd` hook | 会话结束 | 把对话尾部交给模型抽事实入库 | 3–6 s，后台 | 同上，且客户端提供 transcript |
 
 **instructions 兜底通道**：MCP 协议标准字段，客户端 `initialize` 时注入 system prompt。服务端把它拆成 `_BASE_INSTRUCTIONS`（静态 playbook）+ `_core_block()`（动态 core），连接后拼装并定时刷新。这是唯一零配置通道，hook 全挂时仍可用。
 
 **SessionStart 只给三槽**：早期版本注入 12 条 `memory_brief`（约 1800 字符），但会话开始时不知道用户要做什么，大部分无关。现在只取 `memory_core_get` 的 who / where / task 三槽（约 700 字符），按 `session_id` 24 小时去重（state 在 `~/.ai-memory-hook/state`）。
+
+**UserPromptSubmit 按提问召回**：取 `prompt` 前 500 字做混合检索，只注入分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。Claude Code / CodeBuddy 默认注册，Grok 不注册。
 
 **Stop / SessionEnd 写入侧**：从 payload 取 transcript 路径（兼容 10 个字段名），读文件尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`；服务端让模型抽 3–6 条跨会话事实，以 `kind=fact` 入库，原始 transcript 不落库。正文不足 120 字符、无 transcript 或同一 session 已抽过时静默跳过；异常一律吞掉，不阻断客户端退出。
 
@@ -30,16 +33,23 @@
 
 | 客户端 | hooks 配置 | 事件 | 备注 |
 |---|---|---|---|
-| Claude Code | `~/.claude/settings.json` | `SessionStart`、`Stop` | 保留原有其他 hook |
-| CodeBuddy CLI | `~/.codebuddy/settings.json` | `SessionStart`、`Stop` | |
+| Claude Code | `~/.claude/settings.json` | `SessionStart`、`UserPromptSubmit`、`Stop`、`PreCompact` | 保留原有其他 hook |
+| CodeBuddy CLI | `~/.codebuddy/settings.json` | `SessionStart`、`UserPromptSubmit`、`Stop` | |
 | WorkBuddy | `%WORKBUDDY_DATA%/settings.json`（默认 `C:\WorkBuddyData\.workbuddy`） | `SessionStart`、`SessionEnd` | 没有 `Stop` 事件，收尾叫 `SessionEnd` |
-| Codex CLI | `~/.codex/hooks.json` | `SessionStart`、`Stop` | 首次需在客户端里信任 hook |
+| Codex CLI | `~/.codex/hooks.json` | `SessionStart`、`Stop`、`PreCompact` | 首次需在客户端里信任 hook |
 | Trae CN | `~/.trae/hooks.json` | `SessionStart`、`Stop` | |
+| Grok | `~/.grok/hooks/ai-memory.json` | `SessionStart`、`Stop`、`PreCompact` | `SessionStart` 输出顶层 `systemMessage`；`UserPromptSubmit` 不注册（stdout 会被丢弃） |
 
 包装脚本统一在 `~/.ai-memory-hook/ai-memory-brief-<client>.cmd`；仓库副本在 `cli/windows/hooks/`（模板）和 `cli/windows/hooks/installed/`（示例）。超时配置：
 
 ```python
-EVENT_TIMEOUT = {"SessionStart": 20, "Stop": 30, "SessionEnd": 30, "UserPromptSubmit": 15}
+EVENT_TIMEOUT = {
+    "SessionStart": 20,
+    "UserPromptSubmit": 15,
+    "Stop": 30,
+    "SessionEnd": 30,
+    "PreCompact": 30,
+}
 ```
 
 `Stop` 路径内部的 HTTP 超时单独抬到 25 秒（`cfg["timeout"] = max(cfg.timeout, 25.0)`），因为普通查询的 8 秒不够等模型抽事实。
@@ -137,7 +147,7 @@ tail -20 ~/.ai-memory-hook/hook-trace.log
 
 ## 边界
 
-- 不做 `UserPromptSubmit` 每轮检索；默认不注册，`--events UserPromptSubmit` 才装。
+- Claude Code 与 CodeBuddy 默认注册 `UserPromptSubmit` 每轮检索；Grok 不注册（stdout 会被丢弃），普通记忆在 Grok 里走 MCP 工具检索。
 - 不把原始 transcript 入库，只入抽出来的事实。
 - 不保证所有客户端都支持 hook，不支持的靠 `instructions` 通道兜底。
 - hook 不做重活，抽取都在服务端。

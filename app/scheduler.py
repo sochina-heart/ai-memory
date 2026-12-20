@@ -3,7 +3,7 @@
 `run_due` is the maintenance tick. `run_now` is the page button. Both go through
 `call`, so each job has one body. The job functions live next to the work they
 already do; this module only decides the deadline, calls, and writes one
-`schedule_run` row.
+`data/<job>/<id>.json` run log.
 
 Summary, backup, review expiry, and the health report keep their own clocks.
 The button still enters through `run_now`. Retention and the health report are

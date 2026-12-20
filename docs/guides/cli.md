@@ -86,7 +86,7 @@ ai-memory review                              # 终端逐条审核
 ai-memory review list|diff|approve|reject|edit
 ai-memory hook    <client> [--event E]        # hook 总入口，读 stdin，按 hook_event_name 分流
 ai-memory install-hooks [clients…] [--dry-run] [--config PATH] [--events A,B]
-                                          # 把 SessionStart/Stop 装到本机所有客户端，幂等
+                                          # 把注册表里的事件装到本机所有客户端，幂等
 ```
 
 任何子命令加 `--json` 出原始结构。退出码：`0` 成功、`2` 服务端拒绝或参数错、`3` 连不上 /
@@ -122,20 +122,21 @@ ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart
 - **SessionStart**：git remote 解析 `project`（无 remote 回退 slug，纯版本号目录名折叠成
   `workbuddy`）→ `memory_core_get` 取 global + 项目的 who/where/task → 只注入这三槽（约 600–700
   字符）。按 `session_id` 24h 去重（state 在 `~/.ai-memory-hook/state`）。
+- **UserPromptSubmit**：取 `prompt` 前 500 字做 `memory_search(mode=hybrid, limit=5)`，只注入
+  分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。
+  命中显式偏好/决策时用 `memory_add` 保守写入（`source` 带 `host:<tag>`）。Claude Code 与
+  CodeBuddy 默认注册；Grok 允许输出会被丢弃，不注册。
 - **Stop / SessionEnd**：从 payload 取 `transcript_path`（兼容 `session_file` / `rollout_path`
   等 10 个字段名），读尾部 512KB 拼出 `role: text`，截 12000 字符发给服务端
   `memory_absorb`，由模型抽 3–6 条跨会话事实以 `kind=fact` 入库；原始 transcript 不落库。
   payload 没有 transcript 或正文不足 120 字符时静默跳过。连不上、超时或服务端拒绝时，
   把这次 `memory_absorb` 的原始参数追加到 `~/.ai-memory-hook/outbox.jsonl`（权限 `0600`，
-  最多 20 条，保留 24 小时）。下一次 hook 连上后按原参数重放，成功才删掉。
+  最多 20 条，保留 24 小时）。下一次 hook 连上后按原参数重放，成功才删掉；
+  超时后的 120 秒内不重放同一条，避免服务端还在抽事实时再送一遍。
   不回假 id，不在本地做嵌入，也不缓存模型自己调用的 `memory_add`。
 - **PreCompact**：和 Stop 一样把 transcript 尾部交给 `memory_absorb`，去重键是 `precompact:<session>`，所以同一次压缩不会和稍后的 Stop 互相挡住。服务端仍然看不到客户端的 token 预算，只在客户端自己发出这个事件时才跑。`ai-memory archive` 是同一条写入路径，给没有 PreCompact 事件的客户端用。写入者是 `hook`，事实进 staging，并按审核范围进审核队列。正文不足 120 字不调用模型。
 
 `ai-memory review` 不带子命令时在终端里逐条看待审：`a 1` 采纳，`r 1` 拒绝，`d 1` 看版本链，`e 1 新正文` 改正文，`A` 采纳本页，`q` 退出。`review list` 列出短摘录。`review diff <id>` 走 `memory_history`。`review approve` / `reject` 可以一次带多个 id。`review edit` 走 `memory_update`，不自动采纳。检索仍用 `ai-memory search`。
-  超时后的 120 秒内不重放同一条，避免服务端还在抽事实时再送一遍。
-- **UserPromptSubmit**：`memory_search(mode=hybrid, limit=5)`，过滤 `score<0.35`，按 prompt
-  90s 去重；命中显式偏好/决策时用 `memory_add` 保守写入（`source` 带 `host:<tag>`）。
-  Claude Code 与 CodeBuddy 默认注册；Grok 的允许输出会被丢弃，不注册。
 
 SessionStart / UserPromptSubmit 一般输出 `{"hookSpecificOutput":{"additionalContext":…}}`；Grok 的 SessionStart 输出顶层 `{"systemMessage":…}`；Stop 不输出任何内容。异常一律静默 `exit 0`，绝不弄坏客户端。
 机器标签来自 `local_host()`（`ws-` 工作站 / `srv-` 服务器）；他机条目标注 `[他机:…]` 并限量，

@@ -778,6 +778,52 @@ export function runSchedule(key: string, token: string): Promise<SchedulesView> 
   )
 }
 
+/** 定时任务的一次执行日志，对应 data/<job>/<id>.json。 */
+export type ScheduleLogRecord = {
+  id: number
+  job: string
+  label?: string
+  at: string
+  ok: boolean
+  text: string
+  stats: Record<string, unknown>
+  /** 仓库内相对路径，例如 data/purge/12.json。 */
+  path?: string
+}
+
+export type ScheduleLogsView = {
+  ok: boolean
+  key: string
+  label: string
+  records: ScheduleLogRecord[]
+}
+
+export function loadScheduleLogs(
+  key: string,
+  token: string,
+  signal?: AbortSignal,
+): Promise<ScheduleLogsView> {
+  const query = `key=${encodeURIComponent(key)}&limit=100`
+  return expectOk(
+    send(`/dashboard/schedules/logs?${query}`, { token, signal, timeoutMs: 20_000 }),
+  )
+}
+
+export type ScheduleLogView = {
+  ok: boolean
+  record: ScheduleLogRecord
+}
+
+export function loadScheduleLog(
+  key: string,
+  id: number,
+  token: string,
+  signal?: AbortSignal,
+): Promise<ScheduleLogView> {
+  const query = `key=${encodeURIComponent(key)}&id=${id}`
+  return expectOk(send(`/dashboard/schedules/log?${query}`, { token, signal, timeoutMs: 20_000 }))
+}
+
 export type EvalRecallQuestionFile = {
   generated_at?: string
   collection?: string

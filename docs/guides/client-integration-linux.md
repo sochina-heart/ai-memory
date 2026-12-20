@@ -4,9 +4,9 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 
 服务端地址示例：`https://<memory-host>:8765/mcp`。
 
-## 三条通道
+## 四条通道
 
-只挂 MCP 时工具 schema 约 7k tokens，且模型未必主动调用工具。读、写分成三条：
+只挂 MCP 时工具 schema 约 7k tokens，且模型未必主动调用工具。读、写分成四条：
 
 | 通道 | 触发时机 | 内容 | 开销 | 依赖 |
 |---|---|---|---|---|
@@ -16,6 +16,8 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 | `Stop` / `SessionEnd` hook | 会话收尾 | 把对话尾部交给 `memory_absorb` 抽事实 | 3–6 s，后台 | 客户端给出 transcript 路径 |
 
 `SessionStart` 调 `memory_core_get`，只渲染 who / where / task 里有正文的槽，按 `session_id` 24 小时去重，state 在 `~/.ai-memory-hook/state`。
+
+`UserPromptSubmit` 取 `prompt` 前 500 字做混合检索，只注入分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。Claude Code / CodeBuddy 默认注册，Grok 不注册。
 
 `Stop` / `SessionEnd` 从 payload 取 transcript 路径（兼容 `transcript_path` 等字段名），读尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`。正文不足 120 字符、没有 transcript、同一 session 已经抽过时静默跳过；hook 不向 stdout 写内容。连不上、超时或服务端拒绝时，原始参数写入 `~/.ai-memory-hook/outbox.jsonl`（`0600`，最多 20 条，保留 24 小时），下次 hook 连上后原样重放，成功才删除。
 
@@ -34,12 +36,12 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 | Trae / Trae CN | `~/.trae/hooks.json`、`~/.trae-cn/hooks.json` | `SessionStart`、`Stop` |
 | Grok | `~/.grok/hooks/ai-memory.json` | `SessionStart`、`Stop`、`PreCompact` |
 
-注册表之外还有两类客户端：
+补充说明：
 
-- **Grok**：MCP 端点写在 `~/.grok/config.toml` 的 `[mcp_servers.ai-memory]`；hooks 由 `install-hooks` 写 `~/.grok/hooks/ai-memory.json`，`SessionStart` 时 CLI 对 Grok 输出顶层 `systemMessage`（Grok 不认 `hookSpecificOutput.additionalContext`）。Grok 的 `UserPromptSubmit` 允许时会丢弃 hook stdout，无法注入普通记忆上下文，因此不注册该事件；普通记忆在 Grok 里仍需模型调用 MCP 工具检索，开场核心记忆走 MCP instructions 和 SessionStart。
-- **Cursor**：只接 MCP（`~/.cursor/mcp.json` 的 `mcpServers.ai-memory`）。Cursor 的 `hooks.json` 使用扁平 `command` 条目，与 Claude 的 `hooks` 列表分组不能混写在同一文件，否则整份配置会被拒绝；不要直接对它跑 `install-hooks --config`。
+- **Grok**（已在注册表内）：MCP 端点写在 `~/.grok/config.toml` 的 `[mcp_servers.ai-memory]`；hooks 由 `install-hooks` 写 `~/.grok/hooks/ai-memory.json`，`SessionStart` 时 CLI 对 Grok 输出顶层 `systemMessage`（Grok 不认 `hookSpecificOutput.additionalContext`）。Grok 的 `UserPromptSubmit` 允许时会丢弃 hook stdout，无法注入普通记忆上下文，因此不注册该事件；普通记忆在 Grok 里仍需模型调用 MCP 工具检索，开场核心记忆走 MCP instructions 和 SessionStart。
+- **Cursor**（注册表外）：只接 MCP（`~/.cursor/mcp.json` 的 `mcpServers.ai-memory`）。Cursor 的 `hooks.json` 使用扁平 `command` 条目，与 Claude 的 `hooks` 列表分组不能混写在同一文件，否则整份配置会被拒绝；不要直接对它跑 `install-hooks --config`。
 
-各客户端原有的其他 hook（如 rtk）保留。包装脚本默认生成在 `~/.ai-memory-hook/ai-memory-brief-<client>.sh`；仓库 `cli/linux/hooks/` 与 `cli/linux/hooks/installed/` 提供脱敏示例。超时：`SessionStart` 20 秒，`Stop` / `SessionEnd` 30 秒。
+各客户端原有的其他 hook（如 rtk）保留。包装脚本默认生成在 `~/.ai-memory-hook/ai-memory-brief-<client>.sh`；仓库 `cli/linux/hooks/` 与 `cli/linux/hooks/installed/` 提供脱敏示例。超时：`SessionStart` 20 秒，`UserPromptSubmit` 15 秒，`Stop` / `SessionEnd` / `PreCompact` 30 秒。
 
 ## 连接层
 

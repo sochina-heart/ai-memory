@@ -6,6 +6,9 @@
 - `POST /dashboard/dedupe-candidates` 新增 `action=pre_review` 后台启动预审；`GET` 返回 `pre_review` 快照、运行历史和定时状态。
 - 新增定时任务「近重 AI 预审」：默认关闭，可在定时任务页修改开关与间隔（`AI_MEMORY_DEDUPE_REVIEW_INTERVAL`），无待审候选时不调用模型；审核页「预审记录」和定时任务页可查看最近运行日志。
 - 存量近重 85 对待审已按预审结果处理完：合并 78 对、驳回 7 对，待审清零（合并只标失效，不物理删除）。
+- 定时任务页「调整」改为任务详情窗口：可切换定时开关、修改参数，并新增「执行记录」页；执行日志改为只写 `data/<任务英文名>/<自增编号>.json`（每个任务保留最新 2000 份），不再重复写 SQLite 的 `schedule_run`；新增 `GET /dashboard/schedules/logs` 和 `GET /dashboard/schedules/log`。
+- 同步客户端集成文档：Linux / Windows 都补齐 `UserPromptSubmit` 通道、Grok 的 `SessionStart` 顶层 `systemMessage`，以及 Claude / CodeBuddy / Codex / Grok 的最新事件表。
+- 系统设置移除「召回测评」tab：召回测评只保留「定时任务 → 召回测评」的开关、参数、立即运行和执行记录，结果改从 `/dashboard/eval-recall` 接口读取；定时任务页去掉「最近一次」列和调整弹窗里的「最近一次」区块。
 
 ## v0.0.1 — 2026-12-15
 
