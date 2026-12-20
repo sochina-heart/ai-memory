@@ -9,13 +9,12 @@ original RRF order; search never fails because reranking failed.
 from __future__ import annotations
 
 import logging
-import threading
-import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from app import ai_memory_runtime as rt
+from app import onnx_support
 
 logger = logging.getLogger("ai-memory-mcp")
 
@@ -24,63 +23,41 @@ _TOKENIZER_FILE = "tokenizer.json"
 _BATCH_SIZE = 8
 
 
-def _model_file(directory: Path) -> Path | None:
-    for name in _MODEL_FILES:
-        candidate = directory / name
-        if candidate.is_file():
-            return candidate
-    return None
-
-
 def model_ready(directory: str | Path) -> bool:
-    path = Path(directory).expanduser() if str(directory).strip() else None
-    if path is None or not path.is_dir():
-        return False
-    return _model_file(path) is not None and (path / _TOKENIZER_FILE).is_file()
+    return onnx_support.model_ready(
+        directory, model_names=_MODEL_FILES, tokenizer_file=_TOKENIZER_FILE
+    )
 
 
 class RerankModel:
     """ONNX Runtime cross-encoder session. Construction never downloads weights."""
 
     def __init__(self, directory: Path, *, max_length: int = 512, threads: int = 4) -> None:
-        try:
-            import numpy as np
-            import onnxruntime as ort
-            from tokenizers import Tokenizer
-        except ImportError as exc:  # pragma: no cover - dependency is in pyproject
-            raise RuntimeError(
-                "onnxruntime, tokenizers and numpy are required for local rerank"
-            ) from exc
         if not model_ready(directory):
             raise RuntimeError(
                 f"rerank model directory must contain model_int8.onnx/model_quantized.onnx "
                 f"and tokenizer.json: {directory}"
             )
-        model_path = _model_file(directory)
+        model_path = onnx_support.model_file(directory, _MODEL_FILES)
         if model_path is None:  # pragma: no cover - checked by model_ready
             raise RuntimeError(f"rerank model missing in {directory}")
-        tokenizer = Tokenizer.from_file(str(directory / _TOKENIZER_FILE))
+        try:
+            onnx = onnx_support.open_session(model_path, threads=threads)
+            tokenizer = onnx_support.open_tokenizer(directory / _TOKENIZER_FILE)
+        except ImportError as exc:  # pragma: no cover - dependency is in pyproject
+            raise RuntimeError(
+                "onnxruntime, tokenizers and numpy are required for local rerank"
+            ) from exc
         tokenizer.enable_truncation(max_length=max(16, int(max_length)))
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = max(1, int(threads))
-        options.inter_op_num_threads = 1
-        session = ort.InferenceSession(
-            str(model_path),
-            sess_options=options,
-            providers=["CPUExecutionProvider"],
-        )
-        self._np = np
+        self._onnx = onnx
         self._tokenizer = tokenizer
-        self._session = session
-        self._input_names = {item.name for item in session.get_inputs()}
-        self._output_names = [item.name for item in session.get_outputs()]
         self.name = model_path.name
 
     def score_pairs(self, query: str, docs: Sequence[str]) -> list[float]:
         if not docs:
             return []
         scores: list[float] = []
-        np = self._np
+        np = self._onnx.np
         for start in range(0, len(docs), _BATCH_SIZE):
             batch = list(docs[start : start + _BATCH_SIZE])
             encodings = self._tokenizer.encode_batch([(query, doc) for doc in batch])
@@ -95,11 +72,7 @@ class RerankModel:
                 if length:
                     ids[row, :length] = encoding.ids
                     mask[row, :length] = encoding.attention_mask
-            feed: dict[str, Any] = {"input_ids": ids, "attention_mask": mask}
-            if "token_type_ids" in self._input_names:
-                feed["token_type_ids"] = np.zeros_like(ids)
-            output_names = ["logits"] if "logits" in self._output_names else None
-            raw = self._session.run(output_names, feed)[0]
+            raw = self._onnx.run_logits(ids, mask)
             values = np.asarray(raw)
             if values.ndim == 2:
                 values = values[:, -1]
@@ -110,12 +83,12 @@ class RerankModel:
 
 
 class RerankService:
-    """Serializes ONNX runs and bounds the search-path wait with a timeout."""
+    """Bounded ONNX runner plus cross-encoder sorting strategy."""
 
     def __init__(self, model: RerankModel) -> None:
         self._model = model
+        self._runner = onnx_support.BoundedRunner("local rerank")
         self.name = model.name
-        self._busy = threading.Lock()
 
     def rerank(
         self,
@@ -128,33 +101,14 @@ class RerankService:
         candidates = list(items[: max(1, int(top_n))])
         if not candidates:
             return []
-        if not self._busy.acquire(blocking=False):
-            logger.warning("local rerank skipped: previous run still busy")
+        scores = self._runner.run(
+            lambda: self._model.score_pairs(
+                query, [str(item.get("memory") or "") for item in candidates]
+            ),
+            timeout_ms=timeout_ms,
+        )
+        if scores is None:
             return None
-        result: dict[str, Any] = {}
-
-        def work() -> None:
-            try:
-                result["scores"] = self._model.score_pairs(
-                    query, [str(item.get("memory") or "") for item in candidates]
-                )
-            except Exception as exc:  # noqa: BLE001 - fallback is required
-                result["error"] = exc
-            finally:
-                self._busy.release()
-
-        started = time.perf_counter()
-        worker = threading.Thread(target=work, name="ai-memory-onnx-rerank", daemon=True)
-        worker.start()
-        worker.join(max(1, int(timeout_ms)) / 1000.0)
-        elapsed_ms = (time.perf_counter() - started) * 1000.0
-        if worker.is_alive():
-            logger.warning("local rerank timed out after %.1f ms; using RRF order", elapsed_ms)
-            return None
-        if "error" in result:
-            logger.warning("local rerank failed: %s", type(result["error"]).__name__)
-            return None
-        scores = result.get("scores") or []
         if len(scores) != len(candidates):
             logger.warning(
                 "local rerank returned %d scores for %d candidates; using RRF order",
@@ -172,46 +126,47 @@ class RerankService:
         return ranked
 
 
-_SERVICE_LOCK = threading.Lock()
-_SERVICE: tuple[tuple[str, int, int], RerankService | None] | None = None
-
-
-def get_service() -> RerankService | None:
-    """Lazy singleton keyed by the configured directory and session knobs."""
-    global _SERVICE
+def _service_key() -> tuple[str, int, int] | None:
     if not bool(getattr(rt, "ONNX_RERANK", False)):
         return None
     directory = str(getattr(rt, "ONNX_RERANK_DIR", "") or "").strip()
     if not directory:
         return None
-    threads = int(getattr(rt, "ONNX_RERANK_THREADS", 4))
-    max_length = int(getattr(rt, "ONNX_RERANK_MAX_LENGTH", 512))
-    key = (directory, threads, max_length)
-    with _SERVICE_LOCK:
-        if _SERVICE is not None and _SERVICE[0] == key:
-            return _SERVICE[1]
-        service: RerankService | None = None
-        if model_ready(directory):
-            try:
-                model = RerankModel(
-                    Path(directory).expanduser(), max_length=max_length, threads=threads
-                )
-                service = RerankService(model)
-                logger.info(
-                    "local rerank model=%s dir=%s threads=%s", service.name, directory, threads
-                )
-            except Exception as exc:  # noqa: BLE001 - keep search up
-                logger.warning("local rerank model load failed: %s", exc)
-        else:
-            logger.warning("local rerank enabled but model files are missing in %s", directory)
-        _SERVICE = (key, service)
+    return (
+        directory,
+        int(getattr(rt, "ONNX_RERANK_THREADS", 4)),
+        int(getattr(rt, "ONNX_RERANK_MAX_LENGTH", 512)),
+    )
+
+
+def _load_service(directory: str, threads: int, max_length: int) -> RerankService | None:
+    if not model_ready(directory):
+        logger.warning("local rerank enabled but model files are missing in %s", directory)
+        return None
+    try:
+        model = RerankModel(
+            Path(directory).expanduser(), max_length=max_length, threads=threads
+        )
+        service = RerankService(model)
+        logger.info("local rerank model=%s dir=%s threads=%s", service.name, directory, threads)
         return service
+    except Exception as exc:  # noqa: BLE001 - keep search up
+        logger.warning("local rerank model load failed: %s", exc)
+        return None
+
+
+_SERVICE = onnx_support.LazyService(
+    label="local rerank", key_fn=_service_key, loader=_load_service
+)
+
+
+def get_service() -> RerankService | None:
+    """Lazy singleton keyed by the configured directory and session knobs."""
+    return _SERVICE.get()
 
 
 def reset_service() -> None:
-    global _SERVICE
-    with _SERVICE_LOCK:
-        _SERVICE = None
+    _SERVICE.reset()
 
 
 def rerank_items(

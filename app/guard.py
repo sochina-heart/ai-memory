@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from app import onnx_support
 from app.policy import SecretSpan
 
 WINDOW = 512
@@ -24,20 +25,7 @@ def window_bounds(
     count: int, *, window: int = WINDOW, overlap: int = OVERLAP
 ) -> list[tuple[int, int]]:
     """Half-open token windows. The last window always reaches `count`."""
-    if count <= 0:
-        return []
-    if count <= window:
-        return [(0, count)]
-    stride = max(1, window - overlap)
-    bounds: list[tuple[int, int]] = []
-    start = 0
-    while start < count:
-        end = min(count, start + window)
-        bounds.append((start, end))
-        if end == count:
-            break
-        start += stride
-    return bounds
+    return onnx_support.window_bounds(count, window=window, overlap=overlap)
 
 
 def spans_from_tags(
@@ -120,24 +108,20 @@ class GuardModel:
     """ONNX Runtime session. `detect` is safe to call outside the write lock."""
 
     def __init__(self, directory: Path) -> None:
-        try:
-            import onnxruntime as ort
-            from tokenizers import Tokenizer
-        except ImportError as exc:
-            raise RuntimeError(
-                "onnxruntime and tokenizers are required to load AI_MEMORY_GUARD_DIR"
-            ) from exc
         labels = json.loads((directory / "labels.json").read_text(encoding="utf-8"))
         mapping = labels.get("id2label") if isinstance(labels, dict) else None
         if not isinstance(mapping, dict):
             raise RuntimeError(f"{directory / 'labels.json'} has no id2label map")
         self._id2label = {str(key): str(value) for key, value in mapping.items()}
-        self._tokenizer = Tokenizer.from_file(str(directory / "tokenizer.json"))
-        self._session = ort.InferenceSession(
-            str(directory / "model_int8.onnx"),
-            providers=["CPUExecutionProvider"],
-        )
-        self._input_names = {item.name for item in self._session.get_inputs()}
+        try:
+            self._onnx = onnx_support.open_session(
+                directory / "model_int8.onnx", threads=None
+            )
+            self._tokenizer = onnx_support.open_tokenizer(directory / "tokenizer.json")
+        except ImportError as exc:
+            raise RuntimeError(
+                "onnxruntime and tokenizers are required to load AI_MEMORY_GUARD_DIR"
+            ) from exc
 
     def detect(self, text: str) -> list[SecretSpan]:
         raw = text or ""
@@ -156,18 +140,11 @@ class GuardModel:
         ids: Sequence[int],
         offsets: Sequence[tuple[int, int]],
     ) -> list[tuple[int, int, float]]:
-        import numpy as np
-
         if not ids:
             return []
+        np = self._onnx.np
         array = np.array([list(ids)], dtype=np.int64)
-        feed: dict[str, Any] = {
-            "input_ids": array,
-            "attention_mask": np.ones_like(array),
-        }
-        if "token_type_ids" in self._input_names:
-            feed["token_type_ids"] = np.zeros_like(array)
-        logits = self._session.run(["logits"], feed)[0][0]
+        logits = self._onnx.run_logits(array, np.ones_like(array))[0]
         shifted = logits - logits.max(axis=-1, keepdims=True)
         exp = np.exp(shifted)
         probs = exp / exp.sum(axis=-1, keepdims=True)

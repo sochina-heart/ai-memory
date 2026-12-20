@@ -12,8 +12,6 @@ from __future__ import annotations
 
 import json
 import logging
-import threading
-import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from app import ai_memory_runtime as rt
+from app import onnx_support
 
 logger = logging.getLogger("ai-memory-mcp")
 
@@ -46,37 +45,13 @@ class Detection:
 def window_bounds(
     count: int, *, window: int, overlap: int = _WINDOW_OVERLAP
 ) -> list[tuple[int, int]]:
-    if count <= 0:
-        return []
-    window = max(1, int(window))
-    if count <= window:
-        return [(0, count)]
-    overlap = max(0, min(int(overlap), window - 1))
-    stride = max(1, window - overlap)
-    bounds: list[tuple[int, int]] = []
-    start = 0
-    while start < count:
-        end = min(count, start + window)
-        bounds.append((start, end))
-        if end == count:
-            break
-        start += stride
-    return bounds
-
-
-def _model_file(directory: Path) -> Path | None:
-    for name in _MODEL_FILES:
-        candidate = directory / name
-        if candidate.is_file():
-            return candidate
-    return None
+    return onnx_support.window_bounds(count, window=window, overlap=overlap)
 
 
 def model_ready(directory: str | Path) -> bool:
-    path = Path(directory).expanduser() if str(directory).strip() else None
-    if path is None or not path.is_dir():
-        return False
-    return _model_file(path) is not None and (path / _TOKENIZER_FILE).is_file()
+    return onnx_support.model_ready(
+        directory, model_names=_MODEL_FILES, tokenizer_file=_TOKENIZER_FILE
+    )
 
 
 def risk_level(score: float, *, threshold: float | None = None, high: float | None = None) -> str:
@@ -95,35 +70,23 @@ class InjectionModel:
     """ONNX Runtime sequence-classification session. Never downloads weights."""
 
     def __init__(self, directory: Path, *, max_length: int = 2048, threads: int = 4) -> None:
-        try:
-            import numpy as np
-            import onnxruntime as ort
-            from tokenizers import Tokenizer
-        except ImportError as exc:  # pragma: no cover - dependency is in pyproject
-            raise RuntimeError(
-                "onnxruntime, tokenizers and numpy are required for injection detection"
-            ) from exc
         if not model_ready(directory):
             raise RuntimeError(
                 f"injection model directory must contain model_quantized.onnx/model.onnx "
                 f"and tokenizer.json: {directory}"
             )
-        model_path = _model_file(directory)
+        model_path = onnx_support.model_file(directory, _MODEL_FILES)
         if model_path is None:  # pragma: no cover - checked by model_ready
             raise RuntimeError(f"injection model missing in {directory}")
-        self._tokenizer = Tokenizer.from_file(str(directory / _TOKENIZER_FILE))
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = max(1, int(threads))
-        options.inter_op_num_threads = 1
-        session = ort.InferenceSession(
-            str(model_path),
-            sess_options=options,
-            providers=["CPUExecutionProvider"],
-        )
-        self._np = np
-        self._session = session
-        self._input_names = {item.name for item in session.get_inputs()}
-        self._output_names = [item.name for item in session.get_outputs()]
+        try:
+            onnx = onnx_support.open_session(model_path, threads=threads)
+            tokenizer = onnx_support.open_tokenizer(directory / _TOKENIZER_FILE)
+        except ImportError as exc:  # pragma: no cover - dependency is in pyproject
+            raise RuntimeError(
+                "onnxruntime, tokenizers and numpy are required for injection detection"
+            ) from exc
+        self._onnx = onnx
+        self._tokenizer = tokenizer
         self.name = directory.name
         self._max_length = max(32, int(max_length))
         self._injection_index = self._injection_label_index(directory)
@@ -149,7 +112,7 @@ class InjectionModel:
     def score_texts(self, texts: Sequence[str]) -> list[float]:
         if not texts:
             return []
-        np = self._np
+        np = self._onnx.np
         texts = [text or "" for text in texts]
         entries: list[tuple[int, list[int]]] = []
         for index, text in enumerate(texts):
@@ -171,11 +134,7 @@ class InjectionModel:
                 if ids:
                     input_ids[row, : len(ids)] = ids
                     attention[row, : len(ids)] = 1
-            feed: dict[str, Any] = {"input_ids": input_ids, "attention_mask": attention}
-            if "token_type_ids" in self._input_names:
-                feed["token_type_ids"] = np.zeros_like(input_ids)
-            output_names = ["logits"] if "logits" in self._output_names else None
-            raw = self._session.run(output_names, feed)[0]
+            raw = self._onnx.run_logits(input_ids, attention)
             values = np.asarray(raw, dtype=np.float64)
             if values.ndim == 1:
                 values = values.reshape(len(batch), 1)
@@ -206,59 +165,30 @@ class InjectionModel:
 
 
 class InjectionService:
-    """Serializes ONNX runs and bounds the wait with a timeout."""
+    """Bounded ONNX runner plus threshold/risk strategy."""
 
     def __init__(self, model: InjectionModel) -> None:
         self._model = model
+        self._runner = onnx_support.BoundedRunner("injection detection")
         self.name = model.name
-        self._busy = threading.Lock()
 
     def scan(
         self, texts: Sequence[str], *, timeout_ms: int
     ) -> list[Detection | None] | None:
         if not texts:
             return []
-        if not self._busy.acquire(blocking=False):
-            logger.warning("injection detection skipped: previous run still busy")
+        detections = self._runner.run(
+            lambda: self._model.detect_many(texts), timeout_ms=timeout_ms
+        )
+        if detections is None:
             return None
-        result: dict[str, Any] = {}
-
-        def work() -> None:
-            try:
-                result["detections"] = self._model.detect_many(texts)
-            except Exception as exc:  # noqa: BLE001 - detection must not break callers
-                result["error"] = exc
-            finally:
-                self._busy.release()
-
-        started = time.perf_counter()
-        worker = threading.Thread(target=work, name="ai-memory-injection-scan", daemon=True)
-        worker.start()
-        worker.join(max(1, int(timeout_ms)) / 1000.0)
-        elapsed_ms = (time.perf_counter() - started) * 1000.0
-        if worker.is_alive():
-            logger.warning(
-                "injection detection timed out after %.1f ms; leaving text unmarked", elapsed_ms
-            )
-            return None
-        if "error" in result:
-            logger.warning(
-                "injection detection failed: %s", type(result["error"]).__name__
-            )
-            return None
-        detections = result.get("detections")
         if not isinstance(detections, list) or len(detections) != len(texts):
             logger.warning("injection detection returned an unexpected result shape")
             return None
         return detections
 
 
-_SERVICE_LOCK = threading.Lock()
-_SERVICE: tuple[tuple[str, int, int], InjectionService | None] | None = None
-
-
-def get_service() -> InjectionService | None:
-    global _SERVICE
+def _service_key() -> tuple[str, int, int] | None:
     if not (
         bool(getattr(rt, "INJECTION_WRITE", False))
         or bool(getattr(rt, "INJECTION_SEARCH", False))
@@ -267,37 +197,44 @@ def get_service() -> InjectionService | None:
     directory = str(getattr(rt, "INJECTION_DIR", "") or "").strip()
     if not directory:
         return None
-    threads = int(getattr(rt, "INJECTION_THREADS", 4))
-    max_length = int(getattr(rt, "INJECTION_MAX_LENGTH", 2048))
-    key = (directory, threads, max_length)
-    with _SERVICE_LOCK:
-        if _SERVICE is not None and _SERVICE[0] == key:
-            return _SERVICE[1]
-        service: InjectionService | None = None
-        if model_ready(directory):
-            try:
-                service = InjectionService(
-                    InjectionModel(
-                        Path(directory).expanduser(), max_length=max_length, threads=threads
-                    )
-                )
-                logger.info(
-                    "injection model=%s dir=%s threads=%s", service.name, directory, threads
-                )
-            except Exception as exc:  # noqa: BLE001 - keep requests up
-                logger.warning("injection model load failed: %s", exc)
-        else:
-            logger.warning(
-                "injection detection enabled but model files are missing in %s", directory
-            )
-        _SERVICE = (key, service)
+    return (
+        directory,
+        int(getattr(rt, "INJECTION_THREADS", 4)),
+        int(getattr(rt, "INJECTION_MAX_LENGTH", 2048)),
+    )
+
+
+def _load_service(directory: str, threads: int, max_length: int) -> InjectionService | None:
+    if not model_ready(directory):
+        logger.warning(
+            "injection detection enabled but model files are missing in %s", directory
+        )
+        return None
+    try:
+        model = InjectionModel(
+            Path(directory).expanduser(), max_length=max_length, threads=threads
+        )
+        service = InjectionService(model)
+        logger.info(
+            "injection model=%s dir=%s threads=%s", service.name, directory, threads
+        )
         return service
+    except Exception as exc:  # noqa: BLE001 - keep requests up
+        logger.warning("injection model load failed: %s", exc)
+        return None
+
+
+_SERVICE = onnx_support.LazyService(
+    label="injection detection", key_fn=_service_key, loader=_load_service
+)
+
+
+def get_service() -> InjectionService | None:
+    return _SERVICE.get()
 
 
 def reset_service() -> None:
-    global _SERVICE
-    with _SERVICE_LOCK:
-        _SERVICE = None
+    _SERVICE.reset()
 
 
 def _timeout_ms() -> int:
