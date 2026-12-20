@@ -4812,6 +4812,7 @@ def _reload_models() -> str | None:
 _LIVE_GROUPS = {
     "llm": "models",
     "small_llm": "small_llm",
+    "rerank": "rerank",
     "embedding": "models",
     "cache": "cache",
     "redis": "cache",
@@ -4904,6 +4905,8 @@ _RUNTIME_HOT = frozenset(
         "AI_MEMORY_ONNX_RERANK_TIMEOUT_MS",
         "AI_MEMORY_ONNX_RERANK_MAX_LENGTH",
         "AI_MEMORY_ONNX_RERANK_THREADS",
+        "AI_MEMORY_RERANK_PROVIDER",
+        "AI_MEMORY_RERANK_TIMEOUT_MS",
         "AI_MEMORY_INJECTION_WRITE",
         "AI_MEMORY_INJECTION_SEARCH",
         "AI_MEMORY_INJECTION_DIR",
@@ -4919,6 +4922,7 @@ _RUNTIME_HOT = frozenset(
         "AI_MEMORY_BRIEF_COMPRESS",
         "AI_MEMORY_BRIEF_COMPRESS_TIMEOUT_MS",
         "AI_MEMORY_BRIEF_COMPRESS_CACHE_TTL",
+        "AI_MEMORY_BRIEF_COMPRESS_MAX_TOKENS",
         "AI_MEMORY_SKILL_DRAFT_LLM",
         "AI_MEMORY_SKILL_DRAFT_TIMEOUT_MS",
         "AI_MEMORY_SKILL_DRAFT_MIN",
@@ -4952,6 +4956,11 @@ _LIVE_ENV_KEYS = {
         "AI_MEMORY_SMALL_LLM_DIR",
         "AI_MEMORY_SMALL_LLM_CHAT_FORMAT",
         "AI_MEMORY_SMALL_LLM_API_KEY",
+    ),
+    "rerank": (
+        "AI_MEMORY_RERANK_MODEL",
+        "AI_MEMORY_RERANK_BASE_URL",
+        "AI_MEMORY_RERANK_API_KEY",
     ),
     "cache": ("AI_MEMORY_EMBED_CACHE_BACKEND", "AI_MEMORY_REDIS_URL", "AI_MEMORY_GARNET_URL"),
     "queue": (
@@ -5145,6 +5154,13 @@ def apply_live_config(kind: str) -> tuple[bool, str | None]:
             from app import small_llm
 
             small_llm.reset_provider()
+        return True, None
+    if group == "rerank":
+        if after != before:
+            rt.reload_operator_switches()
+            from app import local_rerank
+
+            local_rerank.reset_service()
         return True, None
     if after == before:
         return True, None

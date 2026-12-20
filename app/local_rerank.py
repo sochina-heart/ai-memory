@@ -1,16 +1,24 @@
-"""Optional local ONNX cross-encoder reranking for hybrid search.
+"""Optional hybrid-search reranking via local ONNX or MoArk remote API.
 
 The product path is off by default. When enabled, only the RRF top N (default 20)
 are scored, then the existing MMR/diversity pass truncates to the requested K.
 Any missing model, runtime error, busy session, or timeout falls back to the
 original RRF order; search never fails because reranking failed.
+
+Provider `onnx` uses a local cross-encoder ONNX model. Provider `moark` calls a
+Cohere/Jina-style `/rerank` endpoint (default Gitee MoArk) with requests capped
+at 24 documents so the free <25-candidate tier is respected with no concurrency
+dependence.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,12 +32,24 @@ logger = logging.getLogger("ai-memory-mcp")
 _MODEL_FILES = ("model_int8.onnx", "model_quantized.onnx", "model.onnx")
 _TOKENIZER_FILE = "tokenizer.json"
 _BATCH_SIZE = 8
+_MOARK_BATCH = 24
 
 
 def model_ready(directory: str | Path) -> bool:
     return onnx_support.model_ready(
         directory, model_names=_MODEL_FILES, tokenizer_file=_TOKENIZER_FILE
     )
+
+
+def _provider() -> str:
+    value = str(getattr(rt, "RERANK_PROVIDER", "onnx") or "onnx").strip().lower()
+    return value if value in {"onnx", "moark", "dashscope"} else "onnx"
+
+
+def _provider_timeout_ms() -> int:
+    if _provider() in {"moark", "dashscope"}:
+        return int(getattr(rt, "RERANK_TIMEOUT_MS", 15000))
+    return int(getattr(rt, "ONNX_RERANK_TIMEOUT_MS", 1500))
 
 
 class RerankModel:
@@ -85,12 +105,188 @@ class RerankModel:
         return scores[: len(docs)]
 
 
-class RerankService:
-    """Bounded ONNX runner plus cross-encoder sorting strategy."""
+class MoArkRerankModel:
+    """Remote `/rerank` client. Documents are chunked to keep each request < 25."""
 
-    def __init__(self, model: RerankModel) -> None:
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_key: str,
+        model: str,
+        timeout_ms: int = 15000,
+    ) -> None:
+        base = (base_url or "").strip().rstrip("/")
+        if not base or not (model or "").strip():
+            raise RuntimeError("远程重排需要接口地址和模型名")
+        self._url = f"{base}/rerank"
+        self._api_key = (api_key or "").strip()
+        self._timeout_s = max(1.0, float(timeout_ms) / 1000.0)
+        self.name = model.strip()
+
+    def _score_chunk(self, query: str, docs: Sequence[str]) -> list[float]:
+        payload = {
+            "model": self.name,
+            "query": query,
+            "documents": list(docs),
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "X-Failover-Enabled": "true",
+            "User-Agent": "ai-memory-rerank/1",
+        }
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        request = urllib.request.Request(
+            self._url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self._timeout_s) as response:
+                body = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"rerank API HTTP {exc.code}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"rerank API failed: {type(exc).__name__}") from exc
+        if not isinstance(body, dict):
+            raise RuntimeError("rerank API returned non-object JSON")
+        rows = body.get("results")
+        if not isinstance(rows, list):
+            rows = body.get("data")
+        if not isinstance(rows, list):
+            raise RuntimeError("rerank API returned no results list")
+        scores = [float("-inf")] * len(docs)
+        seen: set[int] = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                index = int(row.get("index"))
+            except (TypeError, ValueError):
+                continue
+            raw_score = row.get("relevance_score", row.get("score"))
+            if raw_score is None:
+                continue
+            try:
+                score = float(raw_score)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= index < len(docs):
+                scores[index] = score
+                seen.add(index)
+        if not seen:
+            raise RuntimeError("rerank API returned no usable scores")
+        return scores
+
+    def score_pairs(self, query: str, docs: Sequence[str]) -> list[float]:
+        if not docs:
+            return []
+        scores: list[float] = []
+        for start in range(0, len(docs), _MOARK_BATCH):
+            batch = list(docs[start : start + _MOARK_BATCH])
+            scores.extend(self._score_chunk(query, batch))
+        return scores
+
+
+class DashScopeRerankModel:
+    """Alibaba Cloud Model Studio (DashScope) text-rerank client."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_key: str,
+        model: str,
+        timeout_ms: int = 15000,
+    ) -> None:
+        endpoint = (base_url or "").strip().rstrip("/")
+        model_name = (model or "").strip()
+        api_key = (api_key or "").strip()
+        if not endpoint or not model_name or not api_key:
+            raise RuntimeError("DashScope 重排需要接口地址、模型名和 API key")
+        self._url = endpoint
+        if "qianwenaiapi" in endpoint and not endpoint.endswith("/text-rerank"):
+            self._url = (
+                "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank"
+            )
+        self._api_key = api_key
+        self._timeout_s = max(1.0, float(timeout_ms) / 1000.0)
+        self.name = model_name
+
+    def _score_chunk(self, query: str, docs: Sequence[str]) -> list[float]:
+        payload = {
+            "model": self.name,
+            "input": {"query": query, "documents": list(docs)},
+            "parameters": {"return_documents": False},
+        }
+        request = urllib.request.Request(
+            self._url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self._api_key}",
+                "Content-Type": "application/json",
+                "User-Agent": "ai-memory-rerank/1",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self._timeout_s) as response:
+                body = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                raw = exc.read().decode("utf-8", "ignore")
+                parsed = json.loads(raw)
+                detail = str(parsed.get("message") or parsed.get("code") or "")[:120]
+            except Exception:
+                detail = ""
+            raise RuntimeError(
+                f"DashScope rerank HTTP {exc.code}" + (f": {detail}" if detail else "")
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"DashScope rerank failed: {type(exc).__name__}") from exc
+        if not isinstance(body, dict):
+            raise RuntimeError("DashScope rerank returned non-object JSON")
+        output = body.get("output")
+        rows = output.get("results") if isinstance(output, dict) else None
+        if not isinstance(rows, list):
+            rows = body.get("results")
+        if not isinstance(rows, list):
+            raise RuntimeError("DashScope rerank returned no results list")
+        scores = [float("-inf")] * len(docs)
+        seen: set[int] = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                index = int(row.get("index"))
+                score = float(row.get("relevance_score", row.get("score")))
+            except (TypeError, ValueError):
+                continue
+            if 0 <= index < len(docs):
+                scores[index] = score
+                seen.add(index)
+        if not seen:
+            raise RuntimeError("DashScope rerank returned no usable scores")
+        return scores
+
+    def score_pairs(self, query: str, docs: Sequence[str]) -> list[float]:
+        if not docs:
+            return []
+        scores: list[float] = []
+        for start in range(0, len(docs), _MOARK_BATCH):
+            scores.extend(self._score_chunk(query, list(docs[start : start + _MOARK_BATCH])))
+        return scores
+
+
+class RerankService:
+    """Bounded runner plus cross-encoder sorting strategy (local or remote)."""
+
+    def __init__(self, model: RerankModel | MoArkRerankModel | DashScopeRerankModel) -> None:
         self._model = model
-        self._runner = onnx_support.BoundedRunner("local rerank", metric_kind="rerank")
+        self._runner = onnx_support.BoundedRunner("rerank", metric_kind="rerank")
         self.name = model.name
 
     def stats(self) -> dict[str, Any]:
@@ -126,7 +322,7 @@ class RerankService:
             return None
         if len(scores) != len(candidates):
             logger.warning(
-                "local rerank returned %d scores for %d candidates; using RRF order",
+                "rerank returned %d scores for %d candidates; using RRF order",
                 len(scores),
                 len(candidates),
             )
@@ -141,54 +337,162 @@ class RerankService:
         return ranked
 
 
-def _service_key() -> tuple[str, int, int] | None:
+def _service_key() -> tuple[Any, ...] | None:
     if not bool(getattr(rt, "ONNX_RERANK", False)):
         return None
+    provider = _provider()
+    if provider in {"moark", "dashscope"}:
+        base_url = str(getattr(rt, "RERANK_BASE_URL", "") or "").strip()
+        model = str(getattr(rt, "RERANK_MODEL", "") or "").strip()
+        if not base_url or not model:
+            return None
+        import hashlib
+
+        api_key = str(getattr(rt, "RERANK_API_KEY", "") or "")
+        return (
+            provider,
+            base_url,
+            model,
+            hashlib.sha256(api_key.encode()).hexdigest(),
+            _provider_timeout_ms(),
+        )
     directory = str(getattr(rt, "ONNX_RERANK_DIR", "") or "").strip()
     if not directory:
         return None
     return (
+        "onnx",
         directory,
         int(getattr(rt, "ONNX_RERANK_THREADS", 4)),
         int(getattr(rt, "ONNX_RERANK_MAX_LENGTH", 512)),
     )
 
 
-def _load_service(directory: str, threads: int, max_length: int) -> RerankService | None:
-    if not model_ready(directory):
-        logger.warning("local rerank enabled but model files are missing in %s", directory)
-        return None
-    try:
-        model = RerankModel(
-            Path(directory).expanduser(), max_length=max_length, threads=threads
-        )
-        service = RerankService(model)
-        logger.info("local rerank model=%s dir=%s threads=%s", service.name, directory, threads)
-        return service
-    except Exception as exc:  # noqa: BLE001 - keep search up
-        logger.warning("local rerank model load failed: %s", exc)
-        return None
+def _load_service(*key: Any) -> RerankService | None:
+    provider = str(key[0]) if key else ""
+    if provider in {"moark", "dashscope"}:
+        kind, base_url, model, _key_hash, timeout_ms = key
+        api_key = str(getattr(rt, "RERANK_API_KEY", "") or "")
+        if not api_key:
+            logger.warning("%s rerank enabled but API key is empty", kind)
+            return None
+        try:
+            if kind == "dashscope":
+                client = DashScopeRerankModel(
+                    base_url=str(base_url),
+                    api_key=api_key,
+                    model=str(model),
+                    timeout_ms=int(timeout_ms),
+                )
+            else:
+                client = MoArkRerankModel(
+                    base_url=str(base_url),
+                    api_key=api_key,
+                    model=str(model),
+                    timeout_ms=int(timeout_ms),
+                )
+            service = RerankService(client)
+            logger.info("rerank provider=%s model=%s base_url=%s", kind, service.name, base_url)
+            return service
+        except Exception as exc:  # noqa: BLE001 - keep search up
+            logger.warning("%s rerank setup failed: %s", kind, exc)
+            return None
+    if provider == "onnx":
+        _kind, directory, threads, max_length = key
+        if not model_ready(directory):
+            logger.warning("rerank enabled but ONNX model files are missing in %s", directory)
+            return None
+        try:
+            model = RerankModel(
+                Path(str(directory)).expanduser(),
+                max_length=int(max_length),
+                threads=int(threads),
+            )
+            service = RerankService(model)
+            logger.info(
+                "rerank provider=onnx model=%s dir=%s threads=%s",
+                service.name,
+                directory,
+                threads,
+            )
+            return service
+        except Exception as exc:  # noqa: BLE001 - keep search up
+            logger.warning("local rerank model load failed: %s", exc)
+            return None
+    return None
 
 
 _SERVICE = onnx_support.LazyService(
-    label="local rerank", key_fn=_service_key, loader=_load_service
+    label="rerank", key_fn=_service_key, loader=_load_service
 )
 
 
 def get_service() -> RerankService | None:
-    """Lazy singleton keyed by the configured directory and session knobs."""
+    """Lazy singleton keyed by provider settings."""
     return _SERVICE.get()
 
 
+def create_eval_model(
+    model_dir: str = "",
+) -> tuple[RerankModel | MoArkRerankModel | DashScopeRerankModel, str]:
+    """Build a model for offline evaluation, bypassing the ONNX_RERANK switch."""
+    if model_dir.strip():
+        directory = Path(model_dir).expanduser()
+        model = RerankModel(
+            directory,
+            max_length=int(getattr(rt, "ONNX_RERANK_MAX_LENGTH", 512)),
+            threads=int(getattr(rt, "ONNX_RERANK_THREADS", 4)),
+        )
+        return model, "onnx"
+    provider = _provider()
+    if provider in {"moark", "dashscope"}:
+        base_url = str(getattr(rt, "RERANK_BASE_URL", "") or "").strip()
+        model_name = str(getattr(rt, "RERANK_MODEL", "") or "").strip()
+        api_key = str(getattr(rt, "RERANK_API_KEY", "") or "").strip()
+        if not base_url or not model_name or not api_key:
+            raise RuntimeError(
+                f"远程重排（{provider}）配置不完整：需要 base_url、model 和 api_key"
+            )
+        if provider == "dashscope":
+            return (
+                DashScopeRerankModel(
+                    base_url=base_url,
+                    api_key=api_key,
+                    model=model_name,
+                    timeout_ms=_provider_timeout_ms(),
+                ),
+                provider,
+            )
+        return (
+            MoArkRerankModel(
+                base_url=base_url,
+                api_key=api_key,
+                model=model_name,
+                timeout_ms=_provider_timeout_ms(),
+            ),
+            provider,
+        )
+    directory = str(getattr(rt, "ONNX_RERANK_DIR", "") or "").strip()
+    if not model_ready(directory):
+        raise RuntimeError(f"重排 ONNX 模型目录不完整：{directory or '(空)'}")
+    return (
+        RerankModel(
+            Path(directory).expanduser(),
+            max_length=int(getattr(rt, "ONNX_RERANK_MAX_LENGTH", 512)),
+            threads=int(getattr(rt, "ONNX_RERANK_THREADS", 4)),
+        ),
+        "onnx",
+    )
+
+
 _WARMUP_LOCK = threading.Lock()
-_WARMUP: dict[tuple[str, int, int], dict[str, Any]] = {}
+_WARMUP: dict[tuple[Any, ...], dict[str, Any]] = {}
 
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _record_warmup(key: tuple[str, int, int], ok: bool, elapsed_ms: float, error: str = "") -> None:
+def _record_warmup(key: tuple[Any, ...], ok: bool, elapsed_ms: float, error: str = "") -> None:
     with _WARMUP_LOCK:
         _WARMUP[key] = {
             "ok": ok,
@@ -207,36 +511,44 @@ def warmup() -> dict[str, Any]:
     service = get_service()
     if service is None:
         _record_warmup(key, False, (time.perf_counter() - started) * 1000.0, "model_unavailable")
-        logger.warning("local rerank warmup skipped: model unavailable")
+        logger.warning("rerank warmup skipped: model unavailable")
         return status()
-    timeout = int(getattr(rt, "ONNX_RERANK_TIMEOUT_MS", 1500))
+    timeout = _provider_timeout_ms()
     ok = service.warmup(max(50, timeout))
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     _record_warmup(key, ok, elapsed_ms, "" if ok else "warmup_failed")
     if ok:
-        logger.info("local rerank warmup ready elapsed_ms=%.1f", elapsed_ms)
+        logger.info("rerank warmup ready elapsed_ms=%.1f", elapsed_ms)
     else:
-        logger.warning("local rerank warmup failed elapsed_ms=%.1f", elapsed_ms)
+        logger.warning("rerank warmup failed elapsed_ms=%.1f", elapsed_ms)
     return status()
 
 
 def status() -> dict[str, Any]:
     """Live configuration, model readiness, warmup and bounded-runner counters."""
     enabled = bool(getattr(rt, "ONNX_RERANK", False))
+    provider = _provider()
     directory = str(getattr(rt, "ONNX_RERANK_DIR", "") or "").strip()
-    ready = model_ready(directory) if directory else False
+    base_url = str(getattr(rt, "RERANK_BASE_URL", "") or "").strip()
+    model_name = str(getattr(rt, "RERANK_MODEL", "") or "").strip()
+    if provider in {"moark", "dashscope"}:
+        ready = bool(base_url and model_name and str(getattr(rt, "RERANK_API_KEY", "") or ""))
+    else:
+        ready = model_ready(directory) if directory else False
     service = _SERVICE.peek()
     key = _service_key()
     with _WARMUP_LOCK:
         warm = dict(_WARMUP[key]) if key is not None and key in _WARMUP else None
     return {
         "enabled": enabled,
+        "provider": provider,
         "directory": directory,
+        "base_url": base_url,
         "ready": ready,
         "loaded": service is not None,
-        "model": service.name if service is not None else "",
+        "model": service.name if service is not None else (model_name or ""),
         "top_n": int(getattr(rt, "ONNX_RERANK_TOP_N", 20)),
-        "timeout_ms": int(getattr(rt, "ONNX_RERANK_TIMEOUT_MS", 1500)),
+        "timeout_ms": _provider_timeout_ms(),
         "max_length": int(getattr(rt, "ONNX_RERANK_MAX_LENGTH", 512)),
         "threads": int(getattr(rt, "ONNX_RERANK_THREADS", 4)),
         "warmup": warm,
@@ -274,7 +586,5 @@ def rerank_items(
     if service is None:
         return None
     limit = int(getattr(rt, "ONNX_RERANK_TOP_N", 20) if top_n is None else top_n)
-    timeout = int(
-        getattr(rt, "ONNX_RERANK_TIMEOUT_MS", 1500) if timeout_ms is None else timeout_ms
-    )
+    timeout = int(_provider_timeout_ms() if timeout_ms is None else timeout_ms)
     return service.rerank(query, items, top_n=limit, timeout_ms=timeout)

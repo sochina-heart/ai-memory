@@ -23,6 +23,7 @@ const MISSING: Record<string, string> = {
 const MOVED = new Set([
   'llm',
   'embedding',
+  'rerank',
   'storage',
   's3',
   'ftp',

@@ -12,7 +12,7 @@ import random
 import threading
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -166,16 +166,30 @@ class OpenAICompatLLM:
         self.max_tokens = max_tokens
         self.timeout = timeout
 
-    def generate_response(self, messages: list[dict[str, str]]) -> str:
+    def generate_response(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        extra: Mapping[str, Any] | None = None,
+    ) -> str:
+        payload_body: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+        }
+        if extra:
+            payload_body.update(
+                {
+                    str(key): value
+                    for key, value in extra.items()
+                    if str(key) not in {"model", "messages"}
+                }
+            )
         payload = _post_json(
             f"{self.base_url}/chat/completions",
             self.api_key,
-            {
-                "model": self.model,
-                "messages": messages,
-                "temperature": self.temperature,
-                "max_tokens": self.max_tokens,
-            },
+            payload_body,
             timeout=self.timeout,
         )
         choices = payload.get("choices") or []

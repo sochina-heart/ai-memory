@@ -339,10 +339,12 @@ def reload_operator_switches() -> None:
     global CONFLICT_REVIEW, CONFLICT_REVIEW_INTERVAL, CONFLICT_REVIEW_LIMIT
     global ONNX_RERANK, ONNX_RERANK_DIR, ONNX_RERANK_TOP_N, ONNX_RERANK_TIMEOUT_MS
     global ONNX_RERANK_MAX_LENGTH, ONNX_RERANK_THREADS
+    global RERANK_PROVIDER, RERANK_MODEL, RERANK_BASE_URL, RERANK_API_KEY, RERANK_TIMEOUT_MS
     global INJECTION_WRITE, INJECTION_SEARCH, INJECTION_DIR, INJECTION_THRESHOLD
     global INJECTION_HIGH, INJECTION_TIMEOUT_MS, INJECTION_MAX_LENGTH, INJECTION_THREADS
     global QUERY_REWRITE, QUERY_REWRITE_MODE, QUERY_REWRITE_COUNT, QUERY_REWRITE_TIMEOUT_MS
     global BRIEF_COMPRESS, BRIEF_COMPRESS_TIMEOUT_MS, BRIEF_COMPRESS_CACHE_TTL
+    global BRIEF_COMPRESS_MAX_TOKENS
     global SKILL_DRAFT_LLM, SKILL_DRAFT_TIMEOUT_MS, SKILL_DRAFT_MIN, SKILL_DRAFT_DIR
     global REWRITE_EVAL, REWRITE_EVAL_INTERVAL, REWRITE_EVAL_LIMIT, REWRITE_EVAL_MODES
     global SMALL_LLM, SMALL_LLM_RATIO, SMALL_LLM_TASKS, SMALL_LLM_TIMEOUT_MS
@@ -454,6 +456,16 @@ def reload_operator_switches() -> None:
         "AI_MEMORY_ONNX_RERANK_MAX_LENGTH", 512, 64, 8192
     )
     ONNX_RERANK_THREADS = _bounded_switch("AI_MEMORY_ONNX_RERANK_THREADS", 4, 1, 64)
+    rerank_provider = _env("AI_MEMORY_RERANK_PROVIDER", "onnx").strip().lower()
+    RERANK_PROVIDER = (
+        rerank_provider if rerank_provider in {"onnx", "moark", "dashscope"} else "onnx"
+    )
+    RERANK_MODEL = _env("AI_MEMORY_RERANK_MODEL", "")
+    RERANK_BASE_URL = _env("AI_MEMORY_RERANK_BASE_URL", "").rstrip("/")
+    RERANK_API_KEY = _env("AI_MEMORY_RERANK_API_KEY", "")
+    RERANK_TIMEOUT_MS = _bounded_switch(
+        "AI_MEMORY_RERANK_TIMEOUT_MS", 15000, 100, 60000
+    )
     INJECTION_WRITE = _env_bool("AI_MEMORY_INJECTION_WRITE", False)
     INJECTION_SEARCH = _env_bool("AI_MEMORY_INJECTION_SEARCH", False)
     INJECTION_DIR = _env("AI_MEMORY_INJECTION_DIR", "")
@@ -478,10 +490,13 @@ def reload_operator_switches() -> None:
     )
     BRIEF_COMPRESS = _env_bool("AI_MEMORY_BRIEF_COMPRESS", False)
     BRIEF_COMPRESS_TIMEOUT_MS = _bounded_switch(
-        "AI_MEMORY_BRIEF_COMPRESS_TIMEOUT_MS", 3000, 100, 60000
+        "AI_MEMORY_BRIEF_COMPRESS_TIMEOUT_MS", 15000, 100, 60000
     )
     BRIEF_COMPRESS_CACHE_TTL = max(
         0.0, _env_float("AI_MEMORY_BRIEF_COMPRESS_CACHE_TTL", 3600.0)
+    )
+    BRIEF_COMPRESS_MAX_TOKENS = _bounded_switch(
+        "AI_MEMORY_BRIEF_COMPRESS_MAX_TOKENS", 4096, 256, 8192
     )
     SKILL_DRAFT_LLM = _env_bool("AI_MEMORY_SKILL_DRAFT_LLM", False)
     SKILL_DRAFT_TIMEOUT_MS = _bounded_switch(
@@ -937,6 +952,12 @@ ONNX_RERANK_TOP_N = _bounded_switch("AI_MEMORY_ONNX_RERANK_TOP_N", 20, 2, 20)
 ONNX_RERANK_TIMEOUT_MS = _bounded_switch("AI_MEMORY_ONNX_RERANK_TIMEOUT_MS", 1500, 50, 60000)
 ONNX_RERANK_MAX_LENGTH = _bounded_switch("AI_MEMORY_ONNX_RERANK_MAX_LENGTH", 512, 64, 8192)
 ONNX_RERANK_THREADS = _bounded_switch("AI_MEMORY_ONNX_RERANK_THREADS", 4, 1, 64)
+_rerank_provider = _env("AI_MEMORY_RERANK_PROVIDER", "onnx").strip().lower()
+RERANK_PROVIDER = _rerank_provider if _rerank_provider in {"onnx", "moark", "dashscope"} else "onnx"
+RERANK_MODEL = _env("AI_MEMORY_RERANK_MODEL", "")
+RERANK_BASE_URL = _env("AI_MEMORY_RERANK_BASE_URL", "").rstrip("/")
+RERANK_API_KEY = _env("AI_MEMORY_RERANK_API_KEY", "")
+RERANK_TIMEOUT_MS = _bounded_switch("AI_MEMORY_RERANK_TIMEOUT_MS", 15000, 100, 60000)
 INJECTION_WRITE = _env_bool("AI_MEMORY_INJECTION_WRITE", False)
 INJECTION_SEARCH = _env_bool("AI_MEMORY_INJECTION_SEARCH", False)
 INJECTION_DIR = _env("AI_MEMORY_INJECTION_DIR", "")
@@ -954,9 +975,12 @@ QUERY_REWRITE_TIMEOUT_MS = _bounded_switch(
 )
 BRIEF_COMPRESS = _env_bool("AI_MEMORY_BRIEF_COMPRESS", False)
 BRIEF_COMPRESS_TIMEOUT_MS = _bounded_switch(
-    "AI_MEMORY_BRIEF_COMPRESS_TIMEOUT_MS", 3000, 100, 60000
+    "AI_MEMORY_BRIEF_COMPRESS_TIMEOUT_MS", 15000, 100, 60000
 )
 BRIEF_COMPRESS_CACHE_TTL = max(0.0, _env_float("AI_MEMORY_BRIEF_COMPRESS_CACHE_TTL", 3600.0))
+BRIEF_COMPRESS_MAX_TOKENS = _bounded_switch(
+    "AI_MEMORY_BRIEF_COMPRESS_MAX_TOKENS", 4096, 256, 8192
+)
 SKILL_DRAFT_LLM = _env_bool("AI_MEMORY_SKILL_DRAFT_LLM", False)
 SKILL_DRAFT_TIMEOUT_MS = _bounded_switch("AI_MEMORY_SKILL_DRAFT_TIMEOUT_MS", 5000, 100, 60000)
 SKILL_DRAFT_MIN = _bounded_switch("AI_MEMORY_SKILL_DRAFT_MIN", 3, 1, 100)
@@ -2023,7 +2047,13 @@ def _reinforce(items: Sequence[dict[str, Any]]) -> None:
         item["last_accessed_at"] = now
 
 
-def _llm_summary(prompt: str, system: str | None = None, *, task: str = "") -> str:
+def _llm_summary(
+    prompt: str,
+    system: str | None = None,
+    *,
+    task: str = "",
+    options: Mapping[str, Any] | None = None,
+) -> str:
     messages = [
         {"role": "system", "content": system or summary_lib.SYSTEM_PROMPT},
         {"role": "user", "content": prompt},
@@ -2034,7 +2064,14 @@ def _llm_summary(prompt: str, system: str | None = None, *, task: str = "") -> s
         routed = small_llm.maybe_generate(messages, task=task)
         if routed is not None:
             return routed
-    raw = memory.llm.generate_response(messages=messages)
+    generate = memory.llm.generate_response
+    if options:
+        try:
+            raw = generate(messages=messages, extra=dict(options))
+        except TypeError:
+            raw = generate(messages=messages)
+    else:
+        raw = generate(messages=messages)
     if isinstance(raw, str):
         return raw
     if isinstance(raw, dict):

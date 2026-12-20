@@ -55,7 +55,7 @@ python -m app.relink --dead-letter
 
 | 用途 | 模型目录及文件 | 默认环境变量 |
 |---|---|---|
-| 融合后重排 | `bge-reranker-v2-m3-int8/`：`model_int8.onnx`（约 570 MB，超过 500 MB 可分片）、`tokenizer.json`、`config.json` | `AI_MEMORY_ONNX_RERANK=false`、`AI_MEMORY_ONNX_RERANK_DIR=<app-dir>/models/bge-reranker-v2-m3-int8` |
+| 融合后重排 | 本地 ONNX：`bge-reranker-v2-m3-int8/`（`model_int8.onnx`、`tokenizer.json`、`config.json`）；或远程档案：`provider=moark`（模力方舟 `/v1/rerank`）或 `provider=dashscope`（阿里云百炼 `qwen3.7-text-rerank` 的 `https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank`） | `AI_MEMORY_ONNX_RERANK=false`、`AI_MEMORY_RERANK_PROVIDER=onnx`（`onnx` / `moark` / `dashscope`）、`AI_MEMORY_ONNX_RERANK_DIR=<app-dir>/models/bge-reranker-v2-m3-int8`、`AI_MEMORY_RERANK_TIMEOUT_MS=15000` |
 | 注入检测（只标记） | `prompt-injection-guard-small/`：`model_quantized.onnx`（约 268 MB）、`tokenizer.json`、`config.json` | `AI_MEMORY_INJECTION_WRITE=false`、`AI_MEMORY_INJECTION_SEARCH=false`、`AI_MEMORY_INJECTION_DIR=<app-dir>/models/prompt-injection-guard-small` |
 
 模型文件放在 `<app-dir>/models/`（或任意 `AI_MEMORY_*_DIR` 指向的目录）。从 U 盘拷贝分片时先拼回：

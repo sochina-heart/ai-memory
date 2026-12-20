@@ -96,6 +96,17 @@ KINDS: dict[str, KindSpec] = {
         ),
         (_field("api_key", "密钥", "AI_MEMORY_API_KEY"),),
     ),
+    "rerank": KindSpec(
+        "rerank",
+        "重排",
+        True,
+        False,
+        (
+            FieldSpec("model", "模型", "AI_MEMORY_RERANK_MODEL", optional=True),
+            FieldSpec("base_url", "接口地址", "AI_MEMORY_RERANK_BASE_URL", optional=True),
+        ),
+        (FieldSpec("api_key", "密钥", "AI_MEMORY_RERANK_API_KEY", optional=True),),
+    ),
     "small_llm": KindSpec(
         "small_llm",
         "本地小模型",
@@ -924,6 +935,24 @@ KINDS: dict[str, KindSpec] = {
                 group="本地模型",
             ),
             FieldSpec(
+                "rerank_provider",
+                "重排提供方（默认 onnx）",
+                "AI_MEMORY_RERANK_PROVIDER",
+                choices=("onnx", "moark", "dashscope"),
+                optional=True,
+                group="本地模型",
+            ),
+            FieldSpec(
+                "rerank_timeout_ms",
+                "远程重排超时毫秒（默认 15000）",
+                "AI_MEMORY_RERANK_TIMEOUT_MS",
+                input="int",
+                low=100,
+                high=60000,
+                optional=True,
+                group="本地模型",
+            ),
+            FieldSpec(
                 "injection_write",
                 "写入时注入检测（只标记）",
                 "AI_MEMORY_INJECTION_WRITE",
@@ -1042,7 +1071,7 @@ KINDS: dict[str, KindSpec] = {
             ),
             FieldSpec(
                 "brief_compress_timeout_ms",
-                "简报压缩超时毫秒（默认 3000）",
+                "简报压缩超时毫秒（默认 15000）",
                 "AI_MEMORY_BRIEF_COMPRESS_TIMEOUT_MS",
                 input="int",
                 low=100,
@@ -1057,6 +1086,16 @@ KINDS: dict[str, KindSpec] = {
                 input="float",
                 low=0.0,
                 high=86400.0,
+                optional=True,
+                group="简报压缩",
+            ),
+            FieldSpec(
+                "brief_compress_max_tokens",
+                "简报压缩输出 token（默认 4096）",
+                "AI_MEMORY_BRIEF_COMPRESS_MAX_TOKENS",
+                input="int",
+                low=256,
+                high=8192,
                 optional=True,
                 group="简报压缩",
             ),
@@ -3143,6 +3182,8 @@ def _secret_required(kind: str, field: str, public: Mapping[str, Any]) -> bool:
     if kind in {"alert", "audit"} and field == "webhook_secret":
         return False
     if kind == "small_llm" and field == "api_key":
+        return False
+    if kind == "rerank" and field == "api_key":
         return False
     if kind == "neo4j" and field == "password":
         return bool(str(public.get("uri") or "").strip())

@@ -95,6 +95,17 @@
 
 上线后同一套题复测（2026-12-13，`eval-recall-2026-12-13-abstain.json`）：`recall@5` 0.960、`top1` 0.760、未命中 8、弃答集返回空 17/30，p50 986ms。对比门槛关闭时的 0.965 / 0.755 / 7 / 0-of-30：**可答集只掉 1 题，库外挡掉 17 条。** 剩下的 13 条库外问题顶分在 0.55–0.644，与可答集分布完全重叠，不拿真实召回换指标就到不了 30/30。
 
+### 本地 ONNX 重排与阿里云重排（2026-12-21，NAS 正式环境）
+
+同一套 200 题，`scripts/eval-rerank.py --questions data/eval-questions.json --top-n 20 --max-median-ms 1000`，hybrid 只重排 RRF 前 20 条，baseline 为同参数 original RRF；集合 `ai-memory-v5` 约 2876 点。
+
+| 日期/运行 | 提供方/模型 | recall@5 前→后 | top1 前→后 | 重排 p50 / p95 | 是否达标 | 备注 |
+|---|---|---|---|---|---|---|
+| 2026-12-21 本地 ONNX | `bge-reranker-v2-m3-int8`（4 线程） | 0.845→0.940 | 0.365→0.850 | 7006 / 12350 ms | 否 | 质量高但延迟约为检索 p50 的 40 倍，不接热路径；报告 `data/rerank/rerank-20261220T182147Z.json` |
+| 2026-12-21 阿里云按量 | `qwen3.7-text-rerank`（DashScope） | 0.825→0.955 | 0.355→0.820 | 366.5 / 666.0 ms | 是 | token 订阅计划无 rerank 模型；改用按量付费 key。报告 `data/rerank/rerank-20261220T190917Z.json`，检索 p50 144.5ms，截断 45 题；重排开关仍需在配置页显式打开 |
+
+读法：本地 ONNX 质量提升明显但 CPU 延迟不可接受；阿里云 `qwen3.7-text-rerank` 在延迟约 0.37s/次时同样把 recall@5 提升 13pp、top1 提升 46.5pp，满足接入标准。重排仍保持默认关闭，不作为默认热路径。
+
 ### 查询改写消融（2026-12-21，NAS 正式环境）
 
 同一套 200 + 30 题，`scripts/eval-rewrite.py --questions data/eval-questions.json --modes rewrite,hyde,multi --count 3 --timeout-ms 5000`，集合 `ai-memory-v5` 当前 2876 点，嵌入 `qwen3-embedding-0.6b`，对话模型 `deepseek-v4.1-flash-1214`，报告留在 NAS `data/rewrite/rewrite-20261220T174048Z.json`。产品查询改写强制关闭，baseline 走原 hybrid；`rewrite`/`hyde` 单路二次检索，`multi` 用原查询加 3 条变体做 RRF 合并。

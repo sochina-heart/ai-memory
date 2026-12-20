@@ -108,15 +108,11 @@ def run(
     if not items:
         print("题面文件里没有可用问题", file=sys.stderr)
         return 1
-    directory = model_dir.strip() or str(getattr(rt, "ONNX_RERANK_DIR", "") or "").strip()
-    if not local_rerank.model_ready(directory):
-        print(f"重排模型目录不完整：{directory or '(空)'}", file=sys.stderr)
+    try:
+        model, provider = local_rerank.create_eval_model(model_dir)
+    except RuntimeError as exc:
+        print(f"重排模型不可用：{exc}", file=sys.stderr)
         return 1
-    model = local_rerank.RerankModel(
-        Path(directory).expanduser(),
-        max_length=int(getattr(rt, "ONNX_RERANK_MAX_LENGTH", 512)),
-        threads=int(getattr(rt, "ONNX_RERANK_THREADS", 4)),
-    )
     rt._connect_memory()
     saved_rerank = getattr(rt, "ONNX_RERANK", False)
     rt.ONNX_RERANK = False
@@ -204,6 +200,7 @@ def run(
         "max_median_ms": max_median_ms,
         "meets_criteria": meets,
         "model": model.name,
+        "provider": provider,
     }
     report = {
         "meta": {
@@ -211,7 +208,10 @@ def run(
             "questions_file": str(questions_path),
             "collection": rt.COLLECTION,
             "embed_model": rt.EMBED_MODEL,
-            "model_dir": directory,
+            "model": model.name,
+            "provider": provider,
+            "model_dir": model_dir.strip() or str(getattr(rt, "ONNX_RERANK_DIR", "") or "").strip(),
+            "base_url": str(getattr(rt, "RERANK_BASE_URL", "") or ""),
             "mode": _MODE,
         },
         "summary": summary,
