@@ -185,7 +185,7 @@ brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有�
 - **缺口聚类**：读取 `retrieval_gap` 里最近 `AI_MEMORY_GAP_CLUSTER_DAYS` 天、最多 `AI_MEMORY_GAP_CLUSTER_LIMIT` 条已脱敏查询，让对话模型按主题聚类，给出代表查询、来源缺口编号和建议补充的记忆方向。报告写到 `data/gap-clusters/clusters-*.json` 和 `latest.json`，可重复运行；模型失败时退回按归一化查询分组的规则结果，并标 `fallback`。只读，不写记忆。
 - **冲突建议**：候选对来自「可合并」的待审近重，以及同 scope 内核心槽 / 日终摘要 / 蒸馏事实之间文本相近的跨层对。对话模型给出 `duplicate` / `conflict` / `stale` / `supersede` / `ignore` / `review` 和理由；`supersede` / `stale` 会附建议保留的表述。报告写到 `data/conflicts/conflict-*.json` 和 `latest.json`，结论只作建议；核心槽和受保护记忆不会被建议失效。页面「确认」对 `supersede` / `stale` 才把失效侧标成 `superseded_by` + `invalid_at`（拿写锁、写 `memory_audit`），其余动作只记录确认 / 忽略。周期巡检结果也挂到记忆巡检报告的 `conflicts` 字段。
 
-三个任务的读写接口：`GET/POST /dashboard/eval-answer`、`GET/POST /dashboard/gap-clusters`、`GET/POST /dashboard/conflict-review`；冲突建议的人工决定走 `POST /dashboard/conflict-review/decide`，请求体 `{"suggestion_id":"...","decision":"accepted|dismissed"}`。定时任务页可改开关、间隔和每轮上限，并查看 `data/eval_answer/`、`data/gap_cluster/`、`data/conflict_review/` 里的执行记录。`docs/testing/2026-12-20-pending-ai-diagnostics.md` 列待生成用例。
+三个任务的读写接口：`GET/POST /dashboard/eval-answer`、`GET/POST /dashboard/gap-clusters`、`GET/POST /dashboard/conflict-review`；冲突建议的人工决定走 `POST /dashboard/conflict-review/decide`，请求体 `{"suggestion_id":"...","decision":"accepted|dismissed"}`。定时任务页可改开关、间隔和每轮上限，并查看 `data/eval_answer/`、`data/gap_cluster/`、`data/conflict_review/` 里的执行记录。用例在 `tests/test_eval_answer.py`、`tests/test_gap_clusters.py`、`tests/test_conflict_review.py`。
 
 `GET /metrics` 用 Prometheus 文本给出检索耗时、拒答次数、队列深度、备份失败和图库熔断。设了访问令牌就要带 Bearer。告警 webhook 在「系统设置 → 应用配置」里改，抓取方式见 [operations.md](../operations/operations.md)。
 

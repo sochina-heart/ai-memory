@@ -296,6 +296,14 @@ def _answer(llm: Any, question: str, results: list[dict[str, Any]]) -> dict[str,
             "error": "parse",
             "elapsed_ms": round(elapsed, 1),
         }
+    if not str(body.get("answer") or "").strip():
+        return {
+            "answer": diag.clean_text(raw, _ANSWER_CAP) or "材料不足",
+            "citations": [],
+            "confidence": "",
+            "error": "parse",
+            "elapsed_ms": round(elapsed, 1),
+        }
     confidence = str(body.get("confidence") or "").strip().lower()
     if confidence not in {"high", "medium", "low"}:
         confidence = ""

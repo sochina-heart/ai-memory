@@ -38,6 +38,9 @@ def test_all_eight_jobs_are_listed(db: Path) -> None:
         "backup",
         "eval_recall",
         "eval_feedback",
+        "eval_answer",
+        "gap_cluster",
+        "conflict_review",
     ]
 
 

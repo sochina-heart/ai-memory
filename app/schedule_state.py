@@ -41,6 +41,9 @@ JOBS: tuple[tuple[str, str, str], ...] = (
     ("backup", "每日备份", "备份"),
     ("eval_recall", "召回测评", "测评"),
     ("eval_feedback", "负反馈回归", "测评"),
+    ("eval_answer", "答案级评测", "测评"),
+    ("gap_cluster", "检索缺口聚类", "测评"),
+    ("conflict_review", "冲突与失效建议", "审核"),
 )
 
 _JOB_KEYS = frozenset(key for key, _label, _group in JOBS)

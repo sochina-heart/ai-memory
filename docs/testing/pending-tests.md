@@ -2,10 +2,7 @@
 
 已经进套件的行为以 `tests/` 为准。这份清单只列待生成项，已生成的用例直接进 `tests/`。
 
-当前待生成项：
-
-- [2026-12-20 近重 AI 预审](2026-12-20-pending-dedupe-pre-review.md)
-- [2026-12-20 答案评测、缺口聚类、冲突建议](2026-12-20-pending-ai-diagnostics.md)
+当前没有待生成项。近重 AI 预审的用例在 `tests/test_dedupe_review.py` 与 `tests/test_dedupe_review_schedule.py`；答案级评测、缺口聚类和冲突建议的用例在 `tests/test_eval_answer.py`、`tests/test_gap_clusters.py`、`tests/test_conflict_review.py`。
 
 评测基线在 [eval-history.md](eval-history.md)。协议和重跑脚本是 `scripts/eval-recall.py`。召回测评与负反馈回归定时任务的接口和调度在 `tests/test_eval_recall_job.py`；服务健康检查定时任务和结果接口在 `tests/test_health_check.py`；定时任务页与运行时开关在 `tests/test_schedules_api.py`、`tests/test_runtime_switches.py`、`tests/test_scheduler.py`。
 
