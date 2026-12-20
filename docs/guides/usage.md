@@ -161,6 +161,9 @@ distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决
 - BM25 无命中时回退纯语义，返回 `note: bm25_no_match`。类别过滤后为空则是 `category_no_match`。
 - 混合检索在服务里做，不依赖 Qdrant 的稀疏向量槽。
 
+- **本地 ONNX 重排**：默认关闭。打开 `AI_MEMORY_ONNX_RERANK=true` 且在 `AI_MEMORY_ONNX_RERANK_DIR` 放好 `model_int8.onnx` / `tokenizer.json` 后，hybrid 在 RRF 融合、去重之后取前 `AI_MEMORY_ONNX_RERANK_TOP_N`（默认 20）条交给本地 cross-encoder 重排，再走原来的 MMR 与截断到 `limit`；semantic / keyword 不走重排。RRF 权重、MMR、弃答门槛保持原样。模型缺失、加载失败、超时（`AI_MEMORY_ONNX_RERANK_TIMEOUT_MS`，默认 1500）或上一轮还在推理时回退原 RRF 顺序。`timing` 日志增加 `rerank_ms`（默认关闭时是 0.0）。离线评测用 `scripts/eval-rerank.py`，报告写到 `data/rerank/`，不写召回标尺。
+- **本地注入标记（只标记）**：默认关闭，与 AstrLink Guard 的凭证脱敏分开。`AI_MEMORY_INJECTION_WRITE=true` 在 `memory_add` / `memory_update` 时检测，命中给 payload 标 `injection_risk`（`medium` / `high`）、`injection_score`、`injection_model`，不改写、不拒绝；`AI_MEMORY_INJECTION_SEARCH=true` 在返回前检测命中的记忆，给命中项加同样的字段。两个开关都可单独打开，阈值 `AI_MEMORY_INJECTION_THRESHOLD`（默认 0.5）/ `AI_MEMORY_INJECTION_HIGH`（默认 0.9），超时或失败不标记。不影响结果条数、顺序和弃答，正常文档讨论提示注入也不会被拦截。检测记录按 `(memory_id, stage)` 落在 SQLite `injection_mark` 表，可用 `GET /dashboard/injections?memory_id=...&stage=write|search&risk=medium|high` 回看；`memory_get` / `memory_search` 能直接看到写入时留下的风险字段。需要人工复核时，显式调用 `POST /dashboard/injections/review`（`{"memory_id":"..."}`）把该条送进审核队列（来源 `injection`）；默认不会自动送审，也不会把记忆移出检索。样例集评测用 `scripts/eval-injection.py`，报告写到 `data/injection/`。
+
 `memory_brief` 用类别权重 × 时间半衰期（默认 21 天）× 质量因子。decision / gotcha 高于 fact。已被取代的决定不会再和后继一起出现。`core` 数组是钉住的核心记忆，不占 `limit`。日终摘要不进 `memories`。与某个核心槽同一 `canonical_key` 的记忆也不进 `memories`，id 记在该槽的 `folded_ids`。同一 category、两侧都有已存向量且余弦不低于 0.94 的两条，只留 `rank_score` 更高的一条。折叠只改这次返回，不写 Qdrant，也不另调嵌入。`memory_search` 的排名不含核心槽和日终摘要；显式 `category=summary` 时摘要仍返回。`memory_list` 仍列出这两层。
 
 `memory_search` 和 `memory_brief` 接受 `max_tokens`。不传是 1000。小于 1、大于 1200，或不是整数，返回错误，范围写在错误里（仪表盘对应 400）。这只限制工具返回的正文，不限制调用方自己的上下文窗口。估算和评测里的 `injection_tokens` 一样：已返回正文的字符数相加再整除 4，空正文算 0。按已经排好的顺序逐条累加，下一条会超预算就停。已经放进结果的那一条保留，哪怕它自己就超过预算。`truncated` 为 true 或 false；没放下的条数在 `omitted`（放得下就是 0）。`count` 是实际返回条数。search 的 `total` 是截断前、并且已经套过 `limit` 的命中数。brief 的 `total` 仍是折叠后的整份排序池，给管理页翻页用，不因这次截断变小。brief 的 `core` 不进这笔账，仍只受 `AI_MEMORY_CORE_MAX_CHARS` 约束。
@@ -181,13 +184,15 @@ brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有�
 
 ## 智能诊断
 
-仪表盘「智能诊断」（`/diagnostics`）有三页，全部默认关闭、只在后台或手动触发，不会改检索链路，也不会自动写入记忆。
+仪表盘「智能诊断」（`/diagnostics`）有四页，前三页默认关闭、只在后台或手动触发，不会改检索链路，也不会自动写入记忆；「注入标记」页只读展示可选的本地 ONNX 检测记录。
 
 - **答案评测**：读 `data/eval-questions.json` 的前 N 题，每题先走同一套 hybrid 检索，取前 K 条作为材料让对话模型作答，再让裁判模型对照来源记忆打 `correct` / `partial` / `wrong` / `missing`。报告写到 `data/eval-answer/answer-*.json` 和 `latest.json`，含作答、判定、理由、引用 id、检索排名和诊断项；`recall@5` / `top1` 的召回标尺不变。诊断项会把检索未命中的来源 id、答错的来源 id、低置信命中和记忆巡检（cold / expired / orphan_fact 等）标出来。开关、间隔、题数和前 K 条在「定时任务 → 答案级评测」改，默认 `AI_MEMORY_EVAL_ANSWER=false`。
 - **缺口聚类**：读取 `retrieval_gap` 里最近 `AI_MEMORY_GAP_CLUSTER_DAYS` 天、最多 `AI_MEMORY_GAP_CLUSTER_LIMIT` 条已脱敏查询，让对话模型按主题聚类，给出代表查询、来源缺口编号和建议补充的记忆方向。报告写到 `data/gap-clusters/clusters-*.json` 和 `latest.json`，可重复运行；模型失败时退回按归一化查询分组的规则结果，并标 `fallback`。只读，不写记忆。
 - **冲突建议**：候选对来自「可合并」的待审近重，以及同 scope 内核心槽 / 日终摘要 / 蒸馏事实之间文本相近的跨层对。对话模型给出 `duplicate` / `conflict` / `stale` / `supersede` / `ignore` / `review` 和理由；`supersede` / `stale` 会附建议保留的表述。报告写到 `data/conflicts/conflict-*.json` 和 `latest.json`，结论只作建议；核心槽和受保护记忆不会被建议失效。页面「确认」对 `supersede` / `stale` 才把失效侧标成 `superseded_by` + `invalid_at`（拿写锁、写 `memory_audit`），其余动作只记录确认 / 忽略。周期巡检结果也挂到记忆巡检报告的 `conflicts` 字段。
 
 三个任务的读写接口：`GET/POST /dashboard/eval-answer`、`GET/POST /dashboard/gap-clusters`、`GET/POST /dashboard/conflict-review`；冲突建议的人工决定走 `POST /dashboard/conflict-review/decide`，请求体 `{"suggestion_id":"...","decision":"accepted|dismissed"}`。定时任务页可改开关、间隔和每轮上限，并查看 `data/eval_answer/`、`data/gap_cluster/`、`data/conflict_review/` 里的执行记录。用例在 `tests/test_eval_answer.py`、`tests/test_gap_clusters.py`、`tests/test_conflict_review.py`。
+
+- **注入标记**：「智能诊断 → 注入标记」读 `GET /dashboard/injections`，可按 `memory_id`、`stage`、`risk` 筛选；「送审」走 `POST /dashboard/injections/review`，把该条加入审核队列（来源 `injection`）。页面上能看到写入 / 检索两个开关、阈值和每条记忆的最新风险分数。
 
 `GET /metrics` 用 Prometheus 文本给出检索耗时、拒答次数、队列深度、备份失败和图库熔断。设了访问令牌就要带 Bearer。告警 webhook 在「系统设置 → 应用配置」里改，抓取方式见 [operations.md](../operations/operations.md)。
 

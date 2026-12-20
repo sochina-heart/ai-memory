@@ -1294,3 +1294,48 @@ export function postTool(
     }),
   )
 }
+
+export type InjectionRecord = {
+  memory_id: string
+  stage: string
+  risk: string
+  score: number
+  model: string
+  first_seen_at: string
+  last_seen_at: string
+  hits: number
+}
+
+export type InjectionView = {
+  ok: boolean
+  enabled: { write: boolean; search: boolean }
+  threshold: number
+  high: number
+  records: InjectionRecord[]
+  count: number
+}
+
+export function loadInjections(
+  token: string,
+  signal?: AbortSignal,
+  memoryId = '',
+): Promise<InjectionView> {
+  const params = new URLSearchParams()
+  if (memoryId.trim()) params.set('memory_id', memoryId.trim())
+  const suffix = params.toString() ? `?${params}` : ''
+  return expectOk(send(`/dashboard/injections${suffix}`, { token, signal, timeoutMs: 20_000 }))
+}
+
+export function sendInjectionReview(
+  memoryId: string,
+  token: string,
+): Promise<{ ok: boolean; memory_id: string; review_id: number; tool: string }> {
+  return expectOk(
+    send('/dashboard/injections/review', {
+      method: 'POST',
+      body: { memory_id: memoryId },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}

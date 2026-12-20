@@ -303,6 +303,7 @@ def methods_for(path: str) -> str | None:
         "/dashboard/groups",
         "/dashboard/search-gaps",
         "/dashboard/activity/trend",
+        "/dashboard/injections",
     }:
         return _GET
     if path == "/dashboard/review-queue":
@@ -390,6 +391,8 @@ def methods_for(path: str) -> str | None:
     }:
         return "GET, POST, OPTIONS"
     if path == "/dashboard/conflict-review/decide":
+        return _POST
+    if path == "/dashboard/injections/review":
         return _POST
     if path == "/dashboard/tokens":
         return "GET, POST, OPTIONS"
@@ -510,6 +513,10 @@ def handle(
         return _conflict_review_read()
     if path == "/dashboard/conflict-review/decide":
         return _conflict_review_decide(body or {})
+    if path == "/dashboard/injections":
+        return _injections(query)
+    if path == "/dashboard/injections/review":
+        return _injection_review(body or {})
     if path == "/dashboard/graph":
         return _graph(query)
     if path == "/dashboard/graph/view":
@@ -1716,6 +1723,50 @@ def _conflict_review_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]
         return 409, payload
     payload["text"] = result.get("text") or ""
     return 200, payload
+
+
+def _injections(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
+    from app import ai_memory_runtime as rt
+    from app import injection_guard
+
+    limit, error = api_params.integer(query.get("limit"), 200, 1, 500, "limit")
+    if error:
+        return 400, {"ok": False, "error": error}
+    stage = str(query.get("stage") or "").strip().lower() or None
+    if stage and stage not in {"write", "search"}:
+        return 400, {"ok": False, "error": "stage must be write or search"}
+    risk = str(query.get("risk") or "").strip().lower() or None
+    if risk and risk not in {"medium", "high"}:
+        return 400, {"ok": False, "error": "risk must be medium or high"}
+    found = injection_guard.listing(
+        rt.BACKUP_HISTORY_DB,
+        memory_id=query.get("memory_id"),
+        stage=stage,
+        risk=risk,
+        limit=limit,
+    )
+    return 200, {
+        "ok": True,
+        "enabled": {
+            "write": bool(rt.INJECTION_WRITE),
+            "search": bool(rt.INJECTION_SEARCH),
+        },
+        "threshold": rt.INJECTION_THRESHOLD,
+        "high": rt.INJECTION_HIGH,
+        **found,
+    }
+
+
+def _injection_review(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import injection_guard
+
+    memory_id = str(body.get("memory_id") or "").strip()
+    if not memory_id:
+        return 400, {"ok": False, "error": "memory_id is required"}
+    result = injection_guard.enqueue_review(memory_id)
+    if not result.get("ok"):
+        return 404, result
+    return 200, result
 
 
 def _conflict_review_decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:

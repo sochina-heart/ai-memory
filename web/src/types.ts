@@ -463,7 +463,7 @@ export type DocIngestDetailView = {
 
 export type ReviewStatus = 'pending' | 'accepted' | 'rejected'
 
-export type ReviewTool = 'distill' | 'evolve' | 'summary' | 'absorb'
+export type ReviewTool = 'distill' | 'evolve' | 'summary' | 'absorb' | 'injection'
 
 export type ReviewRecord = {
   id: number

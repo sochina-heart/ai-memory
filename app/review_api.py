@@ -289,7 +289,7 @@ def _filters(query: Mapping[str, str], *, with_status: bool) -> tuple[dict[str, 
         found[name] = value
     found.setdefault("status", "")
     if found["tool"] and found["tool"] not in policy.REVIEW_TOOLS:
-        return found, "tool must be distill, evolve, summary, or absorb"
+        return found, "tool must be distill, evolve, summary, absorb, or injection"
     if found["status"] and found["status"] not in policy.REVIEW_STATUSES:
         return found, "status must be pending, accepted, or rejected"
     return found, None

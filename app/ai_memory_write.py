@@ -547,6 +547,15 @@ def memory_add(
         if suffix:
             # Only the items that actually lost a credential get the pointer.
             items = [policy.with_pointer(item, suffix) for item in items]
+        item_detections: list[Any] | None = None
+        if bool(getattr(rt, "INJECTION_WRITE", False)):
+            from app import injection_guard
+
+            try:
+                item_detections = injection_guard.scan_write(items)
+            except Exception:
+                rt.logger.debug("injection write scan failed", exc_info=True)
+                item_detections = None
         if replaced_id:
             if len(items) != 1:
                 return rt._finish(
@@ -626,7 +635,7 @@ def memory_add(
                 "memory_add",
             )
         try:
-            for item_text, vector in prepared:
+            for prepared_index, (item_text, vector) in enumerate(prepared):
                 link_old: str | None = None
                 if dedupe:
                     exact_started = time.perf_counter()
@@ -687,6 +696,16 @@ def memory_add(
                     metadata["group"] = project_clean
                 if protected:
                     metadata["protected"] = True
+                item_mark = (
+                    item_detections[prepared_index]
+                    if item_detections is not None and prepared_index < len(item_detections)
+                    else None
+                )
+                if item_mark is not None:
+                    metadata["injection_risk"] = item_mark.risk
+                    metadata["injection_score"] = round(item_mark.score, 6)
+                    if item_mark.model:
+                        metadata["injection_model"] = item_mark.model
                 if policy.stages_for_trust(
                     trust,
                     {
@@ -713,6 +732,15 @@ def memory_add(
                     new_id = row.get("id")
                     if not new_id:
                         continue
+                    if item_mark is not None:
+                        from app import injection_guard
+
+                        injection_guard.record(
+                            rt.BACKUP_HISTORY_DB,
+                            memory_id=str(new_id),
+                            stage="write",
+                            detection=item_mark,
+                        )
                     rt.HYBRID_CACHE.upsert(user_id, str(new_id), row["memory"])
                     if link_old:
                         auto_links.append((str(new_id), link_old))
@@ -950,6 +978,29 @@ def memory_update(
         metadata: dict[str, Any] = {}
         if content:
             metadata["norm_hash"] = rt._text_digest(content)
+        update_detection = None
+        injection_checked = False
+        if content and bool(getattr(rt, "INJECTION_WRITE", False)):
+            from app import injection_guard
+
+            try:
+                update_detections = injection_guard.scan_write([content])
+            except Exception:
+                rt.logger.debug("injection update scan failed", exc_info=True)
+                update_detections = None
+            if update_detections is not None:
+                injection_checked = True
+                update_detection = update_detections[0] if update_detections else None
+        if injection_checked:
+            if update_detection is not None:
+                metadata["injection_risk"] = update_detection.risk
+                metadata["injection_score"] = round(update_detection.score, 6)
+                if update_detection.model:
+                    metadata["injection_model"] = update_detection.model
+            else:
+                metadata["injection_risk"] = ""
+                metadata["injection_score"] = 0.0
+                metadata["injection_model"] = ""
         if resolved_category:
             metadata["category"] = resolved_category
         if pointer_missing:
@@ -995,6 +1046,15 @@ def memory_update(
         if content:
             rt.HYBRID_CACHE.touch(memory_id, content)
             _redistill_updated(memory_id)
+            if update_detection is not None:
+                from app import injection_guard
+
+                injection_guard.record(
+                    rt.BACKUP_HISTORY_DB,
+                    memory_id=memory_id,
+                    stage="write",
+                    detection=update_detection,
+                )
         elif protected is True:
             pinned = rt._load_point(memory_id)
             pinned_payload = pinned.payload or {} if pinned is not None else {}
@@ -1019,6 +1079,9 @@ def memory_update(
             payload["expiration_date"] = expiration
         if protected is not None:
             payload["protected"] = protected
+        if update_detection is not None:
+            payload["injection_risk"] = update_detection.risk
+            payload["injection_score"] = round(update_detection.score, 6)
         from app import memory_audit
 
         memory_audit.remember("update", [memory_id], tool="memory_update")

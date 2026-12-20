@@ -560,6 +560,29 @@ def connect(path: str) -> sqlite3.Connection:
         ON memory_audit (memory_id, id)
         """
     )
+    # Latest prompt-injection mark per memory and stage. Marking only; the
+    # memory stays in search and its body is never stored here.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS injection_mark (
+            memory_id TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            risk TEXT NOT NULL,
+            score REAL NOT NULL,
+            model TEXT NOT NULL DEFAULT '',
+            first_seen_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            hits INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (memory_id, stage)
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS injection_mark_memory
+        ON injection_mark (memory_id, stage)
+        """
+    )
     # Scoped bearers for this instance. The secret is stored as a hash.
     # The env access token is not a row here.
     connection.execute(

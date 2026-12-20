@@ -12,6 +12,10 @@
 
 本轮 1–3 的产品代码已落地并部署（默认关闭）：仪表盘新增「智能诊断」（`/diagnostics`），含答案级评测、检索缺口聚类、冲突与失效建议三页；接口为 `GET/POST /dashboard/eval-answer`、`/dashboard/gap-clusters`、`/dashboard/conflict-review`，人工决定走 `POST /dashboard/conflict-review/decide`；定时任务页新增同名三项。报告只写 `data/eval-answer/`、`data/gap-clusters/`、`data/conflicts/`，不改召回标尺、不改默认检索链路，`supersede` / `stale` 只有人工确认才标失效侧。用例见 `tests/test_eval_answer.py`、`tests/test_gap_clusters.py`、`tests/test_conflict_review.py`。
 
+## 已开发，待模型拷贝与评测（2026-12-21）
+
+第 4、5 项产品代码已完成（均默认关闭）：本地 ONNX 重排（`AI_MEMORY_ONNX_RERANK*`，hybrid 只重排 RRF 前 20 条，失败/超时回退原排序，`timing` 增 `rerank_ms`；离线评测 `scripts/eval-rerank.py`）与本地注入标记（`AI_MEMORY_INJECTION_WRITE` / `_SEARCH`，只标记不拒绝不改写，记录落 SQLite `injection_mark`，`GET /dashboard/injections` 和「智能诊断 → 注入标记」可回看并可显式送审；样例评测 `scripts/eval-injection.py`）。模型文件需人工拷贝到 NAS，打开开关前先在 NAS 跑离线评测确认收益和 CPU 延迟。用例见 `tests/test_local_rerank.py`、`tests/test_injection_guard.py`。
+
 ## 约束
 
 - 新增能力默认关闭，或只在后台 / 低置信场景触发。

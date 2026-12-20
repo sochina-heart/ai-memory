@@ -6,6 +6,8 @@ import {
   loadConflictReview,
   loadEvalAnswer,
   loadGapClusters,
+  loadInjections,
+  sendInjectionReview,
   startConflictReview,
   startEvalAnswer,
   startGapClusters,
@@ -13,6 +15,7 @@ import {
   type ConflictSuggestion,
   type EvalAnswerView,
   type GapClusterView,
+  type InjectionView,
 } from '../api.ts'
 import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
@@ -27,6 +30,7 @@ const VIEWS = [
   { value: 'answer', label: '答案评测' },
   { value: 'gaps', label: '缺口聚类' },
   { value: 'conflicts', label: '冲突建议' },
+  { value: 'injections', label: '注入标记' },
 ] as const
 
 const VALUES = VIEWS.map((item) => item.value)
@@ -539,6 +543,157 @@ function ConflictPanel() {
   )
 }
 
+function InjectionPanel() {
+  const { token } = useSession()
+  const [view, setView] = useState<InjectionView | null>(null)
+  const [memoryId, setMemoryId] = useState('')
+  const [queryId, setQueryId] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [busy, setBusy] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    loadInjections(token, controller.signal, queryId)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setView(next)
+        setError(null)
+        setLoading(false)
+      })
+      .catch((reason: unknown) => {
+        if (isAbort(reason) || controller.signal.aborted) return
+        setError(errorText(reason))
+        setLoading(false)
+      })
+    return () => controller.abort()
+  }, [token, queryId, reloadKey])
+
+  async function sendReview(id: string) {
+    setBusy(id)
+    try {
+      await sendInjectionReview(id, token)
+      setError(null)
+      setNotice(`已把 ${id} 送入审核队列。`)
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  if (error) return <Banner tone="bad" text={error} />
+  if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有注入检测记录。'}</p>
+
+  return (
+    <>
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
+      <div className="review-filters">
+        <label className="grow">
+          记忆 id
+          <input
+            value={memoryId}
+            maxLength={128}
+            placeholder="按记忆 id 筛选"
+            onChange={(event) => setMemoryId(event.target.value)}
+          />
+        </label>
+        <div className="review-filter-actions">
+          <Button
+            variant="primary"
+            className="refresh"
+            onClick={() => {
+              setQueryId(memoryId.trim())
+              setReloadKey((value) => value + 1)
+            }}
+          >
+            {loading ? '读取中' : '筛选'}
+          </Button>
+          <Button
+            onClick={() => {
+              setMemoryId('')
+              setQueryId('')
+              setReloadKey((value) => value + 1)
+            }}
+          >
+            重置
+          </Button>
+        </div>
+      </div>
+      <section className="stats" aria-label="注入标记摘要">
+        <article>
+          <span>写入检测</span>
+          <strong>{view.enabled.write ? '已开' : '关闭'}</strong>
+        </article>
+        <article>
+          <span>检索检测</span>
+          <strong>{view.enabled.search ? '已开' : '关闭'}</strong>
+        </article>
+        <article>
+          <span>命中阈值</span>
+          <strong>{Math.round(Number(view.threshold) * 100)}%</strong>
+        </article>
+        <article>
+          <span>高风险阈值</span>
+          <strong>{Math.round(Number(view.high) * 100)}%</strong>
+        </article>
+        <article>
+          <span>记录数</span>
+          <strong>{countOf(view.count)}</strong>
+        </article>
+      </section>
+      <p className="muted-hint">只标记，不拒绝、不改写、不移出检索；需要人工复核时再点「送审」。</p>
+      <Card title="检测记录">
+        {view.records.length === 0 ? (
+          <p className="muted-hint">暂无命中记录。</p>
+        ) : (
+          <div className="table-wrap-new">
+            <table className="table-new">
+              <thead>
+                <tr>
+                  <th>记忆 id</th>
+                  <th>阶段</th>
+                  <th>风险</th>
+                  <th>分数</th>
+                  <th>次数</th>
+                  <th>最近时间</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.records.map((record) => (
+                  <tr key={`${record.memory_id}-${record.stage}`}>
+                    <td>
+                      <code>{record.memory_id}</code>
+                    </td>
+                    <td>{record.stage === 'write' ? '写入' : '检索'}</td>
+                    <td>
+                      <Tag tone={record.risk === 'high' ? 'danger' : 'warning'}>
+                        {record.risk === 'high' ? '高风险' : '中风险'}
+                      </Tag>
+                    </td>
+                    <td>{record.score.toFixed(3)}</td>
+                    <td>{record.hits}</td>
+                    <td>{record.last_seen_at}</td>
+                    <td>
+                      <Button disabled={busy === record.memory_id} onClick={() => sendReview(record.memory_id)}>
+                        {busy === record.memory_id ? '送审中…' : '送审'}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </>
+  )
+}
+
 export function DiagnosticsPage() {
   const { params, setQuery } = useRoute()
   const tab = readEnum(params, 'tab', VALUES, 'answer')
@@ -553,6 +708,7 @@ export function DiagnosticsPage() {
       {tab === 'answer' ? <AnswerPanel /> : null}
       {tab === 'gaps' ? <GapPanel /> : null}
       {tab === 'conflicts' ? <ConflictPanel /> : null}
+      {tab === 'injections' ? <InjectionPanel /> : null}
     </div>
   )
 }

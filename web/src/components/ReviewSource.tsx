@@ -6,6 +6,7 @@ const TONES: Record<string, TagTone> = {
   evolve: 'success',
   summary: 'warning',
   absorb: 'info',
+  injection: 'danger',
 }
 
 /** 来源标签：不同来源用不同底色，日终总结另加「不进检索」。 */

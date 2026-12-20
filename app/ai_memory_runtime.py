@@ -281,6 +281,10 @@ def reload_operator_switches() -> None:
     global EVAL_ANSWER, EVAL_ANSWER_INTERVAL, EVAL_ANSWER_LIMIT, EVAL_ANSWER_TOP_K
     global GAP_CLUSTER, GAP_CLUSTER_INTERVAL, GAP_CLUSTER_LIMIT, GAP_CLUSTER_DAYS
     global CONFLICT_REVIEW, CONFLICT_REVIEW_INTERVAL, CONFLICT_REVIEW_LIMIT
+    global ONNX_RERANK, ONNX_RERANK_DIR, ONNX_RERANK_TOP_N, ONNX_RERANK_TIMEOUT_MS
+    global ONNX_RERANK_MAX_LENGTH, ONNX_RERANK_THREADS
+    global INJECTION_WRITE, INJECTION_SEARCH, INJECTION_DIR, INJECTION_THRESHOLD
+    global INJECTION_HIGH, INJECTION_TIMEOUT_MS, INJECTION_MAX_LENGTH, INJECTION_THREADS
     global DEDUPE_SCAN, DEDUPE_SCAN_INTERVAL, DEDUPE_AUTO_MERGE
     global DEDUPE_REVIEW, DEDUPE_REVIEW_INTERVAL
     global LOG_LEVEL, WRITE_LOCK_TIMEOUT, WRITE_LOCK_WARN_S
@@ -375,6 +379,29 @@ def reload_operator_switches() -> None:
         "AI_MEMORY_CONFLICT_REVIEW_INTERVAL", 86400, 3600, 31622400
     )
     CONFLICT_REVIEW_LIMIT = _bounded_switch("AI_MEMORY_CONFLICT_REVIEW_LIMIT", 20, 1, 100)
+    # Local ONNX rerank and prompt-injection marking. Both default off.
+    ONNX_RERANK = _env_bool("AI_MEMORY_ONNX_RERANK", False)
+    ONNX_RERANK_DIR = _env("AI_MEMORY_ONNX_RERANK_DIR", "")
+    ONNX_RERANK_TOP_N = _bounded_switch("AI_MEMORY_ONNX_RERANK_TOP_N", 20, 2, 20)
+    ONNX_RERANK_TIMEOUT_MS = _bounded_switch(
+        "AI_MEMORY_ONNX_RERANK_TIMEOUT_MS", 1500, 50, 60000
+    )
+    ONNX_RERANK_MAX_LENGTH = _bounded_switch(
+        "AI_MEMORY_ONNX_RERANK_MAX_LENGTH", 512, 64, 8192
+    )
+    ONNX_RERANK_THREADS = _bounded_switch("AI_MEMORY_ONNX_RERANK_THREADS", 4, 1, 64)
+    INJECTION_WRITE = _env_bool("AI_MEMORY_INJECTION_WRITE", False)
+    INJECTION_SEARCH = _env_bool("AI_MEMORY_INJECTION_SEARCH", False)
+    INJECTION_DIR = _env("AI_MEMORY_INJECTION_DIR", "")
+    INJECTION_THRESHOLD = _clamp01(_env_float("AI_MEMORY_INJECTION_THRESHOLD", 0.5))
+    INJECTION_HIGH = _clamp01(_env_float("AI_MEMORY_INJECTION_HIGH", 0.9))
+    INJECTION_TIMEOUT_MS = _bounded_switch(
+        "AI_MEMORY_INJECTION_TIMEOUT_MS", 1500, 50, 60000
+    )
+    INJECTION_MAX_LENGTH = _bounded_switch(
+        "AI_MEMORY_INJECTION_MAX_LENGTH", 2048, 64, 8192
+    )
+    INJECTION_THREADS = _bounded_switch("AI_MEMORY_INJECTION_THREADS", 4, 1, 64)
     # On by default. The pass writes a report and candidate rows. Auto-merge
     # stays off unless the page turns it on, and then only contains pairs.
     DEDUPE_SCAN = _env_bool("AI_MEMORY_DEDUPE_SCAN", True)
@@ -791,6 +818,20 @@ CONFLICT_REVIEW_INTERVAL = _bounded_switch(
     "AI_MEMORY_CONFLICT_REVIEW_INTERVAL", 86400, 3600, 31622400
 )
 CONFLICT_REVIEW_LIMIT = _bounded_switch("AI_MEMORY_CONFLICT_REVIEW_LIMIT", 20, 1, 100)
+ONNX_RERANK = _env_bool("AI_MEMORY_ONNX_RERANK", False)
+ONNX_RERANK_DIR = _env("AI_MEMORY_ONNX_RERANK_DIR", "")
+ONNX_RERANK_TOP_N = _bounded_switch("AI_MEMORY_ONNX_RERANK_TOP_N", 20, 2, 20)
+ONNX_RERANK_TIMEOUT_MS = _bounded_switch("AI_MEMORY_ONNX_RERANK_TIMEOUT_MS", 1500, 50, 60000)
+ONNX_RERANK_MAX_LENGTH = _bounded_switch("AI_MEMORY_ONNX_RERANK_MAX_LENGTH", 512, 64, 8192)
+ONNX_RERANK_THREADS = _bounded_switch("AI_MEMORY_ONNX_RERANK_THREADS", 4, 1, 64)
+INJECTION_WRITE = _env_bool("AI_MEMORY_INJECTION_WRITE", False)
+INJECTION_SEARCH = _env_bool("AI_MEMORY_INJECTION_SEARCH", False)
+INJECTION_DIR = _env("AI_MEMORY_INJECTION_DIR", "")
+INJECTION_THRESHOLD = _clamp01(_env_float("AI_MEMORY_INJECTION_THRESHOLD", 0.5))
+INJECTION_HIGH = _clamp01(_env_float("AI_MEMORY_INJECTION_HIGH", 0.9))
+INJECTION_TIMEOUT_MS = _bounded_switch("AI_MEMORY_INJECTION_TIMEOUT_MS", 1500, 50, 60000)
+INJECTION_MAX_LENGTH = _bounded_switch("AI_MEMORY_INJECTION_MAX_LENGTH", 2048, 64, 8192)
+INJECTION_THREADS = _bounded_switch("AI_MEMORY_INJECTION_THREADS", 4, 1, 64)
 DEDUPE_SCAN = _env_bool("AI_MEMORY_DEDUPE_SCAN", True)
 DEDUPE_SCAN_INTERVAL = _bounded_switch("AI_MEMORY_DEDUPE_SCAN_INTERVAL", 86400, 3600, 31622400)
 DEDUPE_AUTO_MERGE = _env_bool("AI_MEMORY_DEDUPE_AUTO_MERGE", False)
@@ -1000,6 +1041,9 @@ def _annotation_fields(payload: Mapping[str, Any]) -> dict[str, Any]:
         "workflow_review_at",
         "protected",
         "group",
+        "injection_risk",
+        "injection_score",
+        "injection_model",
     ):
         value = payload.get(key)
         if value:

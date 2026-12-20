@@ -36,6 +36,8 @@ class _SearchTiming:
     query_ms: float = 0.0
     payload_ms: float = 0.0
     stamp_ms: float = 0.0
+    rerank_ms: float = 0.0
+    inject_ms: float = 0.0
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def add(self, name: str, started: float) -> None:
@@ -47,7 +49,8 @@ class _SearchTiming:
         with self.lock:
             return (
                 f"embed_ms={self.embed_ms:.1f} query_ms={self.query_ms:.1f} "
-                f"payload_ms={self.payload_ms:.1f} stamp_ms={self.stamp_ms:.1f}"
+                f"payload_ms={self.payload_ms:.1f} stamp_ms={self.stamp_ms:.1f} "
+                f"rerank_ms={self.rerank_ms:.1f} inject_ms={self.inject_ms:.1f}"
             )
 
 
@@ -333,6 +336,15 @@ def _present_search(
         item["reason"] = _retrieval_reason(item, query=query, mode=mode)
         if showing:
             item["explain"] = _hit_explain(item)
+    if bool(getattr(rt, "INJECTION_SEARCH", False)) and kept:
+        from app import injection_guard
+
+        inject_started = time.perf_counter()
+        try:
+            injection_guard.mark_search_results(kept)
+        except Exception:
+            rt.logger.debug("injection marking failed", exc_info=True)
+        _timing_add("inject_ms", inject_started)
     payload["results"] = kept
     payload["total"] = len(results)
     payload["count"] = len(kept)
@@ -739,8 +751,27 @@ def _rrf_fuse(
     )
     _layer_bias(ordered, query)
     ordered = _without_ranked_layers(ordered, category)
+    deduped = rt._dedupe_by_text(ordered)
+    if bool(getattr(rt, "ONNX_RERANK", False)) and len(deduped) >= 2:
+        from app import local_rerank
+
+        rerank_started = time.perf_counter()
+        try:
+            top_n = max(2, int(getattr(rt, "ONNX_RERANK_TOP_N", 20)))
+            ranked = local_rerank.rerank_items(query, deduped[:top_n], top_n=top_n)
+        except Exception:
+            rt.logger.debug("local rerank stage failed", exc_info=True)
+            ranked = None
+        _timing_add("rerank_ms", rerank_started)
+        if ranked is not None:
+            return _take_diverse(
+                ranked,
+                count,
+                lam=None if trial is None else trial.mmr(),
+                mmr_out=mmr_out,
+            )
     return _take_diverse(
-        rt._dedupe_by_text(ordered),
+        deduped,
         count,
         lam=None if trial is None else trial.mmr(),
         mmr_out=mmr_out,
@@ -867,7 +898,13 @@ def _take_diverse(
         point_id = str(item.get("id") or "")
         if not point_id or point_id in by_id:
             continue
-        key = "rrf_score" if item.get("rrf_score") is not None else "score"
+        key = (
+            "_rerank_score"
+            if item.get("_rerank_score") is not None
+            else "rrf_score"
+            if item.get("rrf_score") is not None
+            else "score"
+        )
         ids.append(point_id)
         scores[point_id] = float(item.get(key) or 0)
         tokens[point_id] = tuple(rt._tokenize(str(item.get("memory") or "")))
