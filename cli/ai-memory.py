@@ -12,7 +12,8 @@
         pin_sha256   叶证书 SHA-256（无冒号、大写），固定值，防止中间人
         timeout      秒，默认 8
         absorb_global  收尾抽取时是否再写一份到 global，默认 false
-    环境变量：AI_MEMORY_MCP_URL / AI_MEMORY_TOKEN / AI_MEMORY_CA / AI_MEMORY_PIN / AI_MEMORY_TIMEOUT / AI_MEMORY_ABSORB_GLOBAL
+    环境变量：AI_MEMORY_MCP_URL / AI_MEMORY_TOKEN / AI_MEMORY_CA / AI_MEMORY_PIN /
+    AI_MEMORY_TIMEOUT / AI_MEMORY_ABSORB_GLOBAL
     注意：配置文件只放 ~/.ai-memory-hook/config.json，不要复用旧客户端目录。
 
 退出码：0 成功；2 服务端拒绝或参数错误；3 连不上、TLS 失败或鉴权失败。
