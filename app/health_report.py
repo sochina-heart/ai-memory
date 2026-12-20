@@ -97,6 +97,13 @@ def build() -> dict[str, Any]:
             orphans = {"enabled": True, "count": len(set(graphiti_memory.episode_names()))}
     except Exception:
         orphans = {"enabled": True, "error": "graph read failed"}
+    try:
+        from app import conflict_review
+
+        conflicts = conflict_review.health_summary()
+    except Exception:
+        rt.logger.warning("conflict summary read failed", exc_info=True)
+        conflicts = {"enabled": False, "counts": {}, "items": []}
     return {
         "ok": True,
         "advice_only": True,
@@ -104,6 +111,7 @@ def build() -> dict[str, Any]:
         "counts": counts,
         "items": items,
         "graph_episodes": orphans,
+        "conflicts": conflicts,
         "advice": dict(_ADVICE),
     }
 

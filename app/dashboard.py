@@ -383,6 +383,14 @@ def methods_for(path: str) -> str | None:
         return "GET, POST, OPTIONS"
     if path in {"/dashboard/eval-recall/questions", "/dashboard/eval-recall/runs"}:
         return _GET
+    if path in {
+        "/dashboard/eval-answer",
+        "/dashboard/gap-clusters",
+        "/dashboard/conflict-review",
+    }:
+        return "GET, POST, OPTIONS"
+    if path == "/dashboard/conflict-review/decide":
+        return _POST
     if path == "/dashboard/tokens":
         return "GET, POST, OPTIONS"
     if path in {"/dashboard/tokens/rotate", "/dashboard/tokens/revoke"}:
@@ -488,6 +496,20 @@ def handle(
         return _eval_question_sets()
     if path == "/dashboard/eval-recall/runs":
         return _eval_runs()
+    if path == "/dashboard/eval-answer":
+        if _method == "POST":
+            return _eval_answer_post(body or {})
+        return _eval_answer_read()
+    if path == "/dashboard/gap-clusters":
+        if _method == "POST":
+            return _gap_cluster_post(body or {})
+        return _gap_cluster_read()
+    if path == "/dashboard/conflict-review":
+        if _method == "POST":
+            return _conflict_review_post(body or {})
+        return _conflict_review_read()
+    if path == "/dashboard/conflict-review/decide":
+        return _conflict_review_decide(body or {})
     if path == "/dashboard/graph":
         return _graph(query)
     if path == "/dashboard/graph/view":
@@ -993,6 +1015,38 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
         "switch": None,
         "fields": ("eval_feedback_interval",),
     },
+    {
+        "key": "eval_answer",
+        "label": "答案级评测",
+        "group": "测评",
+        "switch": "eval_answer",
+        "fields": (
+            "eval_answer_interval",
+            "eval_answer_limit",
+            "eval_answer_top_k",
+        ),
+    },
+    {
+        "key": "gap_cluster",
+        "label": "检索缺口聚类",
+        "group": "测评",
+        "switch": "gap_cluster",
+        "fields": (
+            "gap_cluster_interval",
+            "gap_cluster_limit",
+            "gap_cluster_days",
+        ),
+    },
+    {
+        "key": "conflict_review",
+        "label": "冲突与失效建议",
+        "group": "审核",
+        "switch": "conflict_review",
+        "fields": (
+            "conflict_review_interval",
+            "conflict_review_limit",
+        ),
+    },
 )
 _SCHEDULE_BY_KEY = {job["key"]: job for job in _SCHEDULE_JOBS}
 
@@ -1075,6 +1129,23 @@ def _schedule_values(key: str) -> dict[str, Any]:
         }
     if key == "eval_feedback":
         return {"eval_feedback_interval": rt.EVAL_FEEDBACK_INTERVAL}
+    if key == "eval_answer":
+        return {
+            "eval_answer_interval": rt.EVAL_ANSWER_INTERVAL,
+            "eval_answer_limit": rt.EVAL_ANSWER_LIMIT,
+            "eval_answer_top_k": rt.EVAL_ANSWER_TOP_K,
+        }
+    if key == "gap_cluster":
+        return {
+            "gap_cluster_interval": rt.GAP_CLUSTER_INTERVAL,
+            "gap_cluster_limit": rt.GAP_CLUSTER_LIMIT,
+            "gap_cluster_days": rt.GAP_CLUSTER_DAYS,
+        }
+    if key == "conflict_review":
+        return {
+            "conflict_review_interval": rt.CONFLICT_REVIEW_INTERVAL,
+            "conflict_review_limit": rt.CONFLICT_REVIEW_LIMIT,
+        }
     return {}
 
 
@@ -1113,6 +1184,12 @@ def _schedule_enabled(key: str) -> bool:
         return bool(rt.EVAL_RECALL)
     if key == "eval_feedback":
         return True
+    if key == "eval_answer":
+        return bool(rt.EVAL_ANSWER)
+    if key == "gap_cluster":
+        return bool(rt.GAP_CLUSTER)
+    if key == "conflict_review":
+        return bool(rt.CONFLICT_REVIEW)
     return False
 
 
@@ -1161,6 +1238,21 @@ def _schedule_cadence(key: str) -> str:
         return f"每 {_duration(rt.EVAL_RECALL_INTERVAL)} · 重跑已有题面"
     if key == "eval_feedback":
         return f"每 {_duration(rt.EVAL_FEEDBACK_INTERVAL)} · 给回归题打分"
+    if key == "eval_answer":
+        return (
+            f"每 {_duration(rt.EVAL_ANSWER_INTERVAL)} · 前 {rt.EVAL_ANSWER_TOP_K} 条作答"
+            f" · 每轮 {rt.EVAL_ANSWER_LIMIT} 题"
+        )
+    if key == "gap_cluster":
+        return (
+            f"每 {_duration(rt.GAP_CLUSTER_INTERVAL)} · 回看 {rt.GAP_CLUSTER_DAYS} 天"
+            f" · 最多 {rt.GAP_CLUSTER_LIMIT} 条"
+        )
+    if key == "conflict_review":
+        return (
+            f"每 {_duration(rt.CONFLICT_REVIEW_INTERVAL)} · 最多 {rt.CONFLICT_REVIEW_LIMIT} 对"
+            " · 只出建议"
+        )
     return ""
 
 
@@ -1176,7 +1268,13 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         return _next_clock(now, rt.BACKUP_AT[0], rt.BACKUP_AT[1]).isoformat(timespec="minutes")
     if key == "review" and rt.REVIEW_TTL_HOURS <= 0:
         return ""
-    if key in {"eval_recall", "dedupe_review"} and not last_at:
+    if key in {
+        "eval_recall",
+        "dedupe_review",
+        "eval_answer",
+        "gap_cluster",
+        "conflict_review",
+    } and not last_at:
         return now.isoformat(timespec="minutes")
     interval = {
         "backfill": rt.BACKFILL_INTERVAL,
@@ -1194,6 +1292,9 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "backup": getattr(rt.BACKUP, "interval", 0),
         "eval_recall": rt.EVAL_RECALL_INTERVAL,
         "eval_feedback": rt.EVAL_FEEDBACK_INTERVAL,
+        "eval_answer": rt.EVAL_ANSWER_INTERVAL,
+        "gap_cluster": rt.GAP_CLUSTER_INTERVAL,
+        "conflict_review": rt.CONFLICT_REVIEW_INTERVAL,
     }.get(key, 0)
     if interval <= 0:
         return ""
@@ -1211,7 +1312,14 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
 
 def _schedules_payload() -> dict[str, Any]:
     """One row per periodic job: switch, knobs, cadence, next run, last runs."""
-    from app import dedupe_backfill, dedupe_review, schedule_state
+    from app import (
+        conflict_review,
+        dedupe_backfill,
+        dedupe_review,
+        eval_answer,
+        gap_clusters,
+        schedule_state,
+    )
 
     now = datetime.now().astimezone()
     history = schedule_state.snapshot()
@@ -1236,7 +1344,10 @@ def _schedules_payload() -> dict[str, Any]:
                 "last": last,
                 "history": runs,
                 "running": (key == "dedupe_scan" and scanning)
-                or (key == "dedupe_review" and reviewing),
+                or (key == "dedupe_review" and reviewing)
+                or (key == "eval_answer" and eval_answer.running())
+                or (key == "gap_cluster" and gap_clusters.running())
+                or (key == "conflict_review" and conflict_review.running()),
             }
         )
     return {"ok": True, "now": now.isoformat(timespec="seconds"), "jobs": jobs}
@@ -1451,6 +1562,140 @@ def _eval_recall_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         payload["error"] = result.get("error") or "测评失败"
         return 409, payload
     payload["text"] = result.get("text") or ""
+    return 200, payload
+
+
+def _eval_answer_payload() -> dict[str, Any]:
+    from app import eval_answer
+
+    view = eval_answer.snapshot()
+    history = view.get("history") or []
+    payload = {"ok": True, **view}
+    payload["last"] = history[0] if history else None
+    return payload
+
+
+def _eval_answer_read() -> tuple[int, dict[str, Any]]:
+    return 200, _eval_answer_payload()
+
+
+def _eval_answer_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import eval_answer
+
+    action = body.get("action")
+    if action == "save":
+        status, saved = _schedules_config({"key": "eval_answer", "values": body.get("values")})
+        if status != 200:
+            return status, saved
+        payload = _eval_answer_payload()
+        payload["restart_required"] = saved.get("restart_required")
+        if saved.get("apply_error"):
+            payload["apply_error"] = saved["apply_error"]
+        return 200, payload
+    if action not in {None, "", "run"}:
+        return 400, {"ok": False, "error": "未知动作"}
+    result = eval_answer.start()
+    payload = _eval_answer_payload()
+    if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "答案评测失败"
+        return 409, payload
+    payload["text"] = result.get("text") or ""
+    return 200, payload
+
+
+def _gap_cluster_payload() -> dict[str, Any]:
+    from app import gap_clusters
+
+    view = gap_clusters.snapshot()
+    history = view.get("history") or []
+    payload = {"ok": True, **view}
+    payload["last"] = history[0] if history else None
+    return payload
+
+
+def _gap_cluster_read() -> tuple[int, dict[str, Any]]:
+    return 200, _gap_cluster_payload()
+
+
+def _gap_cluster_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import gap_clusters
+
+    action = body.get("action")
+    if action == "save":
+        status, saved = _schedules_config({"key": "gap_cluster", "values": body.get("values")})
+        if status != 200:
+            return status, saved
+        payload = _gap_cluster_payload()
+        payload["restart_required"] = saved.get("restart_required")
+        if saved.get("apply_error"):
+            payload["apply_error"] = saved["apply_error"]
+        return 200, payload
+    if action not in {None, "", "run"}:
+        return 400, {"ok": False, "error": "未知动作"}
+    result = gap_clusters.start()
+    payload = _gap_cluster_payload()
+    if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "缺口聚类失败"
+        return 409, payload
+    payload["text"] = result.get("text") or ""
+    return 200, payload
+
+
+def _conflict_review_payload() -> dict[str, Any]:
+    from app import conflict_review
+
+    view = conflict_review.snapshot()
+    history = view.get("history") or []
+    payload = {"ok": True, **view}
+    payload["last"] = history[0] if history else None
+    return payload
+
+
+def _conflict_review_read() -> tuple[int, dict[str, Any]]:
+    return 200, _conflict_review_payload()
+
+
+def _conflict_review_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import conflict_review
+
+    action = body.get("action")
+    if action == "save":
+        status, saved = _schedules_config({"key": "conflict_review", "values": body.get("values")})
+        if status != 200:
+            return status, saved
+        payload = _conflict_review_payload()
+        payload["restart_required"] = saved.get("restart_required")
+        if saved.get("apply_error"):
+            payload["apply_error"] = saved["apply_error"]
+        return 200, payload
+    if action not in {None, "", "run"}:
+        return 400, {"ok": False, "error": "未知动作"}
+    result = conflict_review.start()
+    payload = _conflict_review_payload()
+    if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "冲突巡检失败"
+        return 409, payload
+    payload["text"] = result.get("text") or ""
+    return 200, payload
+
+
+def _conflict_review_decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import conflict_review
+
+    suggestion_id = body.get("suggestion_id")
+    decision = body.get("decision")
+    if not isinstance(suggestion_id, str) or not isinstance(decision, str):
+        return 400, {"ok": False, "error": "suggestion_id 和 decision 都要填写"}
+    result = conflict_review.decide(suggestion_id, decision)
+    payload = _conflict_review_payload()
+    payload["decided"] = result
+    if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "处理失败"
+        return 400, payload
     return 200, payload
 
 

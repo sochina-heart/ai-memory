@@ -36,6 +36,13 @@ export const ROUTES = [
     group: '记忆与检索',
     keywords: '检索 搜索 图谱 graph 知识 关系 semantic keyword hybrid 试调 explain 时间线 演化',
   },
+  {
+    id: 'diagnostics',
+    path: '/diagnostics',
+    label: '智能诊断',
+    group: '记忆与检索',
+    keywords: '诊断 答案 eval 评测 缺口 gap 聚类 冲突 conflict 过时 supersede 失效',
+  },
   // 历史与维护
   {
     id: 'maintenance',

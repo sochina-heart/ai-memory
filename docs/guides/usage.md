@@ -177,6 +177,16 @@ brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有�
 
 召回测评是「定时任务 → 召回测评」这一项，默认定时关闭。定时开关、间隔和造题条数在弹窗里改。打开后只重跑已经落在 `data/eval-questions.json` 的题面，算 recall@5 和 top1，不调对话模型。造题走 `scripts/eval-recall.py`，或 `POST /dashboard/eval-recall` 带 `{"action":"generate"}`；用模型页勾选的「测评造题」，没勾就用默认语言模型。题面由记忆正文反推，只留在服务器的 `data/`，不进仓库。没有题面时定时跑会记一笔「还没有题面」，然后等到下一个间隔。每次成功的造题和跑分另存一份题面 / 报告到 `data/questions/<编号>.json`、`data/reports/<编号>.json`，`GET /dashboard/eval-recall/questions` 和 `/runs` 能查历次编号、时间和文件；失败的不归档。同一套题跑过两次以后，`/runs` 里能按套题对比历次 recall@5 和 top1；换题之后从新的一套重新计。检索页把一条命中标成不对时，会带上当前问句，另存成回归题。这些题不写进冻结题面，跑分结果单独保存，接口不返回问句正文。负反馈回归也可在「定时任务 → 负反馈回归」按 `AI_MEMORY_EVAL_FEEDBACK_INTERVAL`（默认 3600 秒，进程启动后首轮先计时）独立定时或立即运行；`GET /dashboard/eval-feedback` 读结果，`POST /dashboard/eval-feedback` 带 `{"action":"run"}` 立即执行。召回测评的 `GET /dashboard/eval-recall` 返回最近报告与运行记录，`GET /dashboard/eval-recall/runs` 返回历次归档摘要，`GET /dashboard/eval-recall/questions` 返回题面归档元数据。记忆列表和演化时间线里标不对时没有问句，不编回归题。
 
+## 智能诊断
+
+仪表盘「智能诊断」（`/diagnostics`）有三页，全部默认关闭、只在后台或手动触发，不会改检索链路，也不会自动写入记忆。
+
+- **答案评测**：读 `data/eval-questions.json` 的前 N 题，每题先走同一套 hybrid 检索，取前 K 条作为材料让对话模型作答，再让裁判模型对照来源记忆打 `correct` / `partial` / `wrong` / `missing`。报告写到 `data/eval-answer/answer-*.json` 和 `latest.json`，含作答、判定、理由、引用 id、检索排名和诊断项；`recall@5` / `top1` 的召回标尺不变。诊断项会把检索未命中的来源 id、答错的来源 id、低置信命中和记忆巡检（cold / expired / orphan_fact 等）标出来。开关、间隔、题数和前 K 条在「定时任务 → 答案级评测」改，默认 `AI_MEMORY_EVAL_ANSWER=false`。
+- **缺口聚类**：读取 `retrieval_gap` 里最近 `AI_MEMORY_GAP_CLUSTER_DAYS` 天、最多 `AI_MEMORY_GAP_CLUSTER_LIMIT` 条已脱敏查询，让对话模型按主题聚类，给出代表查询、来源缺口编号和建议补充的记忆方向。报告写到 `data/gap-clusters/clusters-*.json` 和 `latest.json`，可重复运行；模型失败时退回按归一化查询分组的规则结果，并标 `fallback`。只读，不写记忆。
+- **冲突建议**：候选对来自「可合并」的待审近重，以及同 scope 内核心槽 / 日终摘要 / 蒸馏事实之间文本相近的跨层对。对话模型给出 `duplicate` / `conflict` / `stale` / `supersede` / `ignore` / `review` 和理由；`supersede` / `stale` 会附建议保留的表述。报告写到 `data/conflicts/conflict-*.json` 和 `latest.json`，结论只作建议；核心槽和受保护记忆不会被建议失效。页面「确认」对 `supersede` / `stale` 才把失效侧标成 `superseded_by` + `invalid_at`（拿写锁、写 `memory_audit`），其余动作只记录确认 / 忽略。周期巡检结果也挂到记忆巡检报告的 `conflicts` 字段。
+
+三个任务的读写接口：`GET/POST /dashboard/eval-answer`、`GET/POST /dashboard/gap-clusters`、`GET/POST /dashboard/conflict-review`；冲突建议的人工决定走 `POST /dashboard/conflict-review/decide`，请求体 `{"suggestion_id":"...","decision":"accepted|dismissed"}`。定时任务页可改开关、间隔和每轮上限，并查看 `data/eval_answer/`、`data/gap_cluster/`、`data/conflict_review/` 里的执行记录。`docs/testing/2026-12-20-pending-ai-diagnostics.md` 列待生成用例。
+
 `GET /metrics` 用 Prometheus 文本给出检索耗时、拒答次数、队列深度、备份失败和图库熔断。设了访问令牌就要带 Bearer。告警 webhook 在「系统设置 → 应用配置」里改，抓取方式见 [operations.md](../operations/operations.md)。
 
 管理员令牌之外，可以签发本实例的分权限令牌。`memory_token_create` 的 `role` 是 `read` 或 `write`，`scope` 是 `all`、`project` 或 `global`。`project` 只在 `scope=project` 时必填。`expires_at` 是带时区的 ISO-8601，留空则不过期。响应里的 `token` 形如 `aim.<id>.<secret>`，只此一次。`memory_token_list` 不返回明文。`memory_token_rotate` 换一把新令牌，旧令牌在 `grace_until` 前仍可用。`memory_token_revoke` 马上作废。只读令牌不能写、不能删、不能审核。项目令牌只能碰那个项目，检索不再带上 global。global 令牌不能写进项目。备份、配置、导入导出和签发令牌仍要管理员令牌。仪表盘同一组路径是 `GET/POST /dashboard/tokens`、`POST /dashboard/tokens/rotate`、`POST /dashboard/tokens/revoke`。

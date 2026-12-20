@@ -958,6 +958,191 @@ export function loadEvalRuns(token: string): Promise<{ ok: boolean; records: Eva
   return expectOk(send('/dashboard/eval-recall/runs', { token, timeoutMs: 20_000 }))
 }
 
+export type EvalAnswerResult = {
+  id: string
+  question: string
+  project: string | null
+  rank: number
+  retrieved: string[]
+  answer: string
+  citations: string[]
+  confidence: string
+  verdict: string
+  score: number | null
+  judge_reason: string
+  search_ms: number
+  answer_ms: number
+  judge_ms: number
+  error: string
+}
+
+export type EvalAnswerDiagnosis = {
+  kind: string
+  memory_ids: string[]
+  question?: string
+  verdict?: string
+  reason?: string
+  health?: string
+  confidence?: number
+  retrieved?: string[]
+}
+
+export type EvalAnswerView = {
+  ok: boolean
+  enabled: boolean
+  interval: number
+  limit: number
+  top_k: number
+  running: boolean
+  error: string
+  meta: Record<string, unknown>
+  summary: Record<string, unknown>
+  results: EvalAnswerResult[]
+  diagnosis: EvalAnswerDiagnosis[]
+  history: ScheduleRun[]
+  last: ScheduleRun | null
+  text?: string
+  restart_required?: boolean
+  apply_error?: string
+}
+
+export function loadEvalAnswer(token: string, signal?: AbortSignal): Promise<EvalAnswerView> {
+  return expectOk(send('/dashboard/eval-answer', { token, signal, timeoutMs: 20_000 }))
+}
+
+export function startEvalAnswer(token: string): Promise<EvalAnswerView> {
+  return expectOk(
+    send('/dashboard/eval-answer', {
+      method: 'POST',
+      body: { action: 'run' },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export type GapCluster = {
+  label: string
+  queries: string[]
+  gap_ids: number[]
+  suggestion: string
+  count: number
+}
+
+export type GapClusterSource = {
+  id: number
+  created_at: string
+  kind: string
+  mode: string
+  project: string | null
+  query_state: string
+}
+
+export type GapClusterView = {
+  ok: boolean
+  enabled: boolean
+  interval: number
+  days: number
+  limit: number
+  running: boolean
+  error: string
+  meta: Record<string, unknown>
+  clusters: GapCluster[]
+  sources: GapClusterSource[]
+  history: ScheduleRun[]
+  last: ScheduleRun | null
+  text?: string
+  restart_required?: boolean
+  apply_error?: string
+}
+
+export function loadGapClusters(token: string, signal?: AbortSignal): Promise<GapClusterView> {
+  return expectOk(send('/dashboard/gap-clusters', { token, signal, timeoutMs: 20_000 }))
+}
+
+export function startGapClusters(token: string): Promise<GapClusterView> {
+  return expectOk(
+    send('/dashboard/gap-clusters', {
+      method: 'POST',
+      body: { action: 'run' },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export type ConflictDecision = {
+  decision: 'accepted' | 'dismissed'
+  decided_at: string
+  action: string
+  keep_id: string | null
+  drop_id: string | null
+  applied: boolean
+}
+
+export type ConflictSuggestion = {
+  suggestion_id: string
+  source: string
+  left_id: string
+  right_id: string
+  score: number | null
+  action: string
+  keep_id: string | null
+  drop_id: string | null
+  reason: string
+  suggested: string
+  elapsed_ms: number
+  error?: string
+  decision?: ConflictDecision
+}
+
+export type ConflictReviewView = {
+  ok: boolean
+  enabled: boolean
+  interval: number
+  limit: number
+  running: boolean
+  error: string
+  meta: Record<string, unknown>
+  suggestions: ConflictSuggestion[]
+  history: ScheduleRun[]
+  last: ScheduleRun | null
+  text?: string
+  restart_required?: boolean
+  apply_error?: string
+  decided?: { ok: boolean; error?: string; applied?: boolean }
+}
+
+export function loadConflictReview(token: string, signal?: AbortSignal): Promise<ConflictReviewView> {
+  return expectOk(send('/dashboard/conflict-review', { token, signal, timeoutMs: 20_000 }))
+}
+
+export function startConflictReview(token: string): Promise<ConflictReviewView> {
+  return expectOk(
+    send('/dashboard/conflict-review', {
+      method: 'POST',
+      body: { action: 'run' },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export function decideConflict(
+  suggestionId: string,
+  decision: 'accepted' | 'dismissed',
+  token: string,
+): Promise<ConflictReviewView> {
+  return expectOk(
+    send('/dashboard/conflict-review/decide', {
+      method: 'POST',
+      body: { suggestion_id: suggestionId, decision },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
 export type ParserLastRun = {
   id: number
   status: string

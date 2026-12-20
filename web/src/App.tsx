@@ -5,6 +5,7 @@ import { ActivityPage } from './pages/ActivityPage.tsx'
 import { ServicesPage } from './pages/ServicesPage.tsx'
 import { SystemSettingsPage } from './pages/SystemSettingsPage.tsx'
 import { MaintenanceHubPage } from './pages/MaintenanceHubPage.tsx'
+import { DiagnosticsPage } from './pages/DiagnosticsPage.tsx'
 import { MemoryPage } from './pages/MemoryPage.tsx'
 import { OverviewPage } from './pages/OverviewPage.tsx'
 import { ReviewQueuePage } from './pages/ReviewQueuePage.tsx'
@@ -321,6 +322,7 @@ function Shell() {
         {route === 'memories' ? <MemoryPage /> : null}
         {route === 'review-queue' ? <ReviewQueuePage /> : null}
         {route === 'search' ? <ExplorePage /> : null}
+        {route === 'diagnostics' ? <DiagnosticsPage /> : null}
         {route === 'maintenance' ? <MaintenanceHubPage /> : null}
         {route === 'config-services' ? <ServicesPage /> : null}
         {route === 'config-parser' ? <ParserPage /> : null}

@@ -10,6 +10,10 @@
 
 ## 已结项（2026-12-20）
 
+### 答案评测、缺口聚类、冲突建议
+
+- 已完成：仪表盘「智能诊断」三页，接口 `GET/POST /dashboard/eval-answer`、`/dashboard/gap-clusters`、`/dashboard/conflict-review`，人工决定 `POST /dashboard/conflict-review/decide`；定时任务页新增「答案级评测」「检索缺口聚类」「冲突与失效建议」，默认关。答案评测读冻结题面、取前 K 条作答并裁判，报告落 `data/eval-answer/`；缺口聚类读 `retrieval_gap` 已脱敏查询，报告落 `data/gap-clusters/`；冲突建议从待审近重和跨层相近对出建议，报告落 `data/conflicts/`，只有人工确认 `supersede` / `stale` 才标失效侧。待生成用例见 [2026-12-20-pending-ai-diagnostics.md](../testing/2026-12-20-pending-ai-diagnostics.md)，文档见 [usage.md](../guides/usage.md) 与 [operations.md](../operations/operations.md)。
+
 ### 正式环境存量近重回填
 
 - 已完成：写入近重、跨层折叠、审核合并。扫描默认走完整库；「可合并」可以先出报告，确认后再写入候选表。建议保留会优先留核心槽和受保护记忆。定时任务「存量近重」默认每天扫描并写入候选，自动合并默认关。代码见 [open-questions.md](../design/open-questions.md) N1。

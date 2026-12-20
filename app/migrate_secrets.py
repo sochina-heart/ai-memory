@@ -283,6 +283,14 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
         ("AI_MEMORY_HEALTH_REPORT_INTERVAL", "health_report_interval"),
         ("AI_MEMORY_HEALTH_CHECK_INTERVAL", "health_check_interval"),
         ("AI_MEMORY_EVAL_FEEDBACK_INTERVAL", "eval_feedback_interval"),
+        ("AI_MEMORY_EVAL_ANSWER_INTERVAL", "eval_answer_interval"),
+        ("AI_MEMORY_EVAL_ANSWER_LIMIT", "eval_answer_limit"),
+        ("AI_MEMORY_EVAL_ANSWER_TOP_K", "eval_answer_top_k"),
+        ("AI_MEMORY_GAP_CLUSTER_INTERVAL", "gap_cluster_interval"),
+        ("AI_MEMORY_GAP_CLUSTER_LIMIT", "gap_cluster_limit"),
+        ("AI_MEMORY_GAP_CLUSTER_DAYS", "gap_cluster_days"),
+        ("AI_MEMORY_CONFLICT_REVIEW_INTERVAL", "conflict_review_interval"),
+        ("AI_MEMORY_CONFLICT_REVIEW_LIMIT", "conflict_review_limit"),
         ("AI_MEMORY_DEDUPE_SCAN_INTERVAL", "dedupe_scan_interval"),
     ):
         raw = _text(env, key)
@@ -303,6 +311,14 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
             "health_report_interval": (3600, 31622400),
             "health_check_interval": (60, 31622400),
             "eval_feedback_interval": (60, 31622400),
+            "eval_answer_interval": (3600, 31622400),
+            "eval_answer_limit": (1, 100),
+            "eval_answer_top_k": (1, 10),
+            "gap_cluster_interval": (3600, 31622400),
+            "gap_cluster_limit": (10, 500),
+            "gap_cluster_days": (1, 365),
+            "conflict_review_interval": (3600, 31622400),
+            "conflict_review_limit": (1, 100),
             "dedupe_scan_interval": (3600, 31622400),
         }.get(field)
         if bounds is not None and not bounds[0] <= number <= bounds[1]:

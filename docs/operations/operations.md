@@ -76,6 +76,14 @@ Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选�
 
 「定时任务」的「负反馈回归」独立定时给 `eval_feedback_case` 里的题打分，频率用 `AI_MEMORY_EVAL_FEEDBACK_INTERVAL` 配置（默认 3600 秒，范围 60–31622400，热生效），进程启动后首轮先计时，弹窗可「立即运行」；召回测评成功跑完后仍会自动打一次。`GET /dashboard/eval-feedback` 返回 `interval`、`count`、`report`、`latest` 和 `history`，`POST /dashboard/eval-feedback`（`{"action":"run"}`）立即执行并返回同一结构外加本次 `ran` 结果；没有回归题时成功记为「回归题 0 条」，有题但打分失败记失败。
 
+「智能诊断」（页面 `/diagnostics`）的三项都默认关，时钟在维护 tick 里检查各自的 `maybe_due()`，手动走定时任务页的「立即运行」或对应 `POST` 接口：
+
+- 「答案级评测」：`AI_MEMORY_EVAL_ANSWER` 默认 false，间隔 `AI_MEMORY_EVAL_ANSWER_INTERVAL`（默认 86400 秒，范围 3600–31622400），题数 `AI_MEMORY_EVAL_ANSWER_LIMIT`（默认 30，范围 1–100），前 K 条 `AI_MEMORY_EVAL_ANSWER_TOP_K`（默认 5，范围 1–10）。只读 `data/eval-questions.json`；报告落 `data/eval-answer/answer-*.json` 与 `latest.json`，不改召回标尺。`GET/POST /dashboard/eval-answer`。
+- 「检索缺口聚类」：`AI_MEMORY_GAP_CLUSTER` 默认 false，间隔 `AI_MEMORY_GAP_CLUSTER_INTERVAL`（默认 86400 秒），回看 `AI_MEMORY_GAP_CLUSTER_DAYS`（默认 30 天），取样 `AI_MEMORY_GAP_CLUSTER_LIMIT`（默认 100，范围 10–500）。读 `retrieval_gap` 里已脱敏的查询，报告落 `data/gap-clusters/clusters-*.json` 与 `latest.json`，模型失败退回规则分组。`GET/POST /dashboard/gap-clusters`。
+- 「冲突与失效建议」：`AI_MEMORY_CONFLICT_REVIEW` 默认 false，间隔 `AI_MEMORY_CONFLICT_REVIEW_INTERVAL`（默认 86400 秒），每轮最多 `AI_MEMORY_CONFLICT_REVIEW_LIMIT`（默认 20 对，范围 1–100）。候选对来自待审近重和同 scope 跨层文本相近对；报告落 `data/conflicts/conflict-*.json` 与 `latest.json`，并挂到记忆巡检报告的 `conflicts` 字段。只有人工在 `POST /dashboard/conflict-review/decide` 确认 `supersede` / `stale` 才会把失效侧标成 `superseded_by` + `invalid_at`，核心槽和受保护记忆会被拒绝；决定写 `data/conflicts/decisions.json` 并记 `memory_audit`。
+
+三项的定时执行记录分别写 `data/eval_answer/`、`data/gap_cluster/`、`data/conflict_review/`，与其它定时任务一样每任务保留最新 2000 份。`GET /dashboard/schedules` 的 `running` 在后台任务运行期间为真。
+
 ## 请求记录与审核队列
 
 前端在 `web/`（Vite + React）。开发时在 `web/` 执行 `npm run dev`，Vite 把 `/activity`、`/dashboard` 代理到后端；构建产物落 `web/dist`，本地 / 容器由后端同端口托管。正式环境不把页面放进 8765：由 `scripts/deploy-frontend.sh` 只上传静态文件到 8443 nginx 的 `ai-memory-web`。接口是 `GET /activity/api?day=YYYY-MM-DD`，配置了 `AI_MEMORY_ACCESS_TOKEN` 时需带同一个 Bearer；浏览器从其他来源打开时，该来源必须写在 `AI_MEMORY_ACTIVITY_ORIGINS`。记录从开启之后的新调用开始，不回放旧日志，不保存记忆正文、查询和轨迹。凭证被替换时该行带 `redacted: true`、`redactions` 计数，当天 `summary.redacted` 是次数合计。

@@ -258,6 +258,43 @@ def listing(
     }
 
 
+def recent(
+    path: Path,
+    *,
+    days: int = 30,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """Gap rows with stored or redacted query text, newest first.
+
+    A read error returns an empty list. The clustering job is advisory, so it
+    must not fail just because the audit database is missing or locked.
+    """
+    cutoff = audit_log.stamp(datetime.now(UTC) - timedelta(days=max(1, int(days))))
+    try:
+        connection = audit_log.connect(path)
+        try:
+            rows = connection.execute(
+                """
+                SELECT id, created_at, tool, kind, mode, query, scope, project,
+                       user_id, top_score, score_key, threshold, redacted,
+                       query_state, query_len, query_flags
+                FROM retrieval_gap
+                WHERE created_at >= ?
+                  AND query != ''
+                  AND query_state IN ('stored', 'redacted')
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?
+                """,
+                (cutoff, max(1, min(1000, int(limit)))),
+            ).fetchall()
+        finally:
+            connection.close()
+    except sqlite3.Error, OSError:
+        logger.warning("search gap recent read failed", exc_info=True)
+        return []
+    return [_row(row) for row in rows]
+
+
 def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None

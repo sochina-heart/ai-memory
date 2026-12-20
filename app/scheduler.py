@@ -411,6 +411,42 @@ def _eval_feedback(_manual: bool) -> Outcome:
     return Outcome(text=text, stats=summary, wait=wait)
 
 
+def _eval_answer(manual: bool) -> Outcome:
+    from app import eval_answer
+
+    if not manual:
+        eval_answer.maybe_due()
+        return Outcome(record=False)
+    result = eval_answer.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "答案评测失败"), record=False)
+    return Outcome(text=str(result.get("text") or "答案评测已开始"), record=False)
+
+
+def _gap_cluster(manual: bool) -> Outcome:
+    from app import gap_clusters
+
+    if not manual:
+        gap_clusters.maybe_due()
+        return Outcome(record=False)
+    result = gap_clusters.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "缺口聚类失败"), record=False)
+    return Outcome(text=str(result.get("text") or "缺口聚类已开始"), record=False)
+
+
+def _conflict_review(manual: bool) -> Outcome:
+    from app import conflict_review
+
+    if not manual:
+        conflict_review.maybe_due()
+        return Outcome(record=False)
+    result = conflict_review.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "冲突巡检失败"), record=False)
+    return Outcome(text=str(result.get("text") or "冲突巡检已开始"), record=False)
+
+
 def _backup(_manual: bool) -> Outcome:
     # The backup loop records its own sentence. The button only needs a short result.
     ok = bool(_bg()._scheduled_backup("manual"))
@@ -453,6 +489,9 @@ JOBS: dict[str, Job] = {
         Job("backup", _backup),
         Job("eval_recall", _eval_recall, enabled=_flag("EVAL_RECALL")),
         Job("eval_feedback", _eval_feedback),
+        Job("eval_answer", _eval_answer),
+        Job("gap_cluster", _gap_cluster),
+        Job("conflict_review", _conflict_review),
     )
 }
 
@@ -583,6 +622,24 @@ def run_due(
         eval_feedback.maybe_due()
     except Exception:
         rt.logger.exception("eval feedback pass failed")
+    try:
+        from app import eval_answer
+
+        eval_answer.maybe_due()
+    except Exception:
+        rt.logger.exception("eval answer pass failed")
+    try:
+        from app import gap_clusters
+
+        gap_clusters.maybe_due()
+    except Exception:
+        rt.logger.exception("gap cluster pass failed")
+    try:
+        from app import conflict_review
+
+        conflict_review.maybe_due()
+    except Exception:
+        rt.logger.exception("conflict review pass failed")
     try:
         from app import dedupe_backfill
 

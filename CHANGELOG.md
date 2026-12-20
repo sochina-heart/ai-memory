@@ -10,6 +10,7 @@
 - 同步客户端集成文档：Linux / Windows 都补齐 `UserPromptSubmit` 通道、Grok 的 `SessionStart` 顶层 `systemMessage`，以及 Claude / CodeBuddy / Codex / Grok 的最新事件表。
 - 系统设置移除「召回测评」tab：召回测评只保留「定时任务 → 召回测评」的开关、参数、立即运行和执行记录，结果改从 `/dashboard/eval-recall` 接口读取；定时任务页去掉「最近一次」列和调整弹窗里的「最近一次」区块。
 - 定时任务执行记录的「时间」改为完整年月日 + 时分；「审核归档」补上「下次」运行时间（按 5 分钟清扫间隔估算，TTL 关闭时不显示）。
+- 仪表盘新增「智能诊断」：答案级评测（冻结题面检索后作答 + 裁判，附来源 id 和诊断）、检索缺口聚类（读 `retrieval_gap`，可回退规则分组）、冲突与失效建议（待审近重 + 跨层相近对，人工确认后才可标失效）。三项默认关闭，写 `data/eval-answer/`、`data/gap-clusters/`、`data/conflicts/`；新增 `GET/POST /dashboard/eval-answer`、`/dashboard/gap-clusters`、`/dashboard/conflict-review` 和 `POST /dashboard/conflict-review/decide`，定时任务页新增同名开关与执行记录。
 
 ## v0.0.1 — 2026-12-15
 
