@@ -26,6 +26,7 @@ from app import (
     eval_archive,
     eval_feedback,
     eval_recall,
+    schedule_plan,
     schedule_state,
     secret_store,
     sqlite_store,
@@ -1045,22 +1046,25 @@ def test_eval_feedback_maybe_due_waits_first_then_runs_and_respects_shorter_inte
         return scheduler.Outcome(text="回归题 0 条")
 
     monkeypatch.setattr(scheduler, "invoke", fake_invoke)
+    stagger = schedule_plan.stagger_seconds("eval_feedback")
     eval_feedback.maybe_due()
-    assert calls == [] and eval_feedback._next == 3600.0
+    assert calls == [] and eval_feedback._next == 3600.0 + stagger
 
-    clock["now"] = 3600.0
+    clock["now"] = 3600.0 + stagger
     eval_feedback.maybe_due()
-    assert calls == [("eval_feedback", False)] and eval_feedback._next == 7200.0
+    assert calls == [("eval_feedback", False)]
+    assert eval_feedback._next == 7200.0 + 2 * stagger
 
     monkeypatch.setattr(rt, "EVAL_FEEDBACK_INTERVAL", 600)
-    clock["now"] = 3700.0
+    clock["now"] = 3700.0 + stagger
     eval_feedback.maybe_due()
-    assert calls == [("eval_feedback", False)] and eval_feedback._next == 4300.0
+    assert calls == [("eval_feedback", False)]
+    assert eval_feedback._next == 3700.0 + stagger + 600.0 + stagger
 
-    clock["now"] = 4300.0
+    clock["now"] = eval_feedback._next
     eval_feedback.maybe_due()
     assert calls == [("eval_feedback", False), ("eval_feedback", False)]
-    assert eval_feedback._next == 4900.0
+    assert eval_feedback._next == clock["now"] + 600.0 + stagger
 
 
 def test_eval_feedback_result_endpoint_reads_latest_and_runs_manually(

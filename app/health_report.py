@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import audit_log, graphiti_memory, policy
+from app import audit_log, graphiti_memory, policy, schedule_plan
 
 _KINDS = (
     "cold",
@@ -190,7 +190,7 @@ def maybe_refresh() -> None:
     """
     global _next
     now = time.monotonic()
-    interval = _interval()
+    interval = schedule_plan.wait_seconds("health_report", _interval())
     if _next <= 0:
         _next = now + interval
         return

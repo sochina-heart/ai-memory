@@ -17,6 +17,7 @@ from typing import Any
 
 from app import ai_diagnostics as diag
 from app import ai_memory_runtime as rt
+from app import schedule_plan
 
 _LOCK = threading.Lock()
 _BUSY = False
@@ -128,7 +129,7 @@ def _due(state: dict[str, str]) -> bool:
     if last is None:
         return True
     elapsed = (datetime.now().astimezone() - last).total_seconds()
-    return elapsed >= float(rt.EVAL_ANSWER_INTERVAL)
+    return elapsed >= schedule_plan.wait_seconds("eval_answer", rt.EVAL_ANSWER_INTERVAL)
 
 
 def _alive() -> bool:
@@ -152,37 +153,42 @@ def _record_result(result: dict[str, Any]) -> None:
 
     if result.get("ok"):
         summary = result.get("summary") or {}
+        queries = int(summary.get("queries") or 0)
+        retrieved = int(summary.get("retrieved") or 0)
+        misses = max(0, queries - retrieved)
         text = (
-            f"答案评测 {summary.get('queries') or 0} 题"
+            f"答案评测 {queries} 题"
             f" · 正确 {summary.get('correct') or 0}"
             f" · 部分 {summary.get('partial') or 0}"
             f" · 错误 {summary.get('wrong') or 0}"
-            f" · 未命中 {summary.get('retrieval_misses') or 0}"
+            f" · 未命中 {misses}"
         )
+        stats = {
+            key: summary[key]
+            for key in (
+                "queries",
+                "retrieved",
+                "correct",
+                "partial",
+                "wrong",
+                "missing",
+                "review",
+                "failed",
+                "accuracy",
+                "retrieval_recall",
+                "citation_accuracy",
+                "diagnosis",
+                "model",
+                "elapsed_ms",
+            )
+            if key in summary
+        }
+        stats["retrieval_misses"] = misses
         schedule_state.record(
             "eval_answer",
             text,
             ok=True,
-            stats={
-                key: summary[key]
-                for key in (
-                    "queries",
-                    "retrieved",
-                    "correct",
-                    "partial",
-                    "wrong",
-                    "missing",
-                    "review",
-                    "failed",
-                    "accuracy",
-                    "retrieval_recall",
-                    "citation_accuracy",
-                    "diagnosis",
-                    "model",
-                    "elapsed_ms",
-                )
-                if key in summary
-            },
+            stats=stats,
         )
     else:
         schedule_state.record(

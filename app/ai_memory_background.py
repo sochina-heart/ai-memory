@@ -17,7 +17,7 @@ from typing import Any
 from app import activity as activity_lib
 from app import ai_memory_runtime as rt
 from app import ai_memory_write as write
-from app import backup_history, embed_lane, http_limits, policy, schedule_state
+from app import backup_history, embed_lane, http_limits, policy, schedule_plan, schedule_state
 from app import consolidate as consolidate_lib
 from app import distill_queue as distill_queue_lib
 from app import embed_cache as embed_cache_lib
@@ -3255,7 +3255,8 @@ def _triage_due(now: datetime) -> bool:
     last = _triage_last_moment(now)
     if last is None:
         return True
-    return now - last >= timedelta(seconds=rt.TRIAGE_INTERVAL)
+    wait = schedule_plan.wait_seconds("triage", rt.TRIAGE_INTERVAL)
+    return now - last >= timedelta(seconds=wait)
 
 
 def _run_triage_if_due() -> tuple[bool, float]:

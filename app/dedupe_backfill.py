@@ -25,7 +25,7 @@ from typing import Any
 
 from app import ai_memory_runtime as rt
 from app import ai_memory_write as write
-from app import dedupe_candidates, policy
+from app import dedupe_candidates, policy, schedule_plan
 
 Neighbor = Callable[[str, Sequence[float], str], list[dict[str, Any]] | None]
 _EXCERPT = 200
@@ -581,7 +581,7 @@ def maybe_due() -> None:
     if not rt.DEDUPE_SCAN:
         return
     now = time.monotonic()
-    wait = max(1.0, float(rt.DEDUPE_SCAN_INTERVAL))
+    wait = schedule_plan.wait_seconds("dedupe_scan", rt.DEDUPE_SCAN_INTERVAL)
     if _NEXT <= 0:
         _NEXT = now + wait
         return

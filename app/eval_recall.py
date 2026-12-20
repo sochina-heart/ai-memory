@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from app import ai_memory_runtime as rt
+from app import schedule_plan
 
 _SEED = 20261212
 _TOP_K = 5
@@ -129,7 +130,7 @@ def _due(state: dict[str, str]) -> bool:
     if last is None:
         return True
     elapsed = (datetime.now().astimezone() - last).total_seconds()
-    return elapsed >= float(rt.EVAL_RECALL_INTERVAL)
+    return elapsed >= schedule_plan.wait_seconds("eval_recall", rt.EVAL_RECALL_INTERVAL)
 
 
 def _load(path: Path) -> dict[str, Any] | None:

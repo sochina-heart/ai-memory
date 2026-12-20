@@ -22,7 +22,7 @@ from datetime import datetime
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import schedule_state
+from app import schedule_plan, schedule_state
 
 DUE_KEYS: tuple[str, ...] = (
     "backfill",
@@ -560,13 +560,18 @@ def tick(
                 raise RuntimeError(
                     f"{job.key} arms its deadline before the run but has no interval"
                 )
-            _set_next(job, deadlines, namespace, now + float(job.interval()))
+            wait = float(job.interval()) + schedule_plan.stagger_seconds(job.key)
+            _set_next(job, deadlines, namespace, now + wait)
         outcome = call(job, manual=False)
         if job.arm_before:
             if not outcome.ok and outcome.wait is not None:
                 _set_next(job, deadlines, namespace, now + outcome.wait)
         elif outcome.wait is not None:
-            _set_next(job, deadlines, namespace, now + outcome.wait)
+            wait = float(outcome.wait)
+            # Scan continuations wait SCAN_GAP (a few seconds), not a full cycle.
+            if outcome.ok and wait >= 60.0:
+                wait += schedule_plan.stagger_seconds(job.key)
+            _set_next(job, deadlines, namespace, now + wait)
         ran = ran or outcome.ran
     return deadlines, ran
 

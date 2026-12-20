@@ -15,6 +15,7 @@ from app import (
     graphiti_memory,
     health_report,
     policy,
+    schedule_plan,
     secret_store,
 )
 from app import ai_memory_runtime as rt
@@ -185,6 +186,7 @@ def test_maybe_refresh_waits_first_then_scans_and_respects_shorter_interval(
         return {"counts": {"cold": 1}}
 
     monkeypatch.setattr(health_report, "refresh_now", scan)
+    stagger = schedule_plan.stagger_seconds("health_report")
 
     health_report.maybe_refresh()
     assert scans["count"] == 0
@@ -192,6 +194,9 @@ def test_maybe_refresh_waits_first_then_scans_and_respects_shorter_interval(
     health_report.maybe_refresh()
     assert scans["count"] == 0
     clock["now"] = 86400.0
+    health_report.maybe_refresh()
+    assert scans["count"] == 0
+    clock["now"] = 86400.0 + stagger
     health_report.maybe_refresh()
     assert scans["count"] == 1
 
@@ -204,7 +209,7 @@ def test_maybe_refresh_waits_first_then_scans_and_respects_shorter_interval(
     clock["now"] = 50000.0
     health_report.maybe_refresh()
     assert scans["count"] == 1
-    clock["now"] = 57200.0
+    clock["now"] = 50000.0 + 7200.0 + stagger
     health_report.maybe_refresh()
     assert scans["count"] == 2
 
@@ -230,10 +235,14 @@ def test_maybe_refresh_longer_interval_does_not_postpone_the_armed_run(
 
     health_report.maybe_refresh()
     monkeypatch.setattr(rt, "HEALTH_REPORT_INTERVAL", 172800)
+    stagger = schedule_plan.stagger_seconds("health_report")
     clock["now"] = 1000.0
     health_report.maybe_refresh()
     assert scans["count"] == 0
     clock["now"] = 86400.0
+    health_report.maybe_refresh()
+    assert scans["count"] == 0
+    clock["now"] = 86400.0 + stagger
     health_report.maybe_refresh()
     assert scans["count"] == 1
 

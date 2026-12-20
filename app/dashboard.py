@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from app import api_params, backup_history, dictionaries, policy, secret_store
+from app import api_params, backup_history, dictionaries, policy, schedule_plan, secret_store
 from app.activity import ActivityLog
 from app.ai_memory_background import (
     apply_live_config,
@@ -1275,7 +1275,8 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "gap_cluster",
         "conflict_review",
     } and not last_at:
-        return now.isoformat(timespec="minutes")
+        staggered = now + timedelta(seconds=schedule_plan.stagger_seconds(key))
+        return staggered.isoformat(timespec="minutes")
     interval = {
         "backfill": rt.BACKFILL_INTERVAL,
         "evolve": rt.EVOLVE_INTERVAL,
@@ -1304,11 +1305,41 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
             base = datetime.fromisoformat(last_at).astimezone()
         except ValueError:
             base = now
-    candidate = base + timedelta(seconds=interval)
+    wait = interval + schedule_plan.stagger_seconds(key)
+    candidate = base + timedelta(seconds=wait)
     if candidate <= now:
-        candidate = now + timedelta(seconds=interval)
+        candidate = now + timedelta(seconds=wait)
     return candidate.isoformat(timespec="minutes")
 
+
+def _dedupe_next_times(jobs: list[dict[str, Any]]) -> None:
+    """Keep one enabled job per displayed minute, higher priority first.
+
+    Offsets already spread most jobs, but two clocks with different last-run
+    bases can still land on the same minute after rounding. Fixed-clock jobs
+    (summary / backup) keep their wall-clock slot; interval jobs are shifted by
+    the minimum number of minutes needed, in priority order.
+    """
+    ordered = sorted(
+        (job for job in jobs if job.get("next_at")),
+        key=lambda job: (
+            0 if job.get("key") in {"summary", "backup"} else 1,
+            schedule_plan.priority_index(str(job.get("key") or "")),
+        ),
+    )
+    used: set[str] = set()
+    for job in ordered:
+        raw = str(job.get("next_at") or "")
+        try:
+            moment = datetime.fromisoformat(raw)
+        except ValueError:
+            continue
+        slot = moment.isoformat(timespec="minutes")
+        while slot in used:
+            moment += timedelta(minutes=1)
+            slot = moment.isoformat(timespec="minutes")
+        job["next_at"] = slot
+        used.add(slot)
 
 def _schedules_payload() -> dict[str, Any]:
     """One row per periodic job: switch, knobs, cadence, next run, last runs."""
@@ -1330,6 +1361,10 @@ def _schedules_payload() -> dict[str, Any]:
         key = str(job["key"])
         runs = history.get(key, [])
         last = schedule_state.latest(history, key)
+        cadence = _schedule_cadence(key)
+        stagger = schedule_plan.stagger_seconds(key)
+        if stagger > 0 and _schedule_enabled(key):
+            cadence = f"{cadence} · 错峰 +{_duration(stagger)}"
         jobs.append(
             {
                 "key": key,
@@ -1337,7 +1372,7 @@ def _schedules_payload() -> dict[str, Any]:
                 "group": job["group"],
                 "switch": job["switch"],
                 "enabled": _schedule_enabled(key),
-                "cadence": _schedule_cadence(key),
+                "cadence": cadence,
                 "next_at": _schedule_next(key, last["at"] if last else None, now),
                 "values": _schedule_values(key),
                 "fields": secret_store.field_views("runtime", job["fields"]),
@@ -1350,6 +1385,7 @@ def _schedules_payload() -> dict[str, Any]:
                 or (key == "conflict_review" and conflict_review.running()),
             }
         )
+    _dedupe_next_times(jobs)
     return {"ok": True, "now": now.isoformat(timespec="seconds"), "jobs": jobs}
 
 

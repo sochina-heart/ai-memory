@@ -19,7 +19,7 @@ from typing import Any
 
 from app import ai_diagnostics as diag
 from app import ai_memory_runtime as rt
-from app import gap_log, policy
+from app import gap_log, policy, schedule_plan
 
 _LOCK = threading.Lock()
 _BUSY = False
@@ -107,7 +107,7 @@ def _due(state: dict[str, str]) -> bool:
     if last is None:
         return True
     elapsed = (datetime.now().astimezone() - last).total_seconds()
-    return elapsed >= float(rt.GAP_CLUSTER_INTERVAL)
+    return elapsed >= schedule_plan.wait_seconds("gap_cluster", rt.GAP_CLUSTER_INTERVAL)
 
 
 def _alive() -> bool:

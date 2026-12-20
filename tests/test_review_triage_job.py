@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -89,30 +89,37 @@ def test_exact_duplicate_of_a_visible_memory_rejects(world: World) -> None:
 
 def test_triage_due_follows_the_interval(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from app import ai_memory_background as bg
+    from app import schedule_plan
 
     state = tmp_path / "triage-state.json"
     monkeypatch.setattr(bg, "_triage_state_path", lambda: state)
     monkeypatch.setattr(rt, "TRIAGE_INTERVAL", 86400)
+    stagger = schedule_plan.stagger_seconds("triage")
     day = datetime(2026, 12, 13, 4, 30, tzinfo=UTC)
 
     # No state file: the first pass is always due.
     assert not state.exists()
     assert bg._triage_due(day)
 
-    # A bare date is the old daily 04:30 slot, local to the caller's zone.
+    # A bare date is the old daily 04:30 slot, local to the caller's zone,
+    # plus the priority stagger for the job.
     state.write_text('{"last_run": "2026-12-13"}', encoding="utf-8")
     assert not bg._triage_due(datetime(2026, 12, 13, 4, 31, tzinfo=UTC))
-    assert bg._triage_due(datetime(2026, 12, 14, 4, 30, tzinfo=UTC))
+    due = datetime(2026, 12, 14, 4, 30, tzinfo=UTC) + timedelta(seconds=stagger)
+    assert not bg._triage_due(due - timedelta(minutes=1))
+    assert bg._triage_due(due)
 
-    # An ISO stamp is used as-is: a day later is due, a minute short is not.
+    # An ISO stamp is used as-is: a day plus stagger later is due.
     state.write_text('{"last_run": "2026-12-13T04:30:00+00:00"}', encoding="utf-8")
-    assert not bg._triage_due(datetime(2026, 12, 14, 4, 29, tzinfo=UTC))
-    assert bg._triage_due(datetime(2026, 12, 14, 4, 30, tzinfo=UTC))
+    due = datetime(2026, 12, 14, 4, 30, tzinfo=UTC) + timedelta(seconds=stagger)
+    assert not bg._triage_due(due - timedelta(minutes=1))
+    assert bg._triage_due(due)
 
-    # A half-day interval is due once twelve hours have passed.
+    # A half-day interval is due once twelve hours plus stagger have passed.
     monkeypatch.setattr(rt, "TRIAGE_INTERVAL", 43200)
-    assert not bg._triage_due(datetime(2026, 12, 13, 16, 29, tzinfo=UTC))
-    assert bg._triage_due(datetime(2026, 12, 13, 16, 30, tzinfo=UTC))
+    due = datetime(2026, 12, 13, 16, 30, tzinfo=UTC) + timedelta(seconds=stagger)
+    assert not bg._triage_due(due - timedelta(minutes=1))
+    assert bg._triage_due(due)
 
 
 def test_parse_clock_and_buckets_fall_back_instead_of_raising() -> None:

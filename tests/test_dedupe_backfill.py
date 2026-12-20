@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from app import ai_memory_mcp, dedupe_backfill, dedupe_candidates, schedule_state, scheduler
+from app import ai_memory_mcp, dedupe_backfill, dedupe_candidates, schedule_plan, schedule_state, scheduler
 from app import ai_memory_runtime as rt
 
 Vec = list[float]
@@ -1245,30 +1245,31 @@ def test_maybe_due_arms_first_then_invokes_and_respects_a_shorter_interval(
         return scheduler.Outcome(text="扫描 2 条")
 
     monkeypatch.setattr(scheduler, "invoke", fake_invoke)
+    stagger = schedule_plan.stagger_seconds("dedupe_scan")
 
     dedupe_backfill.maybe_due()
     assert calls == []
-    assert dedupe_backfill._NEXT == 3600.0
+    assert dedupe_backfill._NEXT == 3600.0 + stagger
 
-    now["now"] = 3599.0
+    now["now"] = 3599.0 + stagger
     dedupe_backfill.maybe_due()
     assert calls == []
 
-    now["now"] = 3600.0
+    now["now"] = 3600.0 + stagger
     dedupe_backfill.maybe_due()
     assert calls == [("dedupe_scan", False)]
-    assert dedupe_backfill._NEXT == 7200.0
+    assert dedupe_backfill._NEXT == 7200.0 + 2 * stagger
 
     monkeypatch.setattr(rt, "DEDUPE_SCAN_INTERVAL", 600)
-    now["now"] = 3700.0
+    now["now"] = 3700.0 + stagger
     dedupe_backfill.maybe_due()
     assert calls == [("dedupe_scan", False)]
-    assert dedupe_backfill._NEXT == 4300.0
+    assert dedupe_backfill._NEXT == 3700.0 + stagger + 600.0 + stagger
 
-    now["now"] = 4300.0
+    now["now"] = dedupe_backfill._NEXT
     dedupe_backfill.maybe_due()
     assert calls == [("dedupe_scan", False), ("dedupe_scan", False)]
-    assert dedupe_backfill._NEXT == 4900.0
+    assert dedupe_backfill._NEXT == now["now"] + 600.0 + stagger
 
 
 def test_maybe_due_skips_a_pass_while_scanning_and_keeps_the_deadline(
@@ -1292,4 +1293,4 @@ def test_maybe_due_skips_a_pass_while_scanning_and_keeps_the_deadline(
     dedupe_backfill.maybe_due()
 
     assert calls == [("dedupe_scan", False)]
-    assert dedupe_backfill._NEXT == 4100.0
+    assert dedupe_backfill._NEXT == 500.0 + 3600.0 + schedule_plan.stagger_seconds("dedupe_scan")

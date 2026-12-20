@@ -675,6 +675,37 @@ def test_eval_answer_snapshot_enabled_matches_env_switch(
     assert view["top_k"] == 3
 
 
+def test_record_result_reports_retrieval_misses_from_queries_and_retrieved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import schedule_state
+
+    rows: list[tuple[str, str, bool, dict[str, Any]]] = []
+
+    def record(job: str, text: str, *, ok: bool = True, stats: Any = None, **kwargs: Any) -> None:
+        rows.append((job, text, ok, dict(stats or {})))
+
+    monkeypatch.setattr(schedule_state, "record", record)
+    eval_answer._record_result(
+        {
+            "ok": True,
+            "summary": {
+                "queries": 30,
+                "retrieved": 24,
+                "correct": 25,
+                "partial": 1,
+                "wrong": 1,
+                "model": "m",
+            },
+        }
+    )
+
+    assert rows[0][0] == "eval_answer"
+    assert "未命中 6" in rows[0][1]
+    assert rows[0][3]["retrieval_misses"] == 6
+    assert rows[0][3]["retrieved"] == 24
+
+
 def test_diagnostics_page_contract_for_answer_panel() -> None:
     page = (ROOT / "web" / "src" / "pages" / "DiagnosticsPage.tsx").read_text(
         encoding="utf-8"

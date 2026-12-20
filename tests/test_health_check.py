@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from app import ai_memory_background, dashboard, health_check, schedule_state, scheduler
+from app import ai_memory_background, dashboard, health_check, schedule_plan, schedule_state, scheduler
 from app import ai_memory_runtime as rt
 from app.activity import ActivityLog
 
@@ -94,29 +94,30 @@ def test_health_check_maybe_due_waits_first_then_runs_and_respects_shorter_inter
         return scheduler.Outcome(text="服务正常 · 2727 点")
 
     monkeypatch.setattr(scheduler, "invoke", fake_invoke)
+    stagger = schedule_plan.stagger_seconds("health_check")
     health_check.maybe_due()
     assert calls == []
-    assert health_check._next == 3600.0
+    assert health_check._next == 3600.0 + stagger
 
-    clock["now"] = 3599.0
+    clock["now"] = 3599.0 + stagger
     health_check.maybe_due()
     assert calls == []
 
-    clock["now"] = 3600.0
+    clock["now"] = 3600.0 + stagger
     health_check.maybe_due()
     assert calls == [("health_check", False)]
-    assert health_check._next == 7200.0
+    assert health_check._next == 7200.0 + 2 * stagger
 
     monkeypatch.setattr(rt, "HEALTH_CHECK_INTERVAL", 600)
-    clock["now"] = 3700.0
+    clock["now"] = 3700.0 + stagger
     health_check.maybe_due()
     assert calls == [("health_check", False)]
-    assert health_check._next == 4300.0
+    assert health_check._next == 3700.0 + stagger + 600 + stagger
 
-    clock["now"] = 4300.0
+    clock["now"] = health_check._next
     health_check.maybe_due()
     assert calls == [("health_check", False), ("health_check", False)]
-    assert health_check._next == 4900.0
+    assert health_check._next == clock["now"] + 600.0 + stagger
 
 
 def _request(

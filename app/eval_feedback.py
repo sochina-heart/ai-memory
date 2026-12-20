@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import policy, sqlite_store
+from app import policy, schedule_plan, sqlite_store
 
 _LOCK = threading.Lock()
 _next = 0.0
@@ -264,7 +264,7 @@ def maybe_due() -> None:
     """Run one regression pass after the configured interval. The first tick arms."""
     global _next
     now = time.monotonic()
-    wait = max(1.0, float(rt.EVAL_FEEDBACK_INTERVAL))
+    wait = schedule_plan.wait_seconds("eval_feedback", rt.EVAL_FEEDBACK_INTERVAL)
     if _next <= 0:
         _next = now + wait
         return

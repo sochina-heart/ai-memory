@@ -18,7 +18,7 @@ import pytest
 
 from app import ai_memory_background as bg
 from app import ai_memory_runtime as rt
-from app import collection_scan, dashboard, memory_health, schedule_state, secret_store
+from app import collection_scan, dashboard, memory_health, schedule_plan, schedule_state, secret_store
 from tests import marks
 from tests.fakes import World
 
@@ -278,7 +278,7 @@ def test_purge_maintenance_waits_the_job_interval_after_a_full_pass(
     started = time.monotonic()
     stamps = _purge_tick(monkeypatch, collection_scan.Pass(2, True, False, 1))
 
-    assert stamps[3] == pytest.approx(started + rt.PURGE_INTERVAL, abs=5)
+    assert stamps[3] == pytest.approx(started + rt.PURGE_INTERVAL + schedule_plan.stagger_seconds("purge"), abs=5)
     assert stamps[4] is True
     latest = schedule_state.snapshot()["purge"][0]
     assert latest["text"] == "清理 2 条"
@@ -704,7 +704,7 @@ def test_tally_maintenance_reports_progress_and_its_interval(
     started = time.monotonic()
     tick()
 
-    assert bg._tally_next == pytest.approx(started + rt.TALLY_INTERVAL, abs=5)
+    assert bg._tally_next == pytest.approx(started + rt.TALLY_INTERVAL + schedule_plan.stagger_seconds("tally"), abs=5)
     assert schedule_state.snapshot()["tally"][0]["text"] == "盘点完成"
 
     world.qdrant.fail_scroll = True

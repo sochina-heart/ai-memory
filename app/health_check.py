@@ -10,6 +10,7 @@ import time
 from typing import Any
 
 from app import ai_memory_runtime as rt
+from app import schedule_plan
 
 _JOB = "health_check"
 _next = 0.0
@@ -45,7 +46,7 @@ def maybe_due() -> None:
     """Run one scheduled check after the configured interval. The first tick arms."""
     global _next
     now = time.monotonic()
-    wait = max(1.0, interval())
+    wait = schedule_plan.wait_seconds("health_check", interval())
     if _next <= 0:
         _next = now + wait
         return
