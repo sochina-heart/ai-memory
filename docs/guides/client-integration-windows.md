@@ -27,7 +27,7 @@
 
 **UserPromptSubmit 按提问召回**：取 `prompt` 前 500 字做混合检索，只注入分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。Claude Code / CodeBuddy 默认注册，Grok 不注册。
 
-**Stop / SessionEnd 写入侧**：从 payload 取 transcript 路径（兼容 10 个字段名），读文件尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`；服务端让模型抽 3–6 条跨会话事实，以 `kind=fact` 入库，原始 transcript 不落库。正文不足 120 字符、无 transcript 或同一 session 已抽过时静默跳过；异常一律吞掉，不阻断客户端退出。
+**Stop / SessionEnd 写入侧**：从 payload 取 transcript 路径（兼容 10 个字段名），读文件尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`；服务端让模型抽 3–6 条跨会话事实，以 `kind=fact` 入库，原始 transcript 不落库。开启 `absorb_global` 后会再发一次不带 project 的 `memory_absorb`，把同一段对话抽出的稳定事实同时写进 global scope。正文不足 120 字符、无 transcript 或同一 session 已抽过时静默跳过；异常一律吞掉，不阻断客户端退出。
 
 ## 客户端与事件
 
@@ -64,11 +64,14 @@ EVENT_TIMEOUT = {
   "token": "<AI_MEMORY_ACCESS_TOKEN>",
   "ca": "C:\\path\\to\\ai-memory-ca.crt",
   "pin_sha256": "<叶证书 SHA-256，无冒号大写>",
-  "timeout": 8
+  "timeout": 8,
+  "absorb_global": true
 }
 ```
 
-优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT` > 配置文件 > 内置默认。
+优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT` / `AI_MEMORY_ABSORB_GLOBAL` > 配置文件 > 内置默认。
+
+`absorb_global` 默认 false。设为 true 且当前目录解析出 project 时，收尾抽取会同时写项目 scope 和 global scope；失败按 scope 分别进 outbox。没有 project 时只写 global，不受该开关影响。环境变量 `AI_MEMORY_ABSORB_GLOBAL` 可覆盖配置文件。
 
 TLS 分两层：
 

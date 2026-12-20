@@ -27,7 +27,8 @@ ai-memory install-hooks --config ~/.cursor/hooks.json   # 未登记的客户端
 
 - `SessionStart`：注入 core 的 who/where/task 三槽（不再灌 12 条 ranked 记忆）。
 - `Stop` / `SessionEnd`：读 `transcript_path` 的尾部对话，调服务端 `memory_absorb`
-  抽 3–6 条跨会话事实入库；payload 里没有 transcript 就静默跳过。
+  抽 3–6 条跨会话事实入库；payload 里没有 transcript 就静默跳过。开启 `absorb_global`
+  后会再发一次不带 project 的 `memory_absorb`，把同一段对话同时写进 global scope。
 
 `config.example.json` 是脱敏模板，真实配置只留在 `~/.ai-memory-hook/config.json`（含 token，不入库）。
 `hook.log`、`state/`、`*.retired`、`*.bak` 属于运行时或历史文件，未复制进仓库。

@@ -54,12 +54,13 @@ cli/
   "token": "<AI_MEMORY_ACCESS_TOKEN>",
   "ca": "C:\\path\\to\\ai-memory-ca.crt",
   "pin_sha256": "<叶证书 SHA-256，无冒号大写>",
-  "timeout": 8
+  "timeout": 8,
+  "absorb_global": false
 }
 ```
 
-优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT`
-> 配置文件 > 内置默认。配置文件只放 `~/.ai-memory-hook/config.json`，不要复用其他客户端的配置目录。
+优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT` / `AI_MEMORY_ABSORB_GLOBAL`
+> 配置文件 > 内置默认。`absorb_global` 默认 false；设为 true 且当前目录解析出 project 时，收尾抽取会同时写项目 scope 和 global scope；没有 project 时只写 global，不受该开关影响。配置文件只放 `~/.ai-memory-hook/config.json`，不要复用其他客户端的配置目录。
 
 ## TLS
 
@@ -129,6 +130,7 @@ ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart
 - **Stop / SessionEnd**：从 payload 取 `transcript_path`（兼容 `session_file` / `rollout_path`
   等 10 个字段名），读尾部 512KB 拼出 `role: text`，截 12000 字符发给服务端
   `memory_absorb`，由模型抽 3–6 条跨会话事实以 `kind=fact` 入库；原始 transcript 不落库。
+  开启 `absorb_global` 后会再发一次不带 project 的 `memory_absorb`，把同一段对话抽出的稳定事实同时写进 global scope；两路失败各自进 outbox。
   payload 没有 transcript 或正文不足 120 字符时静默跳过。连不上、超时或服务端拒绝时，
   把这次 `memory_absorb` 的原始参数追加到 `~/.ai-memory-hook/outbox.jsonl`（权限 `0600`，
   最多 20 条，保留 24 小时）。下一次 hook 连上后按原参数重放，成功才删掉；

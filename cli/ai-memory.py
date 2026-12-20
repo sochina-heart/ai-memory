@@ -11,7 +11,8 @@
         ca           内部 CA 证书路径；文件不存在且 pin_sha256 为空则拒绝连接
         pin_sha256   叶证书 SHA-256（无冒号、大写），固定值，防止中间人
         timeout      秒，默认 8
-    环境变量：AI_MEMORY_MCP_URL / AI_MEMORY_TOKEN / AI_MEMORY_CA / AI_MEMORY_PIN / AI_MEMORY_TIMEOUT
+        absorb_global  收尾抽取时是否再写一份到 global，默认 false
+    环境变量：AI_MEMORY_MCP_URL / AI_MEMORY_TOKEN / AI_MEMORY_CA / AI_MEMORY_PIN / AI_MEMORY_TIMEOUT / AI_MEMORY_ABSORB_GLOBAL
     注意：配置文件只放 ~/.ai-memory-hook/config.json，不要复用旧客户端目录。
 
 退出码：0 成功；2 服务端拒绝或参数错误；3 连不上、TLS 失败或鉴权失败。
@@ -71,6 +72,7 @@ DEFAULTS = {
     "pin_sha256": "",
     "timeout": 8.0,
     "ca": _PLATFORM_CA,
+    "absorb_global": False,
 }
 
 EXIT_OK, EXIT_USAGE, EXIT_TRANSPORT = 0, 2, 3
@@ -119,6 +121,12 @@ class TransportError(RuntimeError):
 # --------------------------------------------------------------------------- 配置
 
 
+def _as_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def load_config() -> dict:
     cfg = dict(DEFAULTS)
     try:
@@ -132,11 +140,13 @@ def load_config() -> dict:
         ("ca", "AI_MEMORY_CA"),
         ("pin_sha256", "AI_MEMORY_PIN"),
         ("timeout", "AI_MEMORY_TIMEOUT"),
+        ("absorb_global", "AI_MEMORY_ABSORB_GLOBAL"),
     ):
         val = os.environ.get(env)
         if val:
             cfg[key] = val
     cfg["pin_sha256"] = str(cfg.get("pin_sha256") or "").replace(":", "").upper()
+    cfg["absorb_global"] = _as_bool(cfg.get("absorb_global"))
     return cfg
 
 
@@ -1552,40 +1562,50 @@ def _hook_stop(
         return EXIT_OK
 
     project = _project_slug(cwd)
-    args: dict = {
-        "transcript": text,
-        "source": f"host:{local_host()};hook:{kind};client:{client}",
-    }
-    if project:
-        args["project"] = project
     cfg = load_config()
+    targets: list[tuple[str, str | None]] = [(key, project)]
+    if cfg.get("absorb_global") and project:
+        targets.append((f"{key}:global", None))
     # 抽取要等模型出结果，普通查询的 8s 不够（实测 3–6s，模型慢时会更久）。
     # 客户端给 Stop 留 30s，这里取 25s，余 5s 收尾。
     cfg["timeout"] = max(float(cfg.get("timeout") or 0), 25.0)
     cli = Client(cfg)
     try:
-        failed: BaseException | None = None
-        data: object = None
-        try:
-            data, _ = cli.call("memory_absorb", args)
-        except (ServerError, TransportError) as exc:
-            failed = exc
-            _log(client, f"fail ({event}: absorb {exc})")
-        if failed is not None or not isinstance(data, dict) or not data.get("ok", True):
-            if failed is None:
-                _log(client, f"fail ({event}: {str(data)[:160]})")
-            hold = isinstance(failed, TransportError) and _is_timeout(failed)
-            _outbox_enqueue(client, key, args, hold=hold)
-            return EXIT_OK
-        _outbox_drop(key)
-        _mark_done(key, {"project": project, "chars": len(text)})
-        _log(
-            client,
-            f"ok event={event} project={project} chars={len(text)} "
-            f"facts={data.get('facts', 0)} skipped={data.get('skipped', 0)} "
-            f"ms={int((time.perf_counter() - started) * 1000)}",
-        )
-        _outbox_flush(cli, deadline, client)
+        failed_any = False
+        for target_key, scope_project in targets:
+            if target_key != key and _already_done(target_key):
+                _log(client, f"skip ({event}: {target_key} already absorbed)")
+                continue
+            args: dict = {
+                "transcript": text,
+                "source": f"host:{local_host()};hook:{kind};client:{client}",
+            }
+            if scope_project:
+                args["project"] = scope_project
+            failed: BaseException | None = None
+            data: object = None
+            try:
+                data, _ = cli.call("memory_absorb", args)
+            except (ServerError, TransportError) as exc:
+                failed = exc
+                _log(client, f"fail ({event}: absorb {scope_project or 'global'} {exc})")
+            if failed is not None or not isinstance(data, dict) or not data.get("ok", True):
+                if failed is None:
+                    _log(client, f"fail ({event}: {str(data)[:160]})")
+                hold = isinstance(failed, TransportError) and _is_timeout(failed)
+                _outbox_enqueue(client, target_key, args, hold=hold)
+                failed_any = True
+                continue
+            _outbox_drop(target_key)
+            _mark_done(target_key, {"project": scope_project, "chars": len(text)})
+            _log(
+                client,
+                f"ok event={event} project={scope_project or 'global'} chars={len(text)} "
+                f"facts={data.get('facts', 0)} skipped={data.get('skipped', 0)} "
+                f"ms={int((time.perf_counter() - started) * 1000)}",
+            )
+        if not failed_any:
+            _outbox_flush(cli, deadline, client)
         return EXIT_OK
     finally:
         cli.close()

@@ -27,7 +27,8 @@ ai-memory install-hooks claude codex
 事件分工：
 
 - `SessionStart`：注入 core 的 who/where/task 三槽。
-- `Stop` / `SessionEnd`：读 transcript 尾部，调服务端 `memory_absorb` 抽事实入库。
+- `Stop` / `SessionEnd`：读 transcript 尾部，调服务端 `memory_absorb` 抽事实入库。开启 `absorb_global`
+  后会再发一次不带 project 的 `memory_absorb`，把同一段对话同时写进 global scope。
 - `UserPromptSubmit`：不默认注册；需要时 `ai-memory install-hooks <client> --events UserPromptSubmit`。
 
 `config.example.json` 是脱敏模板，真实配置只留在 `~/.ai-memory-hook/config.json`（含 token，不入库）。

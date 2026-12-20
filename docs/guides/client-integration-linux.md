@@ -19,7 +19,7 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 
 `UserPromptSubmit` 取 `prompt` 前 500 字做混合检索，只注入分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。Claude Code / CodeBuddy 默认注册，Grok 不注册。
 
-`Stop` / `SessionEnd` 从 payload 取 transcript 路径（兼容 `transcript_path` 等字段名），读尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`。正文不足 120 字符、没有 transcript、同一 session 已经抽过时静默跳过；hook 不向 stdout 写内容。连不上、超时或服务端拒绝时，原始参数写入 `~/.ai-memory-hook/outbox.jsonl`（`0600`，最多 20 条，保留 24 小时），下次 hook 连上后原样重放，成功才删除。
+`Stop` / `SessionEnd` 从 payload 取 transcript 路径（兼容 `transcript_path` 等字段名），读尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`。开启 `absorb_global` 后会再发一次不带 project 的 `memory_absorb`，把同一段对话抽出的稳定事实同时写进 global scope。正文不足 120 字符、没有 transcript、同一 session 已经抽过时静默跳过；hook 不向 stdout 写内容。连不上、超时或服务端拒绝时，原始参数写入 `~/.ai-memory-hook/outbox.jsonl`（`0600`，最多 20 条，保留 24 小时），下次 hook 连上后原样重放，成功才删除。
 
 包装脚本只转发：`exec ai-memory hook <client>`，事件由 payload 的 `hook_event_name` 决定。入口一般是 `~/bin/ai-memory`，软链到仓库的 `cli/linux/ai-memory`，再执行 `cli/ai-memory.py`；`~/.local/bin/ai-memory` 也可作为 PATH 入口。包装脚本优先用 `~/bin/ai-memory` 的绝对路径，避免客户端 hook 环境 PATH 里找不到命令。
 
@@ -53,11 +53,14 @@ Hook 共用 `~/.ai-memory-hook/config.json`，模板在 `cli/linux/hooks/install
   "token": "<AI_MEMORY_ACCESS_TOKEN>",
   "ca": "/path/to/ai-memory-ca.crt",
   "pin_sha256": "<叶证书 SHA-256，无冒号大写>",
-  "timeout": 8
+  "timeout": 8,
+  "absorb_global": false
 }
 ```
 
-优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT` > 配置文件 > 内置默认。
+优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT` / `AI_MEMORY_ABSORB_GLOBAL` > 配置文件 > 内置默认。
+
+`absorb_global` 默认 false。设为 true 且当前目录解析出 project 时，收尾抽取会同时写项目 scope 和 global scope；失败按 scope 分别进 outbox。没有 project 时只写 global，不受该开关影响。
 
 TLS 两层：
 

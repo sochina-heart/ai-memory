@@ -473,13 +473,20 @@ def _rows(outbox):
 
 
 def _run_stop(
-    monkeypatch, hook_dirs, outcome, *, text="x" * 200, session="s1", project="gitee.com/org/repo"
+    monkeypatch,
+    hook_dirs,
+    outcome,
+    *,
+    text="x" * 200,
+    session="s1",
+    project="gitee.com/org/repo",
+    config=None,
 ):
     """跑一次 Stop 收尾：抽取端按 outcome 返回或抛错。"""
     monkeypatch.setattr(cli, "_transcript_tail", lambda path: text)
     monkeypatch.setattr(cli, "_project_slug", lambda cwd: project)
     monkeypatch.setattr(cli, "local_host", lambda: "ws-test")
-    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(cli, "load_config", lambda: dict(config or {}))
     monkeypatch.setattr(cli, "_already_done", lambda key: False)
     fake = _FakeRPC(outcome)
     monkeypatch.setattr(cli, "Client", lambda cfg: fake)
@@ -549,6 +556,23 @@ def test_absorb_ok_even_zero_facts_marks_done_and_drops(hook_dirs, monkeypatch):
 
     assert not hook_dirs.outbox.exists()
     assert done and done[0][0] == "stop:s1"
+
+
+def test_absorb_global_mirrors_facts_to_global_scope(hook_dirs, monkeypatch):
+    done = []
+    monkeypatch.setattr(cli, "_mark_done", lambda key, info: done.append((key, info)))
+
+    fake = _run_stop(
+        monkeypatch,
+        hook_dirs,
+        ({"ok": True, "facts": 1}, 1.0),
+        config={"absorb_global": True},
+    )
+
+    scopes = [args.get("project") for _, args in fake.calls]
+    assert scopes == ["gitee.com/org/repo", None]
+    assert [key for key, _ in done] == ["stop:s1", "stop:s1:global"]
+    assert not hook_dirs.outbox.exists()
 
 
 def test_same_key_failure_keeps_only_latest_args(hook_dirs, monkeypatch):
