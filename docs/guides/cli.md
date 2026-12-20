@@ -110,11 +110,12 @@ ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart
 
 | 客户端 | hooks 配置 | 事件 |
 |---|---|---|
-| Claude Code | `~/.claude/settings.json` | SessionStart、Stop、PreCompact |
-| CodeBuddy | `~/.codebuddy/settings.json` | SessionStart、Stop |
+| Claude Code | `~/.claude/settings.json` | SessionStart、UserPromptSubmit、Stop、PreCompact |
+| CodeBuddy | `~/.codebuddy/settings.json` | SessionStart、UserPromptSubmit、Stop |
 | WorkBuddy | `%WORKBUDDY_DATA%/settings.json`（默认 `C:\WorkBuddyData\.workbuddy`） | SessionStart、SessionEnd |
 | Codex | `~/.codex/hooks.json` | SessionStart、Stop、PreCompact（需信任 hook） |
 | Trae CN | `~/.trae/hooks.json` | SessionStart、Stop |
+| Grok | `~/.grok/hooks/ai-memory.json` | SessionStart、Stop、PreCompact（SessionStart 输出顶层 systemMessage；UserPromptSubmit 当前无法注入） |
 
 `ai-memory hook` 读 stdin payload，按事件分流：
 
@@ -134,10 +135,9 @@ ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart
   超时后的 120 秒内不重放同一条，避免服务端还在抽事实时再送一遍。
 - **UserPromptSubmit**：`memory_search(mode=hybrid, limit=5)`，过滤 `score<0.35`，按 prompt
   90s 去重；命中显式偏好/决策时用 `memory_add` 保守写入（`source` 带 `host:<tag>`）。
-  默认不注册，需要时 `--events UserPromptSubmit`。
+  Claude Code 与 CodeBuddy 默认注册；Grok 的允许输出会被丢弃，不注册。
 
-SessionStart / UserPromptSubmit 输出 `{"hookSpecificOutput":{"additionalContext":…}}`；
-Stop 不输出任何内容。异常一律静默 `exit 0`，绝不弄坏客户端。
+SessionStart / UserPromptSubmit 一般输出 `{"hookSpecificOutput":{"additionalContext":…}}`；Grok 的 SessionStart 输出顶层 `{"systemMessage":…}`；Stop 不输出任何内容。异常一律静默 `exit 0`，绝不弄坏客户端。
 机器标签来自 `local_host()`（`ws-` 工作站 / `srv-` 服务器）；他机条目标注 `[他机:…]` 并限量，
 远程服务器条目标注 `[远程主机:…]` 但保留。日志 `~/.ai-memory-hook/hook.log`（>256KB 自截断），
 trace `~/.ai-memory-hook/hook-trace.log`（超过 256KB 轮转到 `hook-trace.log.1`），prompt 缓存 `~/.ai-memory-hook/hook-cache.json`。两者都是 `0600`，不记录原始 payload。

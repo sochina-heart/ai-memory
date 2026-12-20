@@ -9,6 +9,7 @@ import {
 import { Banner, FlashBanner } from './Banner.tsx'
 import { Pager } from './Pager.tsx'
 import { Button } from './ui/Button.tsx'
+import { Modal } from './ui/Modal.tsx'
 import { Select } from './ui/Select.tsx'
 import { Tag } from './ui/Tag.tsx'
 import { PAGE_SIZE_DEFAULT } from '../constants.ts'
@@ -49,8 +50,18 @@ const EMPTY_PRE_REVIEW: DedupePreReview = {
   running: false,
   error: '',
   report: '',
+  enabled: false,
+  interval: 0,
+  history: [],
   meta: {},
   suggestions: {},
+}
+
+function durationText(seconds: number | undefined): string {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return '—'
+  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} 分钟`
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} 小时`
+  return `${Math.round(seconds / 86400)} 天`
 }
 
 function relationLabel(value: string): string {
@@ -203,6 +214,7 @@ export function DedupePanel() {
   const [scan, setScan] = useState<DedupeScan>(EMPTY_SCAN)
   const [preReview, setPreReview] = useState<DedupePreReview>(EMPTY_PRE_REVIEW)
   const [preReviewBusy, setPreReviewBusy] = useState(false)
+  const [logsOpen, setLogsOpen] = useState(false)
   const [memories, setMemories] = useState<Record<string, MemoryItem | null>>({})
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -360,6 +372,11 @@ export function DedupePanel() {
       </div>
       <div className="dedupe-scan">
         <p className="help">{preReviewText(preReview)}</p>
+        <p className="muted-hint">
+          定时：{preReview.enabled ? '开' : '关'}
+          {preReview.enabled ? ` · 每 ${durationText(preReview.interval)}` : ''} · 在「定时任务 → 近重
+          AI 预审」修改开关和频率，只生成建议，不自动合并。
+        </p>
         {preReview.report ? <p className="mono scope">{preReview.report}</p> : null}
         <div className="row-actions">
           <Button
@@ -368,6 +385,9 @@ export function DedupePanel() {
             onClick={() => void startPreReview()}
           >
             AI 预审
+          </Button>
+          <Button size="sm" onClick={() => setLogsOpen(true)}>
+            预审记录
           </Button>
         </div>
       </div>
@@ -465,6 +485,46 @@ export function DedupePanel() {
           setPage(1)
         }}
       />
+      {logsOpen ? (
+        <Modal wide title="预审记录" onClose={() => setLogsOpen(false)}>
+          <div className="dialog-body">
+            {preReview.meta?.ran_at ? (
+              <p className="help">
+                最近一次：{formatStamp(preReview.meta.ran_at)}
+                {preReview.meta.model ? ` · 模型 ${preReview.meta.model}` : ''}
+                {preReview.meta.elapsed_ms !== undefined
+                  ? ` · ${preReview.meta.elapsed_ms} ms`
+                  : ''}
+              </p>
+            ) : null}
+            {preReview.report ? <p className="mono scope">{preReview.report}</p> : null}
+            {(preReview.history ?? []).length === 0 ? (
+              <p className="empty">还没有预审记录。</p>
+            ) : (
+              <ul className="schedule-history">
+                {(preReview.history ?? []).map((run) => {
+                  const stats = run.stats ?? {}
+                  const model = typeof stats.model === 'string' ? stats.model : ''
+                  const report = typeof stats.report === 'string' ? stats.report : ''
+                  return (
+                    <li key={`${run.at}-${run.text}`}>
+                      <span className="schedule-history-time">{formatStamp(run.at)}</span>
+                      <span className={run.ok ? '' : 'schedule-failed'}>{run.text}</span>
+                      {model || report ? (
+                        <span className="help">
+                          {model ? `模型 ${model}` : ''}
+                          {model && report ? ' · ' : ''}
+                          {report}
+                        </span>
+                      ) : null}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+        </Modal>
+      ) : null}
     </section>
   )
 }

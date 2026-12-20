@@ -33,6 +33,7 @@ def test_all_eight_jobs_are_listed(db: Path) -> None:
         "review",
         "triage",
         "dedupe_scan",
+        "dedupe_review",
         "summary",
         "backup",
         "eval_recall",
@@ -129,6 +130,19 @@ def test_dedupe_scan_job_lists_switch_knobs_and_cadence(db: Path) -> None:
     assert "写入候选" in job["cadence"]
     assert "不自动合并" in job["cadence"]
     assert job["next_at"]
+    assert job["running"] is False
+
+
+def test_dedupe_review_job_lists_switch_interval_and_cadence(db: Path) -> None:
+    _status, payload = dashboard._schedules_read()
+    job = next(item for item in payload["jobs"] if item["key"] == "dedupe_review")
+    assert job["label"] == "近重 AI 预审"
+    assert job["group"] == "审核"
+    assert job["switch"] == "dedupe_review"
+    assert job["enabled"] is bool(rt.DEDUPE_REVIEW)
+    assert [field["name"] for field in job["fields"]] == ["dedupe_review_interval"]
+    assert job["values"] == {"dedupe_review_interval": rt.DEDUPE_REVIEW_INTERVAL}
+    assert "只出建议不合并" in job["cadence"]
     assert job["running"] is False
 
 

@@ -434,12 +434,12 @@ CLIENTS: dict[str, dict] = {
     "claude": {
         "label": "Claude Code",
         "config": lambda: HOME / ".claude" / "settings.json",
-        "events": ("SessionStart", "Stop", "PreCompact"),
+        "events": ("SessionStart", "UserPromptSubmit", "Stop", "PreCompact"),
     },
     "codebuddy": {
         "label": "CodeBuddy CLI",
         "config": lambda: HOME / ".codebuddy" / "settings.json",
-        "events": ("SessionStart", "Stop"),
+        "events": ("SessionStart", "UserPromptSubmit", "Stop"),
     },
     "workbuddy": {
         "label": "WorkBuddy",
@@ -456,6 +456,13 @@ CLIENTS: dict[str, dict] = {
         "label": "Trae CN",
         "config": lambda: HOME / ".trae" / "hooks.json",
         "events": ("SessionStart", "Stop"),
+    },
+    "grok": {
+        "label": "Grok",
+        "config": lambda: HOME / ".grok" / "hooks" / "ai-memory.json",
+        # Grok 的 UserPromptSubmit 允许时丢弃 stdout，无法注入上下文；
+        # SessionStart 读顶层 systemMessage，由 cmd_hook 单独输出。
+        "events": ("SessionStart", "Stop", "PreCompact"),
     },
 }
 
@@ -589,7 +596,7 @@ def _read_cache() -> dict:
     try:
         raw = _read_private(HOOK_CACHE)
         loaded = json.loads(raw) if raw else {}
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return {}
     return loaded if isinstance(loaded, dict) else {}
 
@@ -632,7 +639,7 @@ def _read_stdin(timeout: float = 1.5) -> str:
     def read() -> None:
         try:
             buf.append(sys.stdin.read())
-        except (OSError, ValueError):
+        except OSError, ValueError:
             pass
 
     th = threading.Thread(target=read, daemon=True)
@@ -652,7 +659,7 @@ def _project_from_git(cwd: str) -> str | None:
             errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         return None
     if not out:
         return None
@@ -816,7 +823,7 @@ def _is_duplicate(prompt: str) -> bool:
     cache = _read_cache()
     try:
         seen = float(cache.get(key, 0))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
     return now - seen < CACHE_TTL
 
@@ -829,7 +836,7 @@ def _cache_write(prompt: str) -> None:
         try:
             if now - float(seen_at) < CACHE_TTL * 4:
                 kept[item_key] = seen_at
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
     kept[key] = now
     try:
@@ -969,7 +976,7 @@ def _outbox_load(now: float) -> list[dict]:
             continue
         try:
             at = float(row.get("at") or 0)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
         if at <= 0 or now - at >= OUTBOX_TTL:
             continue
@@ -1010,7 +1017,7 @@ def _outbox_enqueue(client: str, key: str, args: dict, hold: bool) -> None:
     now = time.time()
     try:
         snapshot = json.loads(json.dumps(args, ensure_ascii=False))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         _log(client, "outbox skip (args not json)")
         return
     if not isinstance(snapshot, dict):
@@ -1060,7 +1067,7 @@ def _outbox_claim(now: float, skip: set[str] | None = None) -> dict | None:
                 continue
             try:
                 inflight = int(row.get("inflight") or 0)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 inflight = 0
             if inflight and now_ms - inflight < OUTBOX_INFLIGHT_MS:
                 continue
@@ -1079,7 +1086,7 @@ def _outbox_release(key: str, token: int, keep: bool) -> int:
         for row in rows:
             try:
                 inflight = int(row.get("inflight") or 0)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 inflight = 0
             if str(row.get("key") or "") == key and inflight == token:
                 if keep:
@@ -1367,6 +1374,20 @@ def _transcript_tail(path: str, limit: int = ABSORB_MAX_CHARS) -> str:
     return text[-limit:] if len(text) > limit else text
 
 
+def _hook_reply(client: str, event: str, text: str) -> dict:
+    """各客户端读取上下文的字段不同：Grok 的 SessionStart 只认顶层 systemMessage。"""
+    if client == "grok" and event == "SessionStart":
+        return {"systemMessage": text}
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
+
+
+def _is_grok_payload(payload: dict) -> bool:
+    """Grok 会顺带加载 ~/.claude/settings.json 的 hook，用 camelCase 字段识别。"""
+    return isinstance(payload.get("hookEventName"), str) and isinstance(
+        payload.get("sessionId"), str
+    )
+
+
 def cmd_hook(client: str, force_event: str | None = None) -> int:
     """所有客户端的 hook 总入口：读 stdin payload，按事件分流。"""
     started = time.perf_counter()
@@ -1401,6 +1422,11 @@ def cmd_hook(client: str, force_event: str | None = None) -> int:
         "pre_compact": "PreCompact",
     }
     event = canonical.get(event.lower().replace("-", ""), event)
+    if client == "claude" and _is_grok_payload(payload):
+        client = "grok"
+    if client == "grok" and event == "UserPromptSubmit":
+        _log(client, "skip (grok discards UserPromptSubmit context)")
+        return EXIT_OK
     cwd = _hook_cwd(payload)
     session_id = (
         payload.get("session_id") or payload.get("sessionId") or payload.get("conversation_id")
@@ -1476,12 +1502,7 @@ def cmd_hook(client: str, force_event: str | None = None) -> int:
         else:
             return EXIT_OK
 
-        sys.stdout.write(
-            json.dumps(
-                {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}},
-                ensure_ascii=False,
-            )
-        )
+        sys.stdout.write(json.dumps(_hook_reply(client, event, text), ensure_ascii=False))
         sys.stdout.flush()
         _log(
             client,
@@ -1576,7 +1597,7 @@ def _hook_stop(
 def _load_json(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8") or "{}")
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -1851,9 +1872,7 @@ def _review_tui(cfg: dict) -> int:
             if not text:
                 print("e 后面要写新正文。")
                 continue
-            updated, _elapsed = _call(
-                cfg, "memory_update", {"memory_id": memory_id, "text": text}
-            )
+            updated, _elapsed = _call(cfg, "memory_update", {"memory_id": memory_id, "text": text})
             _require_ok(updated)
             print(f"已改 {memory_id}")
             continue
@@ -1969,7 +1988,7 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
-        except (AttributeError, ValueError):
+        except AttributeError, ValueError:
             pass
     args = build_parser().parse_args(argv)
 

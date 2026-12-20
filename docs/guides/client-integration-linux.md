@@ -11,7 +11,8 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 | 通道 | 触发时机 | 内容 | 开销 | 依赖 |
 |---|---|---|---|---|
 | MCP `initialize.instructions` | 每次建立 MCP 连接 | playbook + core 三槽（who / where / task） | 约 2.5 KB，一次 | 客户端支持 MCP |
-| `SessionStart` hook | 每个新会话 | 只注入已填写的 core 槽 | 约 0.7 KB，一次 | 客户端支持 hook 且认 `hookSpecificOutput.additionalContext` |
+| `SessionStart` hook | 每个新会话 | 只注入已填写的 core 槽 | 约 0.7 KB，一次 | 客户端支持 hook 且认 `hookSpecificOutput.additionalContext`（Grok 认顶层 `systemMessage`） |
+| `UserPromptSubmit` hook | 每次用户提交（Claude Code / CodeBuddy 默认注册） | `memory_search` 命中前 5 条，并保守写入显式偏好/决策 | 每次一次检索 | 客户端支持 hook 且允许在提交时注入上下文 |
 | `Stop` / `SessionEnd` hook | 会话收尾 | 把对话尾部交给 `memory_absorb` 抽事实 | 3–6 s，后台 | 客户端给出 transcript 路径 |
 
 `SessionStart` 调 `memory_core_get`，只渲染 who / where / task 里有正文的槽，按 `session_id` 24 小时去重，state 在 `~/.ai-memory-hook/state`。
@@ -22,19 +23,20 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 
 ## 客户端与事件
 
-`ai-memory install-hooks` 的注册表包含 Claude、CodeBuddy、WorkBuddy、Codex、Trae：
+`ai-memory install-hooks` 的注册表包含 Claude、CodeBuddy、WorkBuddy、Codex、Trae、Grok：
 
 | 客户端 | hooks 配置 | 事件 |
 |---|---|---|
-| Claude Code | `~/.claude/settings.json` | `SessionStart`、`Stop` |
-| CodeBuddy CLI | `~/.codebuddy/settings.json` | `SessionStart`、`Stop` |
+| Claude Code | `~/.claude/settings.json` | `SessionStart`、`UserPromptSubmit`、`Stop`、`PreCompact` |
+| CodeBuddy CLI | `~/.codebuddy/settings.json` | `SessionStart`、`UserPromptSubmit`、`Stop` |
 | WorkBuddy | `$WORKBUDDY_DATA/settings.json` 或 `$WORKBUDDY_HOME/settings.json`，默认 `~/.workbuddy/settings.json` | `SessionStart`、`SessionEnd` |
-| Codex CLI | `~/.codex/hooks.json` | `SessionStart`、`Stop` |
+| Codex CLI | `~/.codex/hooks.json` | `SessionStart`、`Stop`、`PreCompact` |
 | Trae / Trae CN | `~/.trae/hooks.json`、`~/.trae-cn/hooks.json` | `SessionStart`、`Stop` |
+| Grok | `~/.grok/hooks/ai-memory.json` | `SessionStart`、`Stop`、`PreCompact` |
 
 注册表之外还有两类客户端：
 
-- **Grok**：MCP 端点写在 `~/.grok/config.toml` 的 `[mcp_servers.ai-memory]`；写入可挂 `~/.grok/hooks/ai-memory.json` 的 `Stop`，命令用专用包装脚本（超时 30 秒）。Grok 的 `SessionStart` 只读顶层 `systemMessage`，通用包装脚本输出的是 `hookSpecificOutput.additionalContext`，字段对不上，因此不要挂 `SessionStart`，开场读依赖 MCP instructions。
+- **Grok**：MCP 端点写在 `~/.grok/config.toml` 的 `[mcp_servers.ai-memory]`；hooks 由 `install-hooks` 写 `~/.grok/hooks/ai-memory.json`，`SessionStart` 时 CLI 对 Grok 输出顶层 `systemMessage`（Grok 不认 `hookSpecificOutput.additionalContext`）。Grok 的 `UserPromptSubmit` 允许时会丢弃 hook stdout，无法注入普通记忆上下文，因此不注册该事件；普通记忆在 Grok 里仍需模型调用 MCP 工具检索，开场核心记忆走 MCP instructions 和 SessionStart。
 - **Cursor**：只接 MCP（`~/.cursor/mcp.json` 的 `mcpServers.ai-memory`）。Cursor 的 `hooks.json` 使用扁平 `command` 条目，与 Claude 的 `hooks` 列表分组不能混写在同一文件，否则整份配置会被拒绝；不要直接对它跑 `install-hooks --config`。
 
 各客户端原有的其他 hook（如 rtk）保留。包装脚本默认生成在 `~/.ai-memory-hook/ai-memory-brief-<client>.sh`；仓库 `cli/linux/hooks/` 与 `cli/linux/hooks/installed/` 提供脱敏示例。超时：`SessionStart` 20 秒，`Stop` / `SessionEnd` 30 秒。
@@ -65,7 +67,7 @@ TLS 两层：
 ## 安装
 
 ```sh
-ai-memory install-hooks             # claude codebuddy workbuddy codex trae
+ai-memory install-hooks             # claude codebuddy workbuddy codex trae grok
 ai-memory install-hooks --dry-run
 ai-memory install-hooks claude codex
 ```
@@ -116,7 +118,8 @@ tail -20 ~/.ai-memory-hook/hook-trace.log
 
 ## 边界
 
-- 默认不注册 `UserPromptSubmit`；需要时 `ai-memory install-hooks <client> --events UserPromptSubmit`。
+- Claude Code 与 CodeBuddy 默认注册 `UserPromptSubmit`，让普通 global / 项目记忆在每次提问时按检索结果注入；Grok 当前允许时丢弃 `UserPromptSubmit` 的 stdout，因此不注册，开场核心记忆走 MCP instructions / SessionStart。
+- Grok 的 `SessionStart` 输出顶层 `{"systemMessage": "..."}`，其余支持的客户端输出 `hookSpecificOutput.additionalContext`。
 - 原始 transcript 不入库，只入抽出来的事实。
 - Grok 的开场读走 MCP instructions；Cursor 目前只有 MCP。
 - hook 只负责搬运，抽取在服务端完成。

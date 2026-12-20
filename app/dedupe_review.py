@@ -64,8 +64,113 @@ def latest_path() -> Path:
     return directory() / "pre-review-latest.json"
 
 
+def _state_path() -> Path:
+    return dedupe_backfill.report_dir().parent / "dedupe-review-state.json"
+
+
 def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _parse(stamp: str) -> datetime | None:
+    if not stamp:
+        return None
+    try:
+        parsed = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.astimezone()
+    return parsed
+
+
+def _read_state_unlocked() -> dict[str, str]:
+    try:
+        body = json.loads(_state_path().read_text(encoding="utf-8"))
+    except OSError, json.JSONDecodeError:
+        return {"last_finished": ""}
+    if not isinstance(body, dict):
+        return {"last_finished": ""}
+    finished = body.get("last_finished")
+    return {"last_finished": finished if isinstance(finished, str) else ""}
+
+
+def _write_state_unlocked(state: dict[str, str]) -> None:
+    path = _state_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(
+            json.dumps(state, ensure_ascii=False, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    except OSError:
+        rt.logger.warning("dedupe pre-review state write failed", exc_info=True)
+
+
+def _alive() -> bool:
+    return _BUSY or (_THREAD is not None and _THREAD.is_alive())
+
+
+def _due(state: dict[str, str]) -> bool:
+    last = _parse(state.get("last_finished") or "")
+    if last is None:
+        return True
+    elapsed = (datetime.now().astimezone() - last).total_seconds()
+    return elapsed >= float(getattr(rt, "DEDUPE_REVIEW_INTERVAL", 86400))
+
+
+def running() -> bool:
+    with _LOCK:
+        return _alive()
+
+
+def _mark_finished() -> None:
+    with _LOCK:
+        state = _read_state_unlocked()
+        state["last_finished"] = _now()
+        _write_state_unlocked(state)
+
+
+def _record_result(result: dict[str, Any]) -> None:
+    from app import schedule_state
+
+    if result.get("ok"):
+        meta = result.get("meta") or {}
+        pending = int(meta.get("pending") or 0)
+        merge = int(meta.get("merge") or 0)
+        dismiss = int(meta.get("dismiss") or 0)
+        review = int(meta.get("review") or 0)
+        failed = int(meta.get("failed") or 0)
+        parts = [f"待审 {pending} 对", f"合并 {merge}", f"忽略 {dismiss}"]
+        if review:
+            parts.append(f"需人工 {review}")
+        if failed:
+            parts.append(f"失败 {failed}")
+        schedule_state.record(
+            "dedupe_review",
+            " · ".join(parts),
+            ok=True,
+            stats={
+                "pending": pending,
+                "reviewed": meta.get("reviewed"),
+                "merge": merge,
+                "dismiss": dismiss,
+                "review": review,
+                "failed": failed,
+                "model": meta.get("model"),
+                "elapsed_ms": meta.get("elapsed_ms"),
+                "report": result.get("report"),
+            },
+        )
+    else:
+        schedule_state.record(
+            "dedupe_review",
+            "预审失败，详见日志",
+            ok=False,
+            stats={"error": str(result.get("error") or "")[:200]},
+        )
 
 
 def _meta(payload: Any) -> str:
@@ -278,12 +383,22 @@ def snapshot() -> dict[str, Any]:
     meta = body.get("meta")
     if not isinstance(meta, dict):
         meta = state.get("meta") if isinstance(state.get("meta"), dict) else {}
+    try:
+        from app import schedule_state
+
+        history = schedule_state.snapshot().get("dedupe_review", [])
+    except Exception:
+        rt.logger.debug("dedupe pre-review history read failed", exc_info=True)
+        history = []
     return {
         "running": bool(state.get("running")),
         "error": str(state.get("error") or ""),
         "report": str(state.get("report") or ""),
         "meta": meta,
         "suggestions": suggestions,
+        "enabled": bool(getattr(rt, "DEDUPE_REVIEW", False)),
+        "interval": int(getattr(rt, "DEDUPE_REVIEW_INTERVAL", 0)),
+        "history": history,
     }
 
 
@@ -402,14 +517,43 @@ def _worker() -> None:
                 _LAST["meta"] = result.get("meta") or {}
             else:
                 _LAST["error"] = str(result.get("error") or "预审失败")
+        _record_result(result)
     except Exception as exc:  # noqa: BLE001 - keep the worker from dying silently
         rt.logger.exception("dedupe pre-review failed")
         with _LOCK:
             _LAST["error"] = f"预审失败：{type(exc).__name__}"
+        _record_result({"ok": False, "error": type(exc).__name__})
     finally:
+        _mark_finished()
         with _LOCK:
             _BUSY = False
             _LAST["running"] = False
+
+
+def maybe_due() -> None:
+    """Clock entry. Off, busy, or still inside the interval does nothing."""
+    if not bool(getattr(rt, "DEDUPE_REVIEW", False)):
+        return
+    if _alive():
+        return
+    with _LOCK:
+        state = _read_state_unlocked()
+    if not _due(state):
+        return
+    if not dedupe_candidates.pending(rt.BACKUP_HISTORY_DB):
+        from app import schedule_state
+
+        _mark_finished()
+        schedule_state.record("dedupe_review", "无待审候选", ok=True, stats={"pending": 0})
+        return
+    result = start()
+    if result.get("ok"):
+        return
+    error = str(result.get("error") or "预审启动失败")
+    if error == "预审进行中":
+        return
+    _record_result({"ok": False, "error": error})
+    _mark_finished()
 
 
 def start() -> dict[str, Any]:

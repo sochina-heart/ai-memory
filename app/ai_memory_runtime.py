@@ -203,6 +203,10 @@ DEDUPE_COSINE = _env_float("AI_MEMORY_DEDUPE_COSINE", 0.92)
 DEDUPE_SCAN = _env_bool("AI_MEMORY_DEDUPE_SCAN", True)
 DEDUPE_SCAN_INTERVAL = 86400
 DEDUPE_AUTO_MERGE = _env_bool("AI_MEMORY_DEDUPE_AUTO_MERGE", False)
+# Scheduled AI pre-review of pending near-duplicate pairs. Off by default; it
+# only writes suggestions and never merges or hides a memory.
+DEDUPE_REVIEW = _env_bool("AI_MEMORY_DEDUPE_REVIEW", False)
+DEDUPE_REVIEW_INTERVAL = 86400
 # 1 keeps pure relevance. Lower values push near-copy hits down the search list.
 MMR_LAMBDA = _env_float("AI_MEMORY_MMR_LAMBDA", 0.7)
 BM25_CJK_UNIGRAM = _env_bool("AI_MEMORY_BM25_CJK_UNIGRAM", False)
@@ -275,6 +279,7 @@ def reload_operator_switches() -> None:
     global EVAL_RECALL, EVAL_RECALL_INTERVAL, EVAL_RECALL_QUESTIONS
     global EVAL_FEEDBACK_INTERVAL
     global DEDUPE_SCAN, DEDUPE_SCAN_INTERVAL, DEDUPE_AUTO_MERGE
+    global DEDUPE_REVIEW, DEDUPE_REVIEW_INTERVAL
     global LOG_LEVEL, WRITE_LOCK_TIMEOUT, WRITE_LOCK_WARN_S
     global HYBRID_RRF_K, HYBRID_W_DENSE, HYBRID_W_BM25, HYBRID_W_ENTITY
     global MMR_LAMBDA, DENSE_MIN_SCORE, ABSTAIN_COSINE_MIN, MAX_QUERY_CHARS
@@ -355,6 +360,10 @@ def reload_operator_switches() -> None:
         "AI_MEMORY_DEDUPE_SCAN_INTERVAL", 86400, 3600, 31622400
     )
     DEDUPE_AUTO_MERGE = _env_bool("AI_MEMORY_DEDUPE_AUTO_MERGE", False)
+    DEDUPE_REVIEW = _env_bool("AI_MEMORY_DEDUPE_REVIEW", False)
+    DEDUPE_REVIEW_INTERVAL = _bounded_switch(
+        "AI_MEMORY_DEDUPE_REVIEW_INTERVAL", 86400, 3600, 31622400
+    )
     summary_raw = _env("AI_MEMORY_SUMMARY_AT", "")
     SUMMARY_AT = policy.parse_clock(summary_raw, (0, 0))
     if summary_raw.strip() and policy.parse_clock(summary_raw, (-1, -1)) == (-1, -1):
@@ -748,6 +757,10 @@ EVAL_FEEDBACK_INTERVAL = _bounded_switch("AI_MEMORY_EVAL_FEEDBACK_INTERVAL", 360
 DEDUPE_SCAN = _env_bool("AI_MEMORY_DEDUPE_SCAN", True)
 DEDUPE_SCAN_INTERVAL = _bounded_switch("AI_MEMORY_DEDUPE_SCAN_INTERVAL", 86400, 3600, 31622400)
 DEDUPE_AUTO_MERGE = _env_bool("AI_MEMORY_DEDUPE_AUTO_MERGE", False)
+DEDUPE_REVIEW = _env_bool("AI_MEMORY_DEDUPE_REVIEW", False)
+DEDUPE_REVIEW_INTERVAL = _bounded_switch(
+    "AI_MEMORY_DEDUPE_REVIEW_INTERVAL", 86400, 3600, 31622400
+)
 VERSION_CHAIN_MAX = 32
 _COLD_SCROLL_OFFSET: Any = None
 # Backfill and evolve resume here so a quiet collection is not reread from the first id.

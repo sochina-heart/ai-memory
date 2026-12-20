@@ -323,11 +323,17 @@ def test_archive_without_file_reads_stdin(monkeypatch: pytest.MonkeyPatch) -> No
 def test_default_install_events_include_precompact_only_for_claude_and_codex(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert cli.CLIENTS["claude"]["events"] == ("SessionStart", "Stop", "PreCompact")
+    assert cli.CLIENTS["claude"]["events"] == (
+        "SessionStart",
+        "UserPromptSubmit",
+        "Stop",
+        "PreCompact",
+    )
     assert cli.CLIENTS["codex"]["events"] == ("SessionStart", "Stop", "PreCompact")
-    assert cli.CLIENTS["codebuddy"]["events"] == ("SessionStart", "Stop")
+    assert cli.CLIENTS["codebuddy"]["events"] == ("SessionStart", "UserPromptSubmit", "Stop")
     assert cli.CLIENTS["workbuddy"]["events"] == ("SessionStart", "SessionEnd")
     assert cli.CLIENTS["trae"]["events"] == ("SessionStart", "Stop")
+    assert cli.CLIENTS["grok"]["events"] == ("SessionStart", "Stop", "PreCompact")
 
     monkeypatch.setattr(cli, "HOOK_BASE", tmp_path / "hookbase")
     configs: dict[str, Path] = {}
@@ -341,7 +347,11 @@ def test_default_install_events_include_precompact_only_for_claude_and_codex(
     for name, path in configs.items():
         data = json.loads(path.read_text(encoding="utf-8"))
         events = set((data.get("hooks") or {}).keys())
-        if name in {"claude", "codex"}:
+        if name in {"claude", "codex", "grok"}:
             assert "PreCompact" in events, name
         else:
             assert "PreCompact" not in events, name
+        if name in {"claude", "codebuddy"}:
+            assert "UserPromptSubmit" in events, name
+        else:
+            assert "UserPromptSubmit" not in events, name

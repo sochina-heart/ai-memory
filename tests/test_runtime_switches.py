@@ -42,6 +42,8 @@ _RUNTIME_ENV_KEYS = (
     "AI_MEMORY_DEDUPE_SCAN",
     "AI_MEMORY_DEDUPE_SCAN_INTERVAL",
     "AI_MEMORY_DEDUPE_AUTO_MERGE",
+    "AI_MEMORY_DEDUPE_REVIEW",
+    "AI_MEMORY_DEDUPE_REVIEW_INTERVAL",
     "AI_MEMORY_BACKFILL_INTERVAL",
     "AI_MEMORY_BACKUP_INTERVAL",
     "AI_MEMORY_ACTIVITY",
@@ -124,6 +126,8 @@ def live(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         "DEDUPE_SCAN": rt.DEDUPE_SCAN,
         "DEDUPE_SCAN_INTERVAL": rt.DEDUPE_SCAN_INTERVAL,
         "DEDUPE_AUTO_MERGE": rt.DEDUPE_AUTO_MERGE,
+        "DEDUPE_REVIEW": rt.DEDUPE_REVIEW,
+        "DEDUPE_REVIEW_INTERVAL": rt.DEDUPE_REVIEW_INTERVAL,
         "WORKFLOW_REVIEW_SWEEP": rt.WORKFLOW_REVIEW_SWEEP,
         "WORKFLOW_REVIEW_SWEEP_INTERVAL": rt.WORKFLOW_REVIEW_SWEEP_INTERVAL,
         "WORKFLOW_REVIEW_TTL_DAYS": rt.WORKFLOW_REVIEW_TTL_DAYS,
@@ -204,6 +208,8 @@ def test_runtime_kind_lists_every_switch_the_page_renders(
         "dedupe_scan",
         "dedupe_scan_interval",
         "dedupe_auto_merge",
+        "dedupe_review",
+        "dedupe_review_interval",
     }
     assert fields["review_gate"].input == "bool"
     assert fields["rerank_bucket_learn"].input == "bool"
@@ -224,6 +230,8 @@ def test_runtime_kind_lists_every_switch_the_page_renders(
         "dedupe_scan": "AI_MEMORY_DEDUPE_SCAN",
         "dedupe_scan_interval": "AI_MEMORY_DEDUPE_SCAN_INTERVAL",
         "dedupe_auto_merge": "AI_MEMORY_DEDUPE_AUTO_MERGE",
+        "dedupe_review": "AI_MEMORY_DEDUPE_REVIEW",
+        "dedupe_review_interval": "AI_MEMORY_DEDUPE_REVIEW_INTERVAL",
     }
     for name, env in env_bindings.items():
         assert fields[name].env == env
@@ -821,6 +829,56 @@ def test_schedule_page_saves_dedupe_scan_and_auto_merge(
         "dedupe_scan_interval": 7200,
         "dedupe_auto_merge": True,
     }
+
+
+def test_dedupe_review_switch_defaults_to_off(monkeypatch: pytest.MonkeyPatch, live: None) -> None:
+    monkeypatch.delenv("AI_MEMORY_DEDUPE_REVIEW", raising=False)
+    monkeypatch.delenv("AI_MEMORY_DEDUPE_REVIEW_INTERVAL", raising=False)
+    rt.reload_operator_switches()
+
+    assert rt.DEDUPE_REVIEW is False
+    assert rt.DEDUPE_REVIEW_INTERVAL == 86400
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("10", 3600), ("999999999", 31622400), (None, 86400)],
+)
+def test_dedupe_review_interval_is_bounded(
+    monkeypatch: pytest.MonkeyPatch, live: None, raw: str | None, expected: int
+) -> None:
+    if raw is None:
+        monkeypatch.delenv("AI_MEMORY_DEDUPE_REVIEW_INTERVAL", raising=False)
+    else:
+        monkeypatch.setenv("AI_MEMORY_DEDUPE_REVIEW_INTERVAL", raw)
+    rt.reload_operator_switches()
+    assert rt.DEDUPE_REVIEW_INTERVAL == expected
+
+
+def test_schedule_page_saves_dedupe_review_and_interval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, live: None
+) -> None:
+    from app import dashboard
+
+    store = _store(monkeypatch, tmp_path)
+    try:
+        store.save("runtime", "default", {}, {}, select=True)
+        status, payload = dashboard._schedules_config(
+            {
+                "key": "dedupe_review",
+                "values": {"dedupe_review": True, "dedupe_review_interval": 7200},
+            }
+        )
+    finally:
+        store.close()
+
+    assert status == 200
+    assert payload["restart_required"] is False
+    assert rt.DEDUPE_REVIEW is True
+    assert rt.DEDUPE_REVIEW_INTERVAL == 7200
+    job = next(item for item in payload["jobs"] if item["key"] == "dedupe_review")
+    assert job["enabled"] is True
+    assert job["values"] == {"dedupe_review_interval": 7200}
 
 
 def test_schedule_page_saves_eval_feedback_interval(

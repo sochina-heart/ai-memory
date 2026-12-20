@@ -330,7 +330,7 @@ def test_ai_memory_hooks_recognises_wrapper_and_ignores_others():
 
 
 def test_clients_registry_covers_installed_editors():
-    for name in ("claude", "codebuddy", "workbuddy", "codex", "trae"):
+    for name in ("claude", "codebuddy", "workbuddy", "codex", "trae", "grok"):
         spec = cli._client_spec(name)
         assert spec, name
         assert spec["events"], name
@@ -338,6 +338,26 @@ def test_clients_registry_covers_installed_editors():
     assert cli._client_spec("nope") is None
     # WorkBuddy 没有 Stop，只有 SessionEnd
     assert cli.CLIENTS["workbuddy"]["events"] == ("SessionStart", "SessionEnd")
+    assert "UserPromptSubmit" in cli.CLIENTS["claude"]["events"]
+    assert "UserPromptSubmit" in cli.CLIENTS["codebuddy"]["events"]
+    assert cli.CLIENTS["grok"]["events"] == ("SessionStart", "Stop", "PreCompact")
+
+
+def test_hook_reply_uses_client_specific_context_field():
+    assert cli._hook_reply("claude", "SessionStart", "ctx") == {
+        "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "ctx"}
+    }
+    assert cli._hook_reply("claude", "UserPromptSubmit", "ctx") == {
+        "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "ctx"}
+    }
+    assert cli._hook_reply("grok", "SessionStart", "ctx") == {"systemMessage": "ctx"}
+
+
+def test_grok_payload_is_recognized_under_claude_compat() -> None:
+    assert cli._is_grok_payload(
+        {"hookEventName": "session_start", "sessionId": "s1", "hook_event_name": "SessionStart"}
+    )
+    assert not cli._is_grok_payload({"hook_event_name": "SessionStart", "session_id": "s1"})
 
 
 def test_install_hooks_merges_and_is_idempotent(tmp_path, monkeypatch):

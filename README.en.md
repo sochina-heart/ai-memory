@@ -29,8 +29,8 @@ multi-tenant SaaS.
 - **Review and continuous consolidation**: `staging` stays out of retrieval by default; the review
   page can accept or reject entries, and pending items are archived after a timeout. The merge
   candidates page handles stock near-duplicates and offers AI pre-review: the current chat model
-  suggests merge / dismiss / manual review with a reason per pair, and nothing is merged until a
-  person confirms. Background distill / evolve / end-of-day summary / core backfill compute
+  suggests merge / dismiss / manual review with a reason per pair (also available on a
+  configurable schedule), and nothing is merged until a person confirms. Background distill / evolve / end-of-day summary / core backfill compute
   embeddings outside the write lock and project to the graph store outside it too.
 - **Operations and backups**: the dashboard manages runtime switches, config profiles, the review
   queue, retrieval gaps, graph views, activity trends, backups and scheduled tasks (including

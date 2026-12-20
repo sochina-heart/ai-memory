@@ -3,7 +3,8 @@
 ## 未发布 — 2026-12-20
 
 - 审核页「可合并」新增「AI 预审」：调用当前对话模型对存量近重候选逐对给出合并 / 忽略 / 需人工建议和理由，只写 `data/dedupe/` 报告与页面展示；核心槽和受保护记忆不会被建议失效，仍需人工确认，不自动合并、不物理删除。
-- `POST /dashboard/dedupe-candidates` 新增 `action=pre_review` 后台启动预审；`GET` 返回 `pre_review` 快照。
+- `POST /dashboard/dedupe-candidates` 新增 `action=pre_review` 后台启动预审；`GET` 返回 `pre_review` 快照、运行历史和定时状态。
+- 新增定时任务「近重 AI 预审」：默认关闭，可在定时任务页修改开关与间隔（`AI_MEMORY_DEDUPE_REVIEW_INTERVAL`），无待审候选时不调用模型；审核页「预审记录」和定时任务页可查看最近运行日志。
 - 存量近重 85 对待审已按预审结果处理完：合并 78 对、驳回 7 对，待审清零（合并只标失效，不物理删除）。
 
 ## v0.0.1 — 2026-12-15

@@ -168,10 +168,20 @@ export type DedupeSuggestion = {
   error?: string
 }
 
+export type DedupeReviewRun = {
+  at: string
+  ok: boolean
+  text: string
+  stats?: Record<string, unknown>
+}
+
 export type DedupePreReview = {
   running: boolean
   error?: string
   report?: string
+  enabled?: boolean
+  interval?: number
+  history?: DedupeReviewRun[]
   meta?: {
     ran_at?: string
     pending?: number

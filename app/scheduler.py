@@ -377,6 +377,18 @@ def _dedupe_scan(manual: bool) -> Outcome:
     return Outcome(ok=ok, text=text, stats=stats, wait=wait)
 
 
+def _dedupe_review(manual: bool) -> Outcome:
+    from app import dedupe_review
+
+    if not manual:
+        dedupe_review.maybe_due()
+        return Outcome(record=False)
+    result = dedupe_review.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "预审失败"), record=False)
+    return Outcome(text=str(result.get("text") or "预审已开始"), record=False)
+
+
 def _eval_feedback(_manual: bool) -> Outcome:
     from app import eval_feedback
 
@@ -436,6 +448,7 @@ JOBS: dict[str, Job] = {
         Job("review", _review),
         Job("triage", _triage),
         Job("dedupe_scan", _dedupe_scan, enabled=_flag("DEDUPE_SCAN")),
+        Job("dedupe_review", _dedupe_review, enabled=_flag("DEDUPE_REVIEW")),
         Job("summary", _summary),
         Job("backup", _backup),
         Job("eval_recall", _eval_recall, enabled=_flag("EVAL_RECALL")),
@@ -576,6 +589,12 @@ def run_due(
         dedupe_backfill.maybe_due()
     except Exception:
         rt.logger.exception("dedupe scan pass failed")
+    try:
+        from app import dedupe_review
+
+        dedupe_review.maybe_due()
+    except Exception:
+        rt.logger.exception("dedupe pre-review pass failed")
     return (
         deadlines["backfill"],
         deadlines["evolve"],
