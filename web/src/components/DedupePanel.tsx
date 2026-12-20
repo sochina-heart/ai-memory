@@ -14,7 +14,13 @@ import { Tag } from './ui/Tag.tsx'
 import { PAGE_SIZE_DEFAULT } from '../constants.ts'
 import { formatStamp } from '../format.ts'
 import { useSession } from '../session.tsx'
-import type { DedupeCandidate, DedupeScan, MemoryItem } from '../types.ts'
+import type {
+  DedupeCandidate,
+  DedupePreReview,
+  DedupeScan,
+  DedupeSuggestion,
+  MemoryItem,
+} from '../types.ts'
 
 const STATUSES = [
   { value: 'pending', label: '待处理' },
@@ -37,6 +43,14 @@ const EMPTY_SCAN: DedupeScan = {
   truncated: false,
   can_store: false,
   project: '',
+}
+
+const EMPTY_PRE_REVIEW: DedupePreReview = {
+  running: false,
+  error: '',
+  report: '',
+  meta: {},
+  suggestions: {},
 }
 
 function relationLabel(value: string): string {
@@ -86,6 +100,36 @@ function scanText(scan: DedupeScan): string {
   if (scan.dry_run) parts.push('只出了报告')
   else if (scan.stored) parts.push(`写入 ${scan.stored} 对`)
   return parts.join('，') + '。'
+}
+
+function preReviewText(view: DedupePreReview): string {
+  if (view.running) return '正在 AI 预审待处理候选，只生成建议，不会自动合并。'
+  if (view.error) return view.error
+  const meta = view.meta
+  if (!meta?.ran_at) return '还没有 AI 预审建议。运行后只生成建议，仍需人工确认合并。'
+  const parts = [
+    `建议合并 ${meta.merge ?? 0}`,
+    `建议忽略 ${meta.dismiss ?? 0}`,
+    `需人工 ${meta.review ?? 0}`,
+  ]
+  if (meta.failed) parts.push(`失败 ${meta.failed}`)
+  const model = meta.model ? ` · 模型 ${meta.model}` : ''
+  return `${formatStamp(meta.ran_at)} · ${parts.join(' · ')}${model}。`
+}
+
+function suggestionText(row: DedupeCandidate, suggestion: DedupeSuggestion): string {
+  const reason = suggestion.reason ? ` — ${suggestion.reason}` : ''
+  if (suggestion.action === 'merge') {
+    const side =
+      suggestion.keep_id === row.left_id
+        ? '保留左侧'
+        : suggestion.keep_id === row.right_id
+          ? '保留右侧'
+          : '合并'
+    return `AI 建议合并：${side}${reason}`
+  }
+  if (suggestion.action === 'dismiss') return `AI 建议忽略${reason}`
+  return `AI 需人工确认${reason}`
 }
 
 function Side({
@@ -157,6 +201,8 @@ export function DedupePanel() {
     has_next: false,
   })
   const [scan, setScan] = useState<DedupeScan>(EMPTY_SCAN)
+  const [preReview, setPreReview] = useState<DedupePreReview>(EMPTY_PRE_REVIEW)
+  const [preReviewBusy, setPreReviewBusy] = useState(false)
   const [memories, setMemories] = useState<Record<string, MemoryItem | null>>({})
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -174,6 +220,7 @@ export function DedupePanel() {
         setRecords(view.records)
         setPagination(view.pagination)
         if (view.scan) setScan(view.scan)
+        if (view.pre_review) setPreReview(view.pre_review)
         setLoading(false)
       })
       .catch((reason) => {
@@ -183,15 +230,15 @@ export function DedupePanel() {
         setLoading(false)
       })
     return () => controller.abort()
-  }, [page, pageSize, status, token, reloadKey, scan.running])
+  }, [page, pageSize, status, token, reloadKey, scan.running, preReview.running])
 
   useEffect(() => {
-    if (!scan.running) return
+    if (!scan.running && !preReview.running) return
     const timer = window.setInterval(() => {
       setReloadKey((value) => value + 1)
     }, POLL_MS)
     return () => window.clearInterval(timer)
-  }, [scan.running])
+  }, [scan.running, preReview.running])
 
   useEffect(() => {
     if (!records || records.length === 0) return
@@ -250,6 +297,21 @@ export function DedupePanel() {
     }
   }
 
+  async function startPreReview() {
+    setPreReviewBusy(true)
+    setError(null)
+    try {
+      const result = await decideDedupe({ action: 'pre_review' }, token)
+      if (result.pre_review) setPreReview(result.pre_review)
+      setNotice('AI 预审已开始，只生成建议，不会自动合并或隐藏记忆。')
+      setReloadKey((value) => value + 1)
+    } catch (reason) {
+      setError(errorText(reason))
+    } finally {
+      setPreReviewBusy(false)
+    }
+  }
+
   async function keep(row: DedupeCandidate, keepId: string) {
     setBusyId(row.id)
     setError(null)
@@ -296,6 +358,19 @@ export function DedupePanel() {
           </Button>
         </div>
       </div>
+      <div className="dedupe-scan">
+        <p className="help">{preReviewText(preReview)}</p>
+        {preReview.report ? <p className="mono scope">{preReview.report}</p> : null}
+        <div className="row-actions">
+          <Button
+            size="sm"
+            disabled={preReview.running || preReviewBusy}
+            onClick={() => void startPreReview()}
+          >
+            AI 预审
+          </Button>
+        </div>
+      </div>
       <div className="fields review-filters">
         <label>
           状态
@@ -322,6 +397,8 @@ export function DedupePanel() {
             const busy = busyId === row.id
             const left = memories[row.left_id] ?? undefined
             const right = memories[row.right_id] ?? undefined
+            const suggestion =
+              pending && preReview.suggestions ? preReview.suggestions[String(row.id)] : undefined
             return (
               <article key={row.id} className="dedupe-pair">
                 <header className="dedupe-pair-head">
@@ -331,6 +408,9 @@ export function DedupePanel() {
                   <span className="mono scope">{row.user_id || '—'}</span>
                   <span>{formatStamp(row.updated_at)}</span>
                 </header>
+                {suggestion ? (
+                  <p className="help">{suggestionText(row, suggestion)}</p>
+                ) : null}
                 <div className="dedupe-sides">
                   <Side
                     title="左侧"

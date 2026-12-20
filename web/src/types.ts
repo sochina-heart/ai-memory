@@ -159,11 +159,39 @@ export type DedupeScan = {
   project: string
 }
 
+export type DedupeSuggestion = {
+  candidate_id?: number
+  action: 'merge' | 'dismiss' | 'review' | string
+  keep_id?: string | null
+  reason?: string
+  elapsed_ms?: number
+  error?: string
+}
+
+export type DedupePreReview = {
+  running: boolean
+  error?: string
+  report?: string
+  meta?: {
+    ran_at?: string
+    pending?: number
+    reviewed?: number
+    merge?: number
+    dismiss?: number
+    review?: number
+    failed?: number
+    model?: string
+    elapsed_ms?: number
+  }
+  suggestions?: Record<string, DedupeSuggestion>
+}
+
 export type DedupeList = {
   ok?: boolean
   records: DedupeCandidate[]
   pagination: Pagination
   scan?: DedupeScan
+  pre_review?: DedupePreReview
 }
 
 export type RetentionSettings = {

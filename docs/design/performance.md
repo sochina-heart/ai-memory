@@ -1,6 +1,6 @@
 # 性能参考
 
-以下数字来自 2026-12-19 NAS 正式环境（集合 `ai-memory-v5`，约 2700 个点，`indexed_vectors_count=0`；本机嵌入 `qwen3-embedding-0.6b` 1024 维，对话模型 `deepseek-v4.1-flash-1214`）的实测与日志采样，只用于判断瓶颈和容量，不是基准承诺。工具语义见 [usage.md](../guides/usage.md)，部署方式见 [operations.md](../operations/operations.md)。
+以下数字来自 2026-12-19 / 2026-12-20 NAS 正式环境（集合 `ai-memory-v5`，约 2700 个点，`indexed_vectors_count=0`；本机嵌入 `qwen3-embedding-0.6b` 1024 维，对话模型 `deepseek-v4.1-flash-1214`）的实测与日志采样，只用于判断瓶颈和容量，不是基准承诺。工具语义见 [usage.md](../guides/usage.md)，部署方式见 [operations.md](../operations/operations.md)。
 
 ## 延迟概览
 
@@ -19,7 +19,7 @@
 - 单进程（Granian 单 worker）不要随意放大 `workers`：BM25 索引、嵌入缓存和写锁各存一份。
 - 现网集合约 2700 点，`indexed_vectors_count=0`，Qdrant 走全量扫描是正常现象，不要为「提前建 HNSW」调低 `full_scan_threshold`。
 - 混合索引 TTL 过期后的首次查询会重建 BM25 索引，不是主要大头。
-- 2026-12-19 晚的现网日志样本已按 `timing` 行分段：`memory_search` 5 条冷查询样本的 `embed_ms` 中位约 617 ms（526–1032 ms），`query_ms` 8–13 ms、`payload_ms` 0–1.3 ms、`stamp_ms` 1.5–1.9 ms，慢点在本机嵌入请求，不在 Qdrant 查询或 payload 回读；`memory_add` 17 条样本的 `exact_ms` 中位约 8 ms、`embed_ms` 约 104 ms、`near_ms` 约 5 ms、`lock_ms` 0、`upsert_ms` 约 171 ms（去重样本为 0，最大 260 ms），慢点在嵌入和 `wait=true` 的 upsert。
+- 2026-12-20 复核现网日志：`memory_search timing` 247 条（2026-12-19 17:55 至 2026-12-20 10:25，全为 hybrid）`embed_ms` 中位 551.2 ms（最小 171.5、p90 917.6、最大 1494.1）、`query_ms` 中位 9.8 ms（最大 17.7）、`payload_ms` 中位 2.1 ms（最大 5.6）、`stamp_ms` 中位 0.0 ms（最大 2.3）；246/247 条 `embed_ms` > 250 ms，说明实际流量查询向量缓存基本未命中，慢点在本机嵌入请求，不在 Qdrant 查询或 payload 回读。`memory_add timing` 89 条：`exact_ms` 中位 8.2 ms、`embed_ms` 中位 107.4 ms（最大 822.6）、`near_ms` 中位 4.8 ms、`lock_ms` 0、`upsert_ms` 中位 172.4 ms（p90 233.3，最大 320.1）；慢点在嵌入和 `wait=true` 的 upsert。2026-12-19 晚首批 5 / 17 条样本结论一致。
 
 ## 容量建议
 
@@ -32,6 +32,6 @@
 
 ## 历史结论
 
-- 2026-12-19 的现网数据表明热检索已不是旧文档的约 22 ms（全 CPU），本机嵌入也不是旧文档的远端 160 ms 档。现在 hybrid / semantic 约 290 ms、写入 p50 约 770 ms；`timing` 样本显示冷查询主要花在嵌入（约 0.5–1.0 s），写入主要花在嵌入和 `wait=true` upsert。
+- 2026-12-19 的现网数据表明热检索已不是旧文档的约 22 ms（全 CPU），本机嵌入也不是旧文档的远端 160 ms 档。现在 hybrid / semantic 约 290 ms、写入 p50 约 770 ms；2026-12-20 的 247 / 89 条样本复核后结论不变：热检索与写入的慢点都在本机嵌入，`points/query`、payload 回读和访问回写均不是主因；不换模型与端点，也不为这组数字加 worker 或拆进程。
 - 缓存换持久化实现、队列换 NATS 不改变热路径延迟，带来的是重启后可复用和任务不丢。
 - 单次异常长尾优先查写锁超时（`AI_MEMORY_WRITE_LOCK_TIMEOUT`）和 MCP 会话初始化，而不是先怀疑 Qdrant。

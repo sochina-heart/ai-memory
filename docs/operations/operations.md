@@ -84,7 +84,7 @@ Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选�
 
 `review_item` 与 `review_archive` 也在同一个库里。distill、evolve、日终摘要、absorb 按「审核范围」决定是否入队（`AI_MEMORY_REVIEW_SCOPE`，默认 `low_trust`）；行里不存正文。`GET /dashboard/review-queue` 按 `updated_at` 倒序，支持 `tool`、`status`、`project`、`user_id` 过滤；`POST /dashboard/review-queue` 提交 `memory_id` 与 `decision`（`accept` 调 `memory_feedback(useful)`，`reject` 调 `memory_feedback(wrong)`）。待审超过 `AI_MEMORY_REVIEW_TTL_HOURS`（默认 24）自动移入 `review_archive`，可用 `GET /dashboard/review-archive`、`POST /dashboard/review-archive/restore`、`POST /dashboard/review-archive/forget` 管理。`AI_MEMORY_REVIEW_GATE` 打开时 `pending` 和 `rejected` 不参与默认检索。
 
-存量近重不进 `review_item`。审核页「可合并」先 `POST /dashboard/dedupe-candidates` 且 `action=scan`，只写 `data/dedupe/` 报告；确认后再 `action=store` 写入 `dedupe_candidate`。合并把落选的一条标失效，不删点。命令行是 `python scripts/dedupe_backfill.py`，默认 dry-run。对正式库跑扫描或合并前要单独确认。
+存量近重不进 `review_item`。审核页「可合并」先 `POST /dashboard/dedupe-candidates` 且 `action=scan`，只写 `data/dedupe/` 报告；确认后再 `action=store` 写入 `dedupe_candidate`。合并把落选的一条标失效，不删点。`action=pre_review` 启动后台 AI 预审，调用当前对话模型逐对给出 `merge` / `dismiss` / `review` 建议并写 `data/dedupe/pre-review-*.json` 和 `pre-review-latest.json`；`GET /dashboard/dedupe-candidates` 的 `pre_review` 字段返回最近结果。预审不改记忆、不改候选行状态，页面只展示建议，仍需人工合并或驳回；模型调用失败或无法解析时该对退回 `review`。命令行是 `python scripts/dedupe_backfill.py`，默认 dry-run。对正式库跑扫描或合并前要单独确认。
 
 「定时任务 → 存量近重」默认开，频率用 `AI_MEMORY_DEDUPE_SCAN_INTERVAL`（默认 86400 秒，范围 3600–31622400，热生效），进程启动后首轮先计时，弹窗可「立即运行」。立即运行在后台扫描，`POST /dashboard/schedules/run` 马上返回「扫描已开始」，扫完后写入 `schedule_run`；`GET /dashboard/schedules` 里该任务的 `running` 在扫描期间为真。每一轮扫完整库、写报告并写入候选。`AI_MEMORY_DEDUPE_AUTO_MERGE` 默认关；打开后只自动合并两侧都不是核心槽或受保护记忆的 `contains` 对，普通近重仍要人处理。
 

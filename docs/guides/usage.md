@@ -129,7 +129,7 @@ distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决
 
 `memory_review_list` 列出审核行并附上最多 160 字的摘录。`memory_review_decide` 采纳或拒绝一条或一批：采纳走 `useful` 并清 staging，拒绝走 `wrong`，不删点。CLI 的 `ai-memory review` 调这两个工具；`ai-memory archive` 和 PreCompact hook 调 `memory_absorb`（`provenance_writer=hook`）。服务端不读取客户端的 token 预算。
 
-存量近重在审核页的「可合并」。写入时已经按 `AI_MEMORY_DEDUPE_COSINE`（默认 0.92）拦过同 scope 近邻；这一页处理的是当时没对上的旧点，包括核心槽、日终摘要和蒸馏事实之间的近似句。`扫描存量` 只读向量、在 `data/dedupe/` 写报告，不改记忆，也不进候选表。看过报告后再 `写入候选表`。合并把没选中的那条标上 `invalid_at`，不删点。核心槽和受保护记忆不能被合并掉；建议保留会优先留这两类。驳回只关掉这一对。同一套动作也可以跑 `python scripts/dedupe_backfill.py`：默认 dry-run 扫完整库（上限 20000 条），`--write` 才写入候选，`--merge` / `--dismiss` 仍要人指定。对正式库执行前要单独确认。
+存量近重在审核页的「可合并」。写入时已经按 `AI_MEMORY_DEDUPE_COSINE`（默认 0.92）拦过同 scope 近邻；这一页处理的是当时没对上的旧点，包括核心槽、日终摘要和蒸馏事实之间的近似句。`扫描存量` 只读向量、在 `data/dedupe/` 写报告，不改记忆，也不进候选表。看过报告后再 `写入候选表`。合并把没选中的那条标上 `invalid_at`，不删点。核心槽和受保护记忆不能被合并掉；建议保留会优先留这两类。驳回只关掉这一对。`AI 预审` 由当前对话模型对每条待处理候选给出「建议合并 / 建议忽略 / 需人工确认」和理由，结果只写入 `data/dedupe/pre-review-*.json` 和 `pre-review-latest.json` 并在页面展示；它不会自动合并或隐藏记忆，仍要人确认，核心槽和受保护记忆不会被建议失效。同一套动作也可以跑 `python scripts/dedupe_backfill.py`：默认 dry-run 扫完整库（上限 20000 条），`--write` 才写入候选，`--merge` / `--dismiss` 仍要人指定。对正式库执行前要单独确认。
 
 「定时任务 → 存量近重」默认开，间隔 `AI_MEMORY_DEDUPE_SCAN_INTERVAL`（默认 86400 秒，范围 3600–31622400）。进程启动后首轮先计时，弹窗可「立即运行」。立即运行在后台扫描，请求马上返回「扫描已开始」，扫完后写入最近一次记录；扫描期间页面显示「正在扫描」。每一轮扫完整库、写 `data/dedupe/` 报告，并把新对写入 `dedupe_candidate`；已合并或已驳回的对不会重新打开。默认不自动合并。打开 `AI_MEMORY_DEDUPE_AUTO_MERGE` 后，只隐藏同时满足这些条件的待审对：关系是 `contains`，建议保留明确，两侧都还可见，且两侧都不是核心槽或受保护记忆。普通近重、牵涉核心槽或受保护记忆的对继续留在「可合并」。
 

@@ -27,9 +27,11 @@ multi-tenant SaaS.
   the client keeps the real value location in `secret_ref`, and missing pointers are marked
   explicitly. The redaction level can only be set on the server.
 - **Review and continuous consolidation**: `staging` stays out of retrieval by default; the review
-  page can accept or reject entries, and pending items are archived after a timeout. Background
-  distill / evolve / end-of-day summary / core backfill compute embeddings outside the write lock
-  and project to the graph store outside it too.
+  page can accept or reject entries, and pending items are archived after a timeout. The merge
+  candidates page handles stock near-duplicates and offers AI pre-review: the current chat model
+  suggests merge / dismiss / manual review with a reason per pair, and nothing is merged until a
+  person confirms. Background distill / evolve / end-of-day summary / core backfill compute
+  embeddings outside the write lock and project to the graph store outside it too.
 - **Operations and backups**: the dashboard manages runtime switches, config profiles, the review
   queue, retrieval gaps, graph views, activity trends, backups and scheduled tasks (including
   independent schedules and manual runs for service health checks, negative
@@ -142,7 +144,8 @@ The sidebar has nine entries in four groups:
 
 - **Operations**: overview, request records (filter by date / tool / result, paginated failure details).
 - **Memory and retrieval**: memory management (list / three core slots / memory health), review
-  (pending queue / merge candidates / archived / skill drafts), retrieval and graph (smart search / knowledge graph / evolution timeline).
+  (pending queue / merge candidates with AI pre-review / archived / skill drafts), retrieval and
+  graph (smart search / knowledge graph / evolution timeline).
 - **History and maintenance**: data maintenance (backup and restore / project migration and purge / retention).
 - **Service configuration**: models and storage (models, vectors, Graphiti, object storage, cache,
   queues), document parsing (config / records), system settings (encryption, dictionaries,

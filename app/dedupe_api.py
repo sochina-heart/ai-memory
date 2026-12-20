@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import api_params, dedupe_backfill, dedupe_candidates
+from app import api_params, dedupe_backfill, dedupe_candidates, dedupe_review
 
 _STATUSES = frozenset({"pending", "merged", "dismissed"})
 
@@ -37,7 +37,12 @@ def listing(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
         project=project,
         user_id=user_id,
     )
-    return 200, {"ok": True, **view, "scan": dedupe_backfill.snapshot()}
+    return 200, {
+        "ok": True,
+        **view,
+        "scan": dedupe_backfill.snapshot(),
+        "pre_review": dedupe_review.snapshot(),
+    }
 
 
 def decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -48,6 +53,9 @@ def decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     if action == "store":
         result = dedupe_backfill.store_last()
         return (200 if result.get("ok") else 400), result
+    if action == "pre_review":
+        result = dedupe_review.start()
+        return (200 if result.get("ok") else 400), result
     raw_id = body.get("id")
     if isinstance(raw_id, bool) or not isinstance(raw_id, int):
         return 400, {"ok": False, "error": "id must be an integer"}
@@ -55,7 +63,10 @@ def decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         result = dedupe_backfill.dismiss(raw_id)
         return (200 if result.get("ok") else 400), result
     if action != "merge":
-        return 400, {"ok": False, "error": "action must be scan, store, merge, or dismiss"}
+        return 400, {
+            "ok": False,
+            "error": "action must be scan, store, pre_review, merge, or dismiss",
+        }
     keep = body.get("keep_id")
     if not isinstance(keep, str) or not keep.strip():
         return 400, {"ok": False, "error": "keep_id is required"}

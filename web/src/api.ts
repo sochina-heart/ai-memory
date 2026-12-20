@@ -495,9 +495,16 @@ export function decideDedupe(
     | { id: number; action: 'dismiss' }
     | { id: number; action: 'merge'; keep_id: string }
     | { action: 'scan'; project?: string }
-    | { action: 'store' },
+    | { action: 'store' }
+    | { action: 'pre_review' },
   token: string,
-): Promise<{ ok?: boolean; error?: string; stored?: number; scan?: DedupeList['scan'] }> {
+): Promise<{
+  ok?: boolean
+  error?: string
+  stored?: number
+  scan?: DedupeList['scan']
+  pre_review?: DedupeList['pre_review']
+}> {
   assertBody(body)
   return expectOk(
     send('/dashboard/dedupe-candidates', { method: 'POST', body, token, timeoutMs: 30_000 }),
