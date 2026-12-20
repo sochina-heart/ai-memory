@@ -26,6 +26,9 @@ _ENTITY_HOPS = 2
 _SEARCH_TIMING: contextvars.ContextVar[_SearchTiming | None] = contextvars.ContextVar(
     "ai_memory_search_timing", default=None
 )
+_DEFER_FINISH: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "ai_memory_search_defer_finish", default=False
+)
 
 
 @dataclass
@@ -38,6 +41,7 @@ class _SearchTiming:
     stamp_ms: float = 0.0
     rerank_ms: float = 0.0
     inject_ms: float = 0.0
+    rewrite_ms: float = 0.0
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def add(self, name: str, started: float) -> None:
@@ -50,7 +54,8 @@ class _SearchTiming:
             return (
                 f"embed_ms={self.embed_ms:.1f} query_ms={self.query_ms:.1f} "
                 f"payload_ms={self.payload_ms:.1f} stamp_ms={self.stamp_ms:.1f} "
-                f"rerank_ms={self.rerank_ms:.1f} inject_ms={self.inject_ms:.1f}"
+                f"rerank_ms={self.rerank_ms:.1f} inject_ms={self.inject_ms:.1f} "
+                f"rewrite_ms={self.rewrite_ms:.1f}"
             )
 
 
@@ -75,6 +80,14 @@ def _finish_search(
     scopes: Sequence[tuple[str, str]],
 ) -> dict[str, Any]:
     """Log an empty or weak search, then the activity row. The log cannot fail the call."""
+    if _DEFER_FINISH.get():
+        payload["_finish_meta"] = {
+            "started": started,
+            "label": label,
+            "scopes": tuple(scopes),
+            "timing": _SEARCH_TIMING.get(),
+        }
+        return payload
     project = payload.get("project")
     if rt.QUIET_READ.get():
         return _measured_search(payload, started, label)
@@ -1484,7 +1497,7 @@ def _publish_hits(
         raise failed[1]
 
 
-def memory_search(
+def _memory_search_core(
     query: str,
     project: str | None = None,
     limit: int = 8,
@@ -1913,6 +1926,214 @@ def memory_search(
         graphiti_memory.close_search_pass(search_pass)
 
 
+def _rewrite_triggered(payload: Mapping[str, Any]) -> bool:
+    if payload.get("ok") is not True:
+        return False
+    if payload.get("note") == "no_relevant_match":
+        return True
+    gap = gap_log.classify(
+        payload, rules=gap_log.Rules(rt.GAP_COSINE_MIN, rt.GAP_RRF_MIN)
+    )
+    return gap is not None
+
+
+def _deferred_search(**kwargs: Any) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    token = _DEFER_FINISH.set(True)
+    try:
+        raw = _memory_search_core(**kwargs)
+    finally:
+        _DEFER_FINISH.reset(token)
+    meta = raw.pop("_finish_meta", None)
+    return raw, meta if isinstance(meta, dict) else None
+
+
+def _finish_with_meta(
+    payload: dict[str, Any],
+    meta: Mapping[str, Any],
+    started: float,
+    rewrite_ms: float,
+) -> dict[str, Any]:
+    timing = meta.get("timing")
+    label = str(meta.get("label") or "memory_search")
+    scopes = meta.get("scopes") or ()
+    if isinstance(timing, _SearchTiming):
+        timing.rewrite_ms += rewrite_ms
+        token = _SEARCH_TIMING.set(timing)
+        try:
+            return _finish_search(payload, started, label, scopes)
+        finally:
+            _SEARCH_TIMING.reset(token)
+    return _finish_search(payload, started, label, scopes)
+
+
+def _merge_multi_children(
+    children: Sequence[Mapping[str, Any]], count: int
+) -> list[dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {}
+    scores: dict[str, float] = {}
+    for child in children:
+        for rank, raw_item in enumerate(child.get("results") or []):
+            item = dict(raw_item)
+            point_id = str(item.get("id") or "")
+            if not point_id:
+                continue
+            existing = merged.get(point_id)
+            if existing is None:
+                merged[point_id] = item
+            else:
+                sources = sorted(
+                    set(existing.get("sources") or []) | set(item.get("sources") or [])
+                )
+                existing["sources"] = sources
+            scores[point_id] = scores.get(point_id, 0.0) + 1.0 / (
+                rt.HYBRID_RRF_K + rank + 1
+            )
+    ordered = sorted(
+        merged.values(),
+        key=lambda item: scores.get(str(item.get("id")), 0.0),
+        reverse=True,
+    )
+    results: list[dict[str, Any]] = []
+    for item in ordered[:count]:
+        entry = dict(item)
+        entry["_rewrite_score"] = round(
+            scores.get(str(entry.get("id")), 0.0), 6
+        )
+        results.append(entry)
+    return results
+
+
+def memory_search(
+    query: str,
+    project: str | None = None,
+    limit: int = 8,
+    include_global: bool = True,
+    mode: str = "hybrid",
+    category: str | None = None,
+    as_of: str | None = None,
+    include_cold: bool = False,
+    include_private: bool = False,
+    max_tokens: int = rt.MAX_TOKENS_DEFAULT,
+    explain: bool = False,
+    rrf_k: int | None = None,
+    rrf_w_dense: float | None = None,
+    rrf_w_bm25: float | None = None,
+    rrf_w_entity: float | None = None,
+    mmr_lambda: float | None = None,
+    abstain_cosine_min: float | None = None,
+    group: str | None = None,
+) -> dict[str, Any]:
+    if not bool(getattr(rt, "QUERY_REWRITE", False)):
+        return _memory_search_core(
+            query,
+            project=project,
+            limit=limit,
+            include_global=include_global,
+            mode=mode,
+            category=category,
+            as_of=as_of,
+            include_cold=include_cold,
+            include_private=include_private,
+            max_tokens=max_tokens,
+            explain=explain,
+            rrf_k=rrf_k,
+            rrf_w_dense=rrf_w_dense,
+            rrf_w_bm25=rrf_w_bm25,
+            rrf_w_entity=rrf_w_entity,
+            mmr_lambda=mmr_lambda,
+            abstain_cosine_min=abstain_cosine_min,
+            group=group,
+        )
+    started = time.perf_counter()
+    kwargs: dict[str, Any] = {
+        "project": project,
+        "limit": limit,
+        "include_global": include_global,
+        "mode": mode,
+        "category": category,
+        "as_of": as_of,
+        "include_cold": include_cold,
+        "include_private": include_private,
+        "max_tokens": max_tokens,
+        "explain": explain,
+        "rrf_k": rrf_k,
+        "rrf_w_dense": rrf_w_dense,
+        "rrf_w_bm25": rrf_w_bm25,
+        "rrf_w_entity": rrf_w_entity,
+        "mmr_lambda": mmr_lambda,
+        "abstain_cosine_min": abstain_cosine_min,
+        "group": group,
+    }
+    raw, meta = _deferred_search(query=query, **kwargs)
+    if meta is None:
+        return raw
+    if not _rewrite_triggered(raw):
+        return _finish_with_meta(raw, meta, started, 0.0)
+    content = (query or "").strip()
+    if not content or len(content) > rt.MAX_QUERY_CHARS:
+        return _finish_with_meta(raw, meta, started, 0.0)
+    from app import query_rewrite
+
+    rewrite_started = time.perf_counter()
+    result = query_rewrite.rewrite_queries(content)
+    rewrite_ms = (time.perf_counter() - rewrite_started) * 1000.0
+    if result is None:
+        raw["rewrite"] = {
+            "applied": False,
+            "elapsed_ms": round(rewrite_ms, 1),
+            "reason": "unavailable",
+        }
+        return _finish_with_meta(raw, meta, started, rewrite_ms)
+    base_info = {
+        "mode": result.mode,
+        "elapsed_ms": round(rewrite_ms, 1),
+        "queries": list(result.queries),
+    }
+    if result.mode == "multi":
+        candidates = [content, *[item for item in result.queries if item != content]]
+        children: list[dict[str, Any]] = []
+        child_meta: dict[str, Any] | None = None
+        for candidate in candidates:
+            child, found_meta = _deferred_search(**{**kwargs, "query": candidate})
+            if found_meta is None or child.get("ok") is not True or not child.get("results"):
+                continue
+            children.append(child)
+            if child_meta is None:
+                child_meta = found_meta
+        count = rt._bounded_int(limit, default=8, minimum=1, maximum=20) or 8
+        merged = _merge_multi_children(children, count) if children else []
+        if not merged:
+            raw["rewrite"] = {**base_info, "applied": False}
+            return _finish_with_meta(raw, meta, started, rewrite_ms)
+        payload = dict(children[0])
+        payload["results"] = merged
+        payload["query"] = content
+        payload["count"] = len(merged)
+        payload["total"] = len(merged)
+        payload.pop("related", None)
+        payload["rewrite"] = {**base_info, "applied": True}
+        budget, budget_error = rt._parse_max_tokens(max_tokens)
+        if budget_error is None and budget is not None:
+            _present_search(
+                payload,
+                budget=budget,
+                query=content,
+                mode=str(payload.get("mode") or mode),
+            )
+        return _finish_with_meta(payload, child_meta or meta, started, rewrite_ms)
+    transformed = result.queries[0]
+    child, child_meta = _deferred_search(**{**kwargs, "query": transformed})
+    if child_meta is None or child.get("ok") is not True or not child.get("results"):
+        raw["rewrite"] = {**base_info, "applied": False}
+        return _finish_with_meta(raw, meta, started, rewrite_ms)
+    child["query"] = content
+    child["rewrite"] = {**base_info, "applied": True}
+    return _finish_with_meta(child, child_meta, started, rewrite_ms)
+
+
+memory_search.__doc__ = _memory_search_core.__doc__
+
+
 def memory_brief(
     project: str | None = None,
     limit: int = 12,
@@ -1978,6 +2199,10 @@ def memory_brief(
             group=group,
         )
         if body.get("ok") is True:
+            if bool(getattr(rt, "BRIEF_COMPRESS", False)):
+                from app import brief_compress
+
+                body = brief_compress.apply(body, budget)
             body = _present_brief(body, budget)
         return rt._finish(body, started, label)
     except Exception:

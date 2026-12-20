@@ -10,8 +10,11 @@ continues to handle credential redaction only.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
+import threading
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -30,6 +33,9 @@ _BATCH_SIZE = 8
 _WINDOW_OVERLAP = 512
 _KEEP_ROWS = 20_000
 _STAGES = frozenset({"write", "search"})
+_SCAN_STAGE: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "ai_memory_injection_scan_stage", default="search"
+)
 
 
 @dataclass(frozen=True)
@@ -169,16 +175,36 @@ class InjectionService:
 
     def __init__(self, model: InjectionModel) -> None:
         self._model = model
-        self._runner = onnx_support.BoundedRunner("injection detection")
+        self._runner = onnx_support.BoundedRunner(
+            "injection detection", metric_kind="injection"
+        )
         self.name = model.name
 
+    def stats(self) -> dict[str, Any]:
+        return self._runner.stats()
+
+    def warmup(self, timeout_ms: int) -> bool:
+        return (
+            self._runner.run(
+                lambda: self._model.detect_many(["warmup"]),
+                timeout_ms=timeout_ms,
+            )
+            is not None
+        )
+
     def scan(
-        self, texts: Sequence[str], *, timeout_ms: int
+        self,
+        texts: Sequence[str],
+        *,
+        timeout_ms: int,
     ) -> list[Detection | None] | None:
         if not texts:
             return []
+        stage = _SCAN_STAGE.get()
         detections = self._runner.run(
-            lambda: self._model.detect_many(texts), timeout_ms=timeout_ms
+            lambda: self._model.detect_many(texts),
+            timeout_ms=timeout_ms,
+            tags={"stage": stage if stage in _STAGES else "search"},
         )
         if detections is None:
             return None
@@ -233,8 +259,86 @@ def get_service() -> InjectionService | None:
     return _SERVICE.get()
 
 
+_WARMUP_LOCK = threading.Lock()
+_WARMUP: dict[tuple[str, int, int], dict[str, Any]] = {}
+
+
+def _record_warmup(key: tuple[str, int, int], ok: bool, elapsed_ms: float, error: str = "") -> None:
+    with _WARMUP_LOCK:
+        _WARMUP[key] = {
+            "ok": ok,
+            "elapsed_ms": round(elapsed_ms, 1),
+            "at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "error": error,
+        }
+
+
+def warmup() -> dict[str, Any]:
+    """Load the model and score one tiny text so the first request pays no setup."""
+    key = _service_key()
+    if key is None:
+        return status()
+    started = time.perf_counter()
+    service = get_service()
+    if service is None:
+        _record_warmup(key, False, (time.perf_counter() - started) * 1000.0, "model_unavailable")
+        logger.warning("injection warmup skipped: model unavailable")
+        return status()
+    timeout = int(getattr(rt, "INJECTION_TIMEOUT_MS", 1500))
+    ok = service.warmup(max(50, timeout))
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    _record_warmup(key, ok, elapsed_ms, "" if ok else "warmup_failed")
+    if ok:
+        logger.info("injection warmup ready elapsed_ms=%.1f", elapsed_ms)
+    else:
+        logger.warning("injection warmup failed elapsed_ms=%.1f", elapsed_ms)
+    return status()
+
+
+def status() -> dict[str, Any]:
+    """Live switches, model readiness, warmup and bounded-runner counters."""
+    write_on = bool(getattr(rt, "INJECTION_WRITE", False))
+    search_on = bool(getattr(rt, "INJECTION_SEARCH", False))
+    directory = str(getattr(rt, "INJECTION_DIR", "") or "").strip()
+    ready = model_ready(directory) if directory else False
+    service = _SERVICE.peek()
+    key = _service_key()
+    with _WARMUP_LOCK:
+        warm = dict(_WARMUP[key]) if key is not None and key in _WARMUP else None
+    return {
+        "enabled": write_on or search_on,
+        "enabled_write": write_on,
+        "enabled_search": search_on,
+        "directory": directory,
+        "ready": ready,
+        "loaded": service is not None,
+        "model": service.name if service is not None else "",
+        "threshold": float(getattr(rt, "INJECTION_THRESHOLD", 0.5)),
+        "high": float(getattr(rt, "INJECTION_HIGH", 0.9)),
+        "timeout_ms": int(getattr(rt, "INJECTION_TIMEOUT_MS", 1500)),
+        "max_length": int(getattr(rt, "INJECTION_MAX_LENGTH", 2048)),
+        "threads": int(getattr(rt, "INJECTION_THREADS", 4)),
+        "warmup": warm,
+        "stats": service.stats()
+        if service is not None
+        else {
+            "calls": 0,
+            "ok": 0,
+            "busy": 0,
+            "timeout": 0,
+            "error": 0,
+            "total_ms": 0.0,
+            "last_ms": 0.0,
+            "max_ms": 0.0,
+            "avg_ms": 0.0,
+        },
+    }
+
+
 def reset_service() -> None:
     _SERVICE.reset()
+    with _WARMUP_LOCK:
+        _WARMUP.clear()
 
 
 def _timeout_ms() -> int:
@@ -248,7 +352,11 @@ def scan_write(texts: Sequence[str]) -> list[Detection | None] | None:
     service = get_service()
     if service is None:
         return None
-    return service.scan(texts, timeout_ms=_timeout_ms())
+    token = _SCAN_STAGE.set("write")
+    try:
+        return service.scan(texts, timeout_ms=_timeout_ms())
+    finally:
+        _SCAN_STAGE.reset(token)
 
 
 def _now() -> str:
@@ -309,6 +417,12 @@ def record(
     except Exception:
         logger.warning("injection mark write failed", exc_info=True)
         return False
+    try:
+        from app import metrics
+
+        metrics.record_onnx_flagged(stage, detection.risk)
+    except Exception:
+        logger.debug("injection metric record failed", exc_info=True)
     return True
 
 
@@ -405,7 +519,11 @@ def mark_search_results(items: Sequence[dict[str, Any]]) -> int:
     if service is None:
         return 0
     texts = [str(item.get("memory") or "") for item in items]
-    detections = service.scan(texts, timeout_ms=_timeout_ms())
+    token = _SCAN_STAGE.set("search")
+    try:
+        detections = service.scan(texts, timeout_ms=_timeout_ms())
+    finally:
+        _SCAN_STAGE.reset(token)
     if detections is None:
         return 0
     flagged = 0

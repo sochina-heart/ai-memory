@@ -104,6 +104,13 @@ def build() -> dict[str, Any]:
     except Exception:
         rt.logger.warning("conflict summary read failed", exc_info=True)
         conflicts = {"enabled": False, "counts": {}, "items": []}
+    try:
+        from app import onnx_status
+
+        onnx = onnx_status.health_payload()
+    except Exception:
+        rt.logger.warning("onnx status read failed", exc_info=True)
+        onnx = {"enabled": False}
     return {
         "ok": True,
         "advice_only": True,
@@ -112,6 +119,7 @@ def build() -> dict[str, Any]:
         "items": items,
         "graph_episodes": orphans,
         "conflicts": conflicts,
+        "onnx": onnx,
         "advice": dict(_ADVICE),
     }
 

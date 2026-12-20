@@ -285,6 +285,8 @@ def reload_operator_switches() -> None:
     global ONNX_RERANK_MAX_LENGTH, ONNX_RERANK_THREADS
     global INJECTION_WRITE, INJECTION_SEARCH, INJECTION_DIR, INJECTION_THRESHOLD
     global INJECTION_HIGH, INJECTION_TIMEOUT_MS, INJECTION_MAX_LENGTH, INJECTION_THREADS
+    global QUERY_REWRITE, QUERY_REWRITE_MODE, QUERY_REWRITE_COUNT, QUERY_REWRITE_TIMEOUT_MS
+    global BRIEF_COMPRESS, BRIEF_COMPRESS_TIMEOUT_MS, BRIEF_COMPRESS_CACHE_TTL
     global DEDUPE_SCAN, DEDUPE_SCAN_INTERVAL, DEDUPE_AUTO_MERGE
     global DEDUPE_REVIEW, DEDUPE_REVIEW_INTERVAL
     global LOG_LEVEL, WRITE_LOCK_TIMEOUT, WRITE_LOCK_WARN_S
@@ -402,6 +404,23 @@ def reload_operator_switches() -> None:
         "AI_MEMORY_INJECTION_MAX_LENGTH", 2048, 64, 8192
     )
     INJECTION_THREADS = _bounded_switch("AI_MEMORY_INJECTION_THREADS", 4, 1, 64)
+    QUERY_REWRITE = _env_bool("AI_MEMORY_QUERY_REWRITE", False)
+    rewrite_mode = _env("AI_MEMORY_QUERY_REWRITE_MODE", "rewrite").strip().lower()
+    if rewrite_mode not in {"rewrite", "hyde", "multi"}:
+        logger.warning("AI_MEMORY_QUERY_REWRITE_MODE=%r is invalid; using rewrite", rewrite_mode)
+        rewrite_mode = "rewrite"
+    QUERY_REWRITE_MODE = rewrite_mode
+    QUERY_REWRITE_COUNT = _bounded_switch("AI_MEMORY_QUERY_REWRITE_COUNT", 3, 2, 5)
+    QUERY_REWRITE_TIMEOUT_MS = _bounded_switch(
+        "AI_MEMORY_QUERY_REWRITE_TIMEOUT_MS", 5000, 100, 60000
+    )
+    BRIEF_COMPRESS = _env_bool("AI_MEMORY_BRIEF_COMPRESS", False)
+    BRIEF_COMPRESS_TIMEOUT_MS = _bounded_switch(
+        "AI_MEMORY_BRIEF_COMPRESS_TIMEOUT_MS", 3000, 100, 60000
+    )
+    BRIEF_COMPRESS_CACHE_TTL = max(
+        0.0, _env_float("AI_MEMORY_BRIEF_COMPRESS_CACHE_TTL", 3600.0)
+    )
     # On by default. The pass writes a report and candidate rows. Auto-merge
     # stays off unless the page turns it on, and then only contains pairs.
     DEDUPE_SCAN = _env_bool("AI_MEMORY_DEDUPE_SCAN", True)
@@ -832,6 +851,18 @@ INJECTION_HIGH = _clamp01(_env_float("AI_MEMORY_INJECTION_HIGH", 0.9))
 INJECTION_TIMEOUT_MS = _bounded_switch("AI_MEMORY_INJECTION_TIMEOUT_MS", 1500, 50, 60000)
 INJECTION_MAX_LENGTH = _bounded_switch("AI_MEMORY_INJECTION_MAX_LENGTH", 2048, 64, 8192)
 INJECTION_THREADS = _bounded_switch("AI_MEMORY_INJECTION_THREADS", 4, 1, 64)
+QUERY_REWRITE = _env_bool("AI_MEMORY_QUERY_REWRITE", False)
+_rewrite_mode = _env("AI_MEMORY_QUERY_REWRITE_MODE", "rewrite").strip().lower()
+QUERY_REWRITE_MODE = _rewrite_mode if _rewrite_mode in {"rewrite", "hyde", "multi"} else "rewrite"
+QUERY_REWRITE_COUNT = _bounded_switch("AI_MEMORY_QUERY_REWRITE_COUNT", 3, 2, 5)
+QUERY_REWRITE_TIMEOUT_MS = _bounded_switch(
+    "AI_MEMORY_QUERY_REWRITE_TIMEOUT_MS", 5000, 100, 60000
+)
+BRIEF_COMPRESS = _env_bool("AI_MEMORY_BRIEF_COMPRESS", False)
+BRIEF_COMPRESS_TIMEOUT_MS = _bounded_switch(
+    "AI_MEMORY_BRIEF_COMPRESS_TIMEOUT_MS", 3000, 100, 60000
+)
+BRIEF_COMPRESS_CACHE_TTL = max(0.0, _env_float("AI_MEMORY_BRIEF_COMPRESS_CACHE_TTL", 3600.0))
 DEDUPE_SCAN = _env_bool("AI_MEMORY_DEDUPE_SCAN", True)
 DEDUPE_SCAN_INTERVAL = _bounded_switch("AI_MEMORY_DEDUPE_SCAN_INTERVAL", 86400, 3600, 31622400)
 DEDUPE_AUTO_MERGE = _env_bool("AI_MEMORY_DEDUPE_AUTO_MERGE", False)

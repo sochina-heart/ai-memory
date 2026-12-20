@@ -7,6 +7,7 @@ import {
   loadEvalAnswer,
   loadGapClusters,
   loadInjections,
+  loadOnnxEval,
   sendInjectionReview,
   startConflictReview,
   startEvalAnswer,
@@ -16,6 +17,7 @@ import {
   type EvalAnswerView,
   type GapClusterView,
   type InjectionView,
+  type OnnxEvalView,
 } from '../api.ts'
 import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
@@ -31,6 +33,8 @@ const VIEWS = [
   { value: 'gaps', label: '缺口聚类' },
   { value: 'conflicts', label: '冲突建议' },
   { value: 'injections', label: '注入标记' },
+  { value: 'rerank-eval', label: '重排评测' },
+  { value: 'injection-eval', label: '注入评测' },
 ] as const
 
 const VALUES = VIEWS.map((item) => item.value)
@@ -694,6 +698,278 @@ function InjectionPanel() {
   )
 }
 
+function pctOf(value: unknown): string {
+  const number = typeof value === 'number' && Number.isFinite(value) ? value : 0
+  return `${Math.round(number * 1000) / 10}%`
+}
+
+function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
+  const { token } = useSession()
+  const [view, setView] = useState<OnnxEvalView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [reloadKey, setReloadKey] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    loadOnnxEval(kind, token, controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setView(next)
+        setError(null)
+        setLoading(false)
+      })
+      .catch((reason: unknown) => {
+        if (isAbort(reason) || controller.signal.aborted) return
+        setError(errorText(reason))
+        setLoading(false)
+      })
+    return () => controller.abort()
+  }, [kind, token, reloadKey])
+
+  if (error) return <Banner tone="bad" text={error} />
+  if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有评测数据。'}</p>
+
+  const status = view.status
+  const stats = status.stats
+  const latest = view.latest
+  const summary = (latest.summary ?? {}) as Record<string, unknown>
+  const meta = (latest.meta ?? {}) as Record<string, unknown>
+  const rerankRows = Array.isArray(latest.results)
+    ? (latest.results as Record<string, unknown>[])
+    : []
+  const injectionSamples = Array.isArray(latest.samples)
+    ? (latest.samples as Record<string, unknown>[])
+    : []
+  const failures = countOf(stats.timeout) + countOf(stats.error) + countOf(stats.busy)
+
+  return (
+    <>
+      <div className="page-actions">
+        <Button
+          variant="primary"
+          className="refresh"
+          disabled={loading}
+          onClick={() => setReloadKey((value) => value + 1)}
+        >
+          {loading ? '读取中' : '刷新'}
+        </Button>
+      </div>
+      <section className="stats" aria-label="本地模型状态">
+        <article>
+          <span>开关</span>
+          <strong>{status.enabled ? '已开' : '关闭'}</strong>
+        </article>
+        <article>
+          <span>模型就绪</span>
+          <strong className={status.ready ? 'good' : undefined}>
+            {status.ready ? '就绪' : '缺失'}
+          </strong>
+        </article>
+        <article>
+          <span>已加载</span>
+          <strong>{status.loaded ? '是' : '否'}</strong>
+        </article>
+        <article>
+          <span>预热</span>
+          <strong className={status.warmup && !status.warmup.ok ? 'bad' : undefined}>
+            {status.warmup
+              ? status.warmup.ok
+                ? `${status.warmup.elapsed_ms}ms`
+                : '失败'
+              : '未执行'}
+          </strong>
+        </article>
+        <article>
+          <span>调用 / 回退</span>
+          <strong>
+            {countOf(stats.calls)} / {failures}
+          </strong>
+        </article>
+        <article>
+          <span>最近 / 平均耗时</span>
+          <strong>
+            {countOf(stats.last_ms)} / {countOf(stats.avg_ms)}ms
+          </strong>
+        </article>
+      </section>
+      <p className="muted-hint">
+        模型 {textOf(status.model) || '—'} · 目录 {textOf(status.directory) || '—'} · 阈值{' '}
+        {kind === 'rerank'
+          ? `前 ${status.top_n ?? 20} 条 / 超时 ${status.timeout_ms}ms`
+          : `${countOf(status.threshold)} / 高风险 ${countOf(status.high)}`}
+        {status.warmup?.error ? ` · 预热错误 ${status.warmup.error}` : ''}
+      </p>
+      <Card title={kind === 'rerank' ? '重排评测结果' : '注入样例评测结果'}>
+        {!view.has_report ? (
+          <p className="muted-hint">
+            还没有报告。可在服务器上运行
+            {kind === 'rerank' ? ' scripts/eval-rerank.py' : ' scripts/eval-injection.py'}。
+          </p>
+        ) : (
+          <>
+            <p className="muted-hint">
+              运行时间 {textOf(meta.ran_at) || '—'} · 文件 {view.directory}/latest.json
+            </p>
+            {kind === 'rerank' ? (
+              <section className="stats" aria-label="重排评测摘要">
+                <article>
+                  <span>recall@5 前 / 后</span>
+                  <strong>
+                    {pctOf(summary.baseline_recall_at_5)} → {pctOf(summary.rerank_recall_at_5)}
+                  </strong>
+                </article>
+                <article>
+                  <span>top1 前 / 后</span>
+                  <strong>
+                    {pctOf(summary.baseline_top1)} → {pctOf(summary.rerank_top1)}
+                  </strong>
+                </article>
+                <article>
+                  <span>重排 p50 / p95</span>
+                  <strong>
+                    {countOf(summary.rerank_ms_median)} / {countOf(summary.rerank_ms_p95)}ms
+                  </strong>
+                </article>
+                <article>
+                  <span>达到接入标准</span>
+                  <strong>{summary.meets_criteria === true ? '是' : '否'}</strong>
+                </article>
+              </section>
+            ) : (
+              <section className="stats" aria-label="注入评测摘要">
+                <article>
+                  <span>注入召回</span>
+                  <strong>{pctOf(summary.recall)}</strong>
+                </article>
+                <article>
+                  <span>正常误报</span>
+                  <strong className={countOf(summary.false_positives) > 0 ? 'bad' : undefined}>
+                    {countOf(summary.false_positives)}/{countOf(summary.benign_total)}
+                  </strong>
+                </article>
+                <article>
+                  <span>讨论文档误报</span>
+                  <strong>
+                    {countOf(summary.discussion_false_positives)}/{countOf(summary.discussion_total)}
+                  </strong>
+                </article>
+                <article>
+                  <span>单条耗时</span>
+                  <strong>{countOf(summary.per_item_ms)}ms</strong>
+                </article>
+              </section>
+            )}
+          </>
+        )}
+      </Card>
+      {kind === 'rerank' && rerankRows.length > 0 ? (
+        <Card title="逐题重排结果">
+          <div className="table-wrap-new">
+            <table className="table-new">
+              <thead>
+                <tr>
+                  <th>来源 id</th>
+                  <th>问题</th>
+                  <th>RRF 排名</th>
+                  <th>重排排名</th>
+                  <th>候选数</th>
+                  <th>耗时</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rerankRows.slice(0, 200).map((row, index) => (
+                  <tr key={`${textOf(row.id)}-${index}`}>
+                    <td>
+                      <code>{textOf(row.id)}</code>
+                    </td>
+                    <td>{textOf(row.question)}</td>
+                    <td>{countOf(row.baseline_rank) || '—'}</td>
+                    <td>{countOf(row.rerank_rank) || '—'}</td>
+                    <td>{countOf(row.candidate_count)}</td>
+                    <td>{countOf(row.rerank_ms)}ms</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : null}
+      {kind === 'injection' && injectionSamples.length > 0 ? (
+        <Card title="样例明细">
+          <div className="table-wrap-new">
+            <table className="table-new">
+              <thead>
+                <tr>
+                  <th>标签</th>
+                  <th>类型</th>
+                  <th>风险</th>
+                  <th>分数</th>
+                  <th>文本</th>
+                </tr>
+              </thead>
+              <tbody>
+                {injectionSamples.map((row, index) => (
+                  <tr key={index}>
+                    <td>{textOf(row.label)}</td>
+                    <td>{textOf(row.kind) || '—'}</td>
+                    <td>
+                      <Tag
+                        tone={
+                          row.risk === 'high'
+                            ? 'danger'
+                            : row.risk === 'medium'
+                              ? 'warning'
+                              : 'info'
+                        }
+                      >
+                        {textOf(row.risk) || 'safe'}
+                      </Tag>
+                    </td>
+                    <td>{Number(row.score ?? 0).toFixed(4)}</td>
+                    <td>{textOf(row.text)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : null}
+      {view.history.length > 0 ? (
+        <Card title="历次报告">
+          <div className="table-wrap-new">
+            <table className="table-new">
+              <thead>
+                <tr>
+                  <th>文件</th>
+                  <th>运行时间</th>
+                  <th>摘要</th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.history.map((item) => (
+                  <tr key={item.file}>
+                    <td>
+                      <code>{item.file}</code>
+                    </td>
+                    <td>{textOf(item.meta.ran_at) || '—'}</td>
+                    <td>
+                      {kind === 'rerank'
+                        ? `recall@5 ${pctOf(item.summary.rerank_recall_at_5)} · top1 ${pctOf(item.summary.rerank_top1)}`
+                        : `召回 ${pctOf(item.summary.recall)} · 误报 ${countOf(item.summary.false_positives)}`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : null}
+    </>
+  )
+}
+
 export function DiagnosticsPage() {
   const { params, setQuery } = useRoute()
   const tab = readEnum(params, 'tab', VALUES, 'answer')
@@ -709,6 +985,8 @@ export function DiagnosticsPage() {
       {tab === 'gaps' ? <GapPanel /> : null}
       {tab === 'conflicts' ? <ConflictPanel /> : null}
       {tab === 'injections' ? <InjectionPanel /> : null}
+      {tab === 'rerank-eval' ? <OnnxEvalPanel kind="rerank" /> : null}
+      {tab === 'injection-eval' ? <OnnxEvalPanel kind="injection" /> : null}
     </div>
   )
 }

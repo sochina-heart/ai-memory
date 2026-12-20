@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
@@ -126,13 +126,65 @@ class BoundedRunner:
     the caller can fall back to its deterministic product behaviour.
     """
 
-    def __init__(self, label: str) -> None:
+    def __init__(self, label: str, *, metric_kind: str | None = None) -> None:
         self._label = label
+        self._metric_kind = metric_kind
         self._busy = threading.Lock()
+        self._stats_lock = threading.Lock()
+        self._stats = {
+            "calls": 0,
+            "ok": 0,
+            "busy": 0,
+            "timeout": 0,
+            "error": 0,
+            "total_ms": 0.0,
+            "last_ms": 0.0,
+            "max_ms": 0.0,
+        }
 
-    def run(self, work: Callable[[], T], *, timeout_ms: int) -> T | None:
+    def _record_stats(self, outcome: str, elapsed_ms: float) -> None:
+        with self._stats_lock:
+            self._stats["calls"] += 1
+            self._stats[outcome] += 1
+            self._stats["total_ms"] += elapsed_ms
+            self._stats["last_ms"] = elapsed_ms
+            self._stats["max_ms"] = max(float(self._stats["max_ms"]), elapsed_ms)
+
+    def stats(self) -> dict[str, Any]:
+        with self._stats_lock:
+            snapshot = dict(self._stats)
+        calls = int(snapshot["calls"])
+        snapshot["avg_ms"] = round(float(snapshot["total_ms"]) / calls, 2) if calls else 0.0
+        snapshot["total_ms"] = round(float(snapshot["total_ms"]), 2)
+        snapshot["last_ms"] = round(float(snapshot["last_ms"]), 2)
+        snapshot["max_ms"] = round(float(snapshot["max_ms"]), 2)
+        return snapshot
+
+    def _record_metric(
+        self, outcome: str, elapsed_ms: float, tags: Mapping[str, str] | None
+    ) -> None:
+        if not self._metric_kind:
+            return
+        try:
+            from app import metrics
+
+            metrics.record_onnx(
+                self._metric_kind, outcome, elapsed_ms, tags=tags
+            )
+        except Exception:
+            logger.debug("onnx metric record failed", exc_info=True)
+
+    def run(
+        self,
+        work: Callable[[], T],
+        *,
+        timeout_ms: int,
+        tags: Mapping[str, str] | None = None,
+    ) -> T | None:
         if not self._busy.acquire(blocking=False):
             logger.warning("%s skipped: previous run still busy", self._label)
+            self._record_stats("busy", 0.0)
+            self._record_metric("busy", 0.0, tags)
             return None
         result: dict[str, Any] = {}
 
@@ -153,10 +205,16 @@ class BoundedRunner:
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         if thread.is_alive():
             logger.warning("%s timed out after %.1f ms", self._label, elapsed_ms)
+            self._record_stats("timeout", elapsed_ms)
+            self._record_metric("timeout", elapsed_ms, tags)
             return None
         if "error" in result:
             logger.warning("%s failed: %s", self._label, type(result["error"]).__name__)
+            self._record_stats("error", elapsed_ms)
+            self._record_metric("error", elapsed_ms, tags)
             return None
+        self._record_stats("ok", elapsed_ms)
+        self._record_metric("ok", elapsed_ms, tags)
         return result.get("value")
 
 
@@ -186,6 +244,16 @@ class LazyService[T]:
             service = self._loader(*key)
             self._cached = (key, service)
             return service
+
+    def peek(self) -> T | None:
+        """Cached service for the current settings, never loads weights."""
+        key = self._key_fn()
+        if key is None:
+            return None
+        with self._lock:
+            if self._cached is not None and self._cached[0] == key:
+                return self._cached[1]
+        return None
 
     def reset(self) -> None:
         with self._lock:

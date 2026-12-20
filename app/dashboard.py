@@ -18,7 +18,15 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from app import api_params, backup_history, dictionaries, policy, schedule_plan, secret_store
+from app import (
+    api_params,
+    backup_history,
+    dictionaries,
+    onnx_eval,
+    policy,
+    schedule_plan,
+    secret_store,
+)
 from app.activity import ActivityLog
 from app.ai_memory_background import (
     apply_live_config,
@@ -304,6 +312,8 @@ def methods_for(path: str) -> str | None:
         "/dashboard/search-gaps",
         "/dashboard/activity/trend",
         "/dashboard/injections",
+        "/dashboard/rerank-eval",
+        "/dashboard/injection-eval",
     }:
         return _GET
     if path == "/dashboard/review-queue":
@@ -515,6 +525,10 @@ def handle(
         return _conflict_review_decide(body or {})
     if path == "/dashboard/injections":
         return _injections(query)
+    if path == "/dashboard/rerank-eval":
+        return 200, onnx_eval.snapshot("rerank")
+    if path == "/dashboard/injection-eval":
+        return 200, onnx_eval.snapshot("injection")
     if path == "/dashboard/injections/review":
         return _injection_review(body or {})
     if path == "/dashboard/graph":

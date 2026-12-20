@@ -9,7 +9,10 @@ original RRF order; search never fails because reranking failed.
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -87,8 +90,20 @@ class RerankService:
 
     def __init__(self, model: RerankModel) -> None:
         self._model = model
-        self._runner = onnx_support.BoundedRunner("local rerank")
+        self._runner = onnx_support.BoundedRunner("local rerank", metric_kind="rerank")
         self.name = model.name
+
+    def stats(self) -> dict[str, Any]:
+        return self._runner.stats()
+
+    def warmup(self, timeout_ms: int) -> bool:
+        return (
+            self._runner.run(
+                lambda: self._model.score_pairs("warmup", ["warmup"]),
+                timeout_ms=timeout_ms,
+            )
+            is not None
+        )
 
     def rerank(
         self,
@@ -165,8 +180,86 @@ def get_service() -> RerankService | None:
     return _SERVICE.get()
 
 
+_WARMUP_LOCK = threading.Lock()
+_WARMUP: dict[tuple[str, int, int], dict[str, Any]] = {}
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _record_warmup(key: tuple[str, int, int], ok: bool, elapsed_ms: float, error: str = "") -> None:
+    with _WARMUP_LOCK:
+        _WARMUP[key] = {
+            "ok": ok,
+            "elapsed_ms": round(elapsed_ms, 1),
+            "at": _now(),
+            "error": error,
+        }
+
+
+def warmup() -> dict[str, Any]:
+    """Load the model and run one tiny pair so the first search pays no setup."""
+    key = _service_key()
+    if key is None:
+        return status()
+    started = time.perf_counter()
+    service = get_service()
+    if service is None:
+        _record_warmup(key, False, (time.perf_counter() - started) * 1000.0, "model_unavailable")
+        logger.warning("local rerank warmup skipped: model unavailable")
+        return status()
+    timeout = int(getattr(rt, "ONNX_RERANK_TIMEOUT_MS", 1500))
+    ok = service.warmup(max(50, timeout))
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    _record_warmup(key, ok, elapsed_ms, "" if ok else "warmup_failed")
+    if ok:
+        logger.info("local rerank warmup ready elapsed_ms=%.1f", elapsed_ms)
+    else:
+        logger.warning("local rerank warmup failed elapsed_ms=%.1f", elapsed_ms)
+    return status()
+
+
+def status() -> dict[str, Any]:
+    """Live configuration, model readiness, warmup and bounded-runner counters."""
+    enabled = bool(getattr(rt, "ONNX_RERANK", False))
+    directory = str(getattr(rt, "ONNX_RERANK_DIR", "") or "").strip()
+    ready = model_ready(directory) if directory else False
+    service = _SERVICE.peek()
+    key = _service_key()
+    with _WARMUP_LOCK:
+        warm = dict(_WARMUP[key]) if key is not None and key in _WARMUP else None
+    return {
+        "enabled": enabled,
+        "directory": directory,
+        "ready": ready,
+        "loaded": service is not None,
+        "model": service.name if service is not None else "",
+        "top_n": int(getattr(rt, "ONNX_RERANK_TOP_N", 20)),
+        "timeout_ms": int(getattr(rt, "ONNX_RERANK_TIMEOUT_MS", 1500)),
+        "max_length": int(getattr(rt, "ONNX_RERANK_MAX_LENGTH", 512)),
+        "threads": int(getattr(rt, "ONNX_RERANK_THREADS", 4)),
+        "warmup": warm,
+        "stats": service.stats()
+        if service is not None
+        else {
+            "calls": 0,
+            "ok": 0,
+            "busy": 0,
+            "timeout": 0,
+            "error": 0,
+            "total_ms": 0.0,
+            "last_ms": 0.0,
+            "max_ms": 0.0,
+            "avg_ms": 0.0,
+        },
+    }
+
+
 def reset_service() -> None:
     _SERVICE.reset()
+    with _WARMUP_LOCK:
+        _WARMUP.clear()
 
 
 def rerank_items(

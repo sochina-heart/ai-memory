@@ -398,7 +398,20 @@ def main() -> None:
         rt.logger.info("alert webhook -> %s", alert_target)
     # Warm BM25 / embed after background workers start; never block listen.
     threading.Thread(target=bg._warmup_retrieval, name="ai-memory-warmup", daemon=True).start()
+    threading.Thread(
+        target=_warmup_onnx_models, name="ai-memory-warmup-onnx", daemon=True
+    ).start()
     _serve(host, port, use_tls=use_tls, tls_cert=tls_cert, tls_key=tls_key)
+
+
+def _warmup_onnx_models() -> None:
+    """Load enabled rerank/injection models once; missing weights stay soft."""
+    try:
+        from app import onnx_status
+
+        onnx_status.warmup_all()
+    except Exception:
+        rt.logger.warning("onnx warmup task failed", exc_info=True)
 
 
 def _start_secret_rotation() -> None:

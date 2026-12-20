@@ -17,7 +17,15 @@ from typing import Any
 from app import activity as activity_lib
 from app import ai_memory_runtime as rt
 from app import ai_memory_write as write
-from app import backup_history, embed_lane, http_limits, policy, schedule_plan, schedule_state
+from app import (
+    backup_history,
+    embed_lane,
+    http_limits,
+    onnx_status,
+    policy,
+    schedule_plan,
+    schedule_state,
+)
 from app import consolidate as consolidate_lib
 from app import distill_queue as distill_queue_lib
 from app import embed_cache as embed_cache_lib
@@ -4399,6 +4407,7 @@ def memory_health() -> dict[str, Any]:
             and rt.VECTOR_STORE == "qdrant"
             and rt.QDRANT_CLIENT is not None,
             "rrf_k": rt.HYBRID_RRF_K,
+            "onnx": onnx_status.health_payload(),
             "dedupe_enabled": rt.DEDUPE_ENABLED,
             "auth_required": bool(rt.ACCESS_TOKEN),
             "daily_summary": rt.DAILY_SUMMARY,
@@ -4871,6 +4880,28 @@ _RUNTIME_HOT = frozenset(
         "AI_MEMORY_BRIEF_CACHE_MAX",
         "AI_MEMORY_BRIEF_HALF_LIFE_DAYS",
         "AI_MEMORY_ACCESS_HALF_LIFE_DAYS",
+        # Local ONNX rerank and injection marking: read per request.
+        "AI_MEMORY_ONNX_RERANK",
+        "AI_MEMORY_ONNX_RERANK_DIR",
+        "AI_MEMORY_ONNX_RERANK_TOP_N",
+        "AI_MEMORY_ONNX_RERANK_TIMEOUT_MS",
+        "AI_MEMORY_ONNX_RERANK_MAX_LENGTH",
+        "AI_MEMORY_ONNX_RERANK_THREADS",
+        "AI_MEMORY_INJECTION_WRITE",
+        "AI_MEMORY_INJECTION_SEARCH",
+        "AI_MEMORY_INJECTION_DIR",
+        "AI_MEMORY_INJECTION_THRESHOLD",
+        "AI_MEMORY_INJECTION_HIGH",
+        "AI_MEMORY_INJECTION_TIMEOUT_MS",
+        "AI_MEMORY_INJECTION_MAX_LENGTH",
+        "AI_MEMORY_INJECTION_THREADS",
+        "AI_MEMORY_QUERY_REWRITE",
+        "AI_MEMORY_QUERY_REWRITE_MODE",
+        "AI_MEMORY_QUERY_REWRITE_COUNT",
+        "AI_MEMORY_QUERY_REWRITE_TIMEOUT_MS",
+        "AI_MEMORY_BRIEF_COMPRESS",
+        "AI_MEMORY_BRIEF_COMPRESS_TIMEOUT_MS",
+        "AI_MEMORY_BRIEF_COMPRESS_CACHE_TTL",
     }
 )
 _LIVE_ENV_KEYS = {
@@ -5057,6 +5088,16 @@ def apply_live_config(kind: str) -> tuple[bool, str | None]:
         cold_changed = any(
             before.get(key, "") != after.get(key, "") for key in keys if key not in _RUNTIME_HOT
         )
+        if rt.ONNX_RERANK or rt.INJECTION_WRITE or rt.INJECTION_SEARCH:
+            import threading
+
+            from app import onnx_status
+
+            threading.Thread(
+                target=onnx_status.warmup_all,
+                name="ai-memory-warmup-onnx",
+                daemon=True,
+            ).start()
         return (not cold_changed), None
     after = {key: os.getenv(key, "") for key in keys}
     if after == before:

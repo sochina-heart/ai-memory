@@ -75,7 +75,9 @@ sha256sum -c MANIFEST.sha256
   --model-dir <app-dir>/models/prompt-injection-guard-small
 ```
 
-重排报告落 `data/rerank/`，注入样例报告落 `data/injection/`；调整哪个目录或阈值改对应的 `AI_MEMORY_*` 环境变量。注入检测记录在 `data/ai-memory.sqlite` 的 `injection_mark` 表，可通过 `GET /dashboard/injections` 按 memory id、阶段和风险等级查看。详细行为见 [usage.md](../guides/usage.md)。
+重排报告落 `data/rerank/`，注入样例报告落 `data/injection/`；调整哪个目录或阈值在页面「系统设置 → 应用配置 → 运行时开关」的「本地模型」分组，保存后热生效；`AI_MEMORY_*` 环境变量仍可作启动兜底。注入检测记录在 `data/ai-memory.sqlite` 的 `injection_mark` 表，可通过 `GET /dashboard/injections` 按 memory id、阶段和风险等级查看。启动或配置热生效后会后台预热已开启模型；`memory_health.onnx` 给出开关、目录、就绪/加载/预热、调用与回退统计，`/metrics` 的 `ai_memory_onnx_requests_total`、`ai_memory_onnx_duration_seconds_*`、`ai_memory_injection_flagged_total` 给出运行指标。仪表盘「智能诊断 → 重排评测 / 注入评测」读取 `GET /dashboard/rerank-eval`、`GET /dashboard/injection-eval` 展示最新与历次报告。
+
+查询改写离线评测与消融（默认关闭）用 `scripts/eval-rewrite.py`，报告落 `data/rewrite/`；启用开关和策略也在「运行时开关」的「查询改写」分组。`memory_brief` 压缩在同一个配置页的「简报压缩」分组，默认关闭。详细行为见 [usage.md](../guides/usage.md)。
 
 ## 缓存、队列和图
 

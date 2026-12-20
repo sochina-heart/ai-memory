@@ -43,6 +43,9 @@ _duration_count = 0
 _results = {name: 0 for name in _RESULTS}
 _backup_failures = 0
 _abstain_window: deque[int] = deque(maxlen=_WINDOW)
+_onnx_requests: dict[tuple[str, str, tuple[tuple[str, str], ...]], int] = {}
+_onnx_duration: dict[tuple[str, tuple[tuple[str, str], ...]], list[float]] = {}
+_onnx_flagged: dict[tuple[str, str], int] = {}
 
 _alerter: _Alerter | None = None
 
@@ -343,6 +346,38 @@ def record_backup_failure() -> None:
         alerter.submit("backup_failure", severity="critical", value=1)
 
 
+def record_onnx(
+    kind: str,
+    outcome: str,
+    elapsed_ms: float,
+    *,
+    tags: Mapping[str, str] | None = None,
+) -> None:
+    """Count one local ONNX call and its latency; labels stay bounded."""
+    clean_tags = tuple(
+        sorted(
+            (str(key)[:32], str(value)[:32])
+            for key, value in (tags or {}).items()
+            if str(value)
+        )
+    )
+    seconds = max(0.0, float(elapsed_ms)) / 1000.0
+    with _lock:
+        request_key = (str(kind)[:32], str(outcome)[:32], clean_tags)
+        _onnx_requests[request_key] = _onnx_requests.get(request_key, 0) + 1
+        duration_key = (str(kind)[:32], clean_tags)
+        bucket = _onnx_duration.setdefault(duration_key, [0.0, 0.0])
+        bucket[0] += seconds
+        bucket[1] += 1
+
+
+def record_onnx_flagged(stage: str, risk: str) -> None:
+    """Count an injected-risk mark by stage and risk level."""
+    key = (str(stage)[:32], str(risk)[:32])
+    with _lock:
+        _onnx_flagged[key] = _onnx_flagged.get(key, 0) + 1
+
+
 def collect_gauges() -> dict[str, float]:
     """Queue depths and breaker flags. A missing number is omitted, not zero."""
     gauges: dict[str, float] = {}
@@ -390,6 +425,16 @@ def _line(name: str, value: float, labels: str = "") -> str:
     return f"{name}{labels} {rendered}\n"
 
 
+def _labels(pairs: list[tuple[str, str]]) -> str:
+    if not pairs:
+        return ""
+    rendered = ",".join(
+        f'{key}="{value.replace("\\", "\\\\").replace(chr(34), "\\" + chr(34))}"'
+        for key, value in pairs
+    )
+    return "{" + rendered + "}"
+
+
 def render() -> str:
     """Prometheus text exposition, version 0.0.4."""
     gauges = collect_gauges()
@@ -399,6 +444,9 @@ def render() -> str:
         duration_count = _duration_count
         results = dict(_results)
         backup_failures = _backup_failures
+        onnx_requests = dict(_onnx_requests)
+        onnx_duration = {key: list(value) for key, value in _onnx_duration.items()}
+        onnx_flagged = dict(_onnx_flagged)
     lines = [
         "# HELP ai_memory_search_duration_seconds memory_search latency.",
         "# TYPE ai_memory_search_duration_seconds histogram",
@@ -452,4 +500,38 @@ def render() -> str:
             '{graph="projection"}',
         ).rstrip("\n")
     )
+    lines.append("# HELP ai_memory_onnx_requests_total Local ONNX calls by kind and outcome.")
+    lines.append("# TYPE ai_memory_onnx_requests_total counter")
+    for (kind, outcome, tags), count in sorted(onnx_requests.items()):
+        lines.append(
+            _line(
+                "ai_memory_onnx_requests_total",
+                count,
+                _labels([("kind", kind), ("outcome", outcome), *tags]),
+            ).rstrip("\n")
+        )
+    lines.append("# HELP ai_memory_onnx_duration_seconds Local ONNX call latency.")
+    lines.append("# TYPE ai_memory_onnx_duration_seconds summary")
+    for (kind, tags), (seconds_sum, seconds_count) in sorted(onnx_duration.items()):
+        labels = _labels([("kind", kind), *tags])
+        lines.append(
+            _line(
+                "ai_memory_onnx_duration_seconds_sum", seconds_sum, labels
+            ).rstrip("\n")
+        )
+        lines.append(
+            _line(
+                "ai_memory_onnx_duration_seconds_count", seconds_count, labels
+            ).rstrip("\n")
+        )
+    lines.append("# HELP ai_memory_injection_flagged_total Injection marks by stage and risk.")
+    lines.append("# TYPE ai_memory_injection_flagged_total counter")
+    for (stage, risk), count in sorted(onnx_flagged.items()):
+        lines.append(
+            _line(
+                "ai_memory_injection_flagged_total",
+                count,
+                _labels([("stage", stage), ("risk", risk)]),
+            ).rstrip("\n")
+        )
     return "\n".join(lines) + "\n"

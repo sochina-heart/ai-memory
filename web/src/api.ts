@@ -1339,3 +1339,65 @@ export function sendInjectionReview(
     }),
   )
 }
+
+export type OnnxModelStats = {
+  calls: number
+  ok: number
+  busy: number
+  timeout: number
+  error: number
+  total_ms: number
+  last_ms: number
+  max_ms: number
+  avg_ms: number
+}
+
+export type OnnxWarmup = {
+  ok: boolean
+  elapsed_ms: number
+  at: string
+  error: string
+} | null
+
+export type OnnxModelStatus = {
+  enabled: boolean
+  enabled_write?: boolean
+  enabled_search?: boolean
+  directory: string
+  ready: boolean
+  loaded: boolean
+  model: string
+  top_n?: number
+  timeout_ms: number
+  max_length: number
+  threads: number
+  threshold?: number
+  high?: number
+  warmup: OnnxWarmup
+  stats: OnnxModelStats
+}
+
+export type OnnxEvalHistoryItem = {
+  file: string
+  meta: Record<string, unknown>
+  summary: Record<string, unknown>
+}
+
+export type OnnxEvalView = {
+  ok: boolean
+  kind: 'rerank' | 'injection'
+  status: OnnxModelStatus
+  directory: string
+  has_report: boolean
+  latest: Record<string, unknown>
+  history: OnnxEvalHistoryItem[]
+}
+
+export function loadOnnxEval(
+  kind: 'rerank' | 'injection',
+  token: string,
+  signal?: AbortSignal,
+): Promise<OnnxEvalView> {
+  const path = kind === 'rerank' ? '/dashboard/rerank-eval' : '/dashboard/injection-eval'
+  return expectOk(send(path, { token, signal, timeoutMs: 20_000 }))
+}
