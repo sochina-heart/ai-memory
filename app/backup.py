@@ -809,7 +809,7 @@ def _load_json(path: Path | None) -> dict[str, Any]:
         return {}
     try:
         loaded = json.loads(path.read_text())
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return {}
     return loaded if isinstance(loaded, dict) else {}
 
@@ -1351,7 +1351,7 @@ def last_success(path: Path) -> datetime | None:
     """When the last backup finished, remote upload included."""
     try:
         document = json.loads(path.read_text())
-    except OSError, ValueError:
+    except (OSError, ValueError):
         return None
     raw = document.get("last_ok") if isinstance(document, dict) else None
     if not isinstance(raw, str) or not raw.strip():

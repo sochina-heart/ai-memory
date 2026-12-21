@@ -152,7 +152,7 @@ def test_open_embed_cache_falls_back_to_memory(monkeypatch: pytest.MonkeyPatch) 
 
     class Broken:
         @staticmethod
-        def from_url(url: str, **kwargs: Any) -> Broken:
+        def from_url(url: str, **kwargs: Any) -> "Broken":
             del url, kwargs
             raise RuntimeError("redis down")
 
@@ -168,7 +168,7 @@ def test_open_embed_cache_uses_redis_when_ping_succeeds(monkeypatch: pytest.Monk
 
     class FakeRedis:
         @staticmethod
-        def from_url(url: str, **kwargs: Any) -> FakeRedis:
+        def from_url(url: str, **kwargs: Any) -> "FakeRedis":
             recorded["url"] = url
             recorded.update(kwargs)
             return FakeRedis()
@@ -197,7 +197,7 @@ def test_configure_embed_cache_installs_redis(monkeypatch: pytest.MonkeyPatch) -
 
     class FakeRedis:
         @staticmethod
-        def from_url(url: str, **kwargs: Any) -> FakeRedis:
+        def from_url(url: str, **kwargs: Any) -> "FakeRedis":
             recorded["url"] = url
             recorded.update(kwargs)
             return FakeRedis()
@@ -229,7 +229,7 @@ def test_open_embed_cache_garnet_requires_a_password(monkeypatch: pytest.MonkeyP
 
     class FakeRedis:
         @staticmethod
-        def from_url(url: str, **kwargs: Any) -> FakeRedis:
+        def from_url(url: str, **kwargs: Any) -> "FakeRedis":
             del kwargs
             calls.append(url)
             return FakeRedis()
@@ -254,7 +254,7 @@ def test_open_embed_cache_garnet_falls_back_when_ping_fails(
 ) -> None:
     class Broken:
         @staticmethod
-        def from_url(url: str, **kwargs: Any) -> Broken:
+        def from_url(url: str, **kwargs: Any) -> "Broken":
             del url, kwargs
             raise RuntimeError("garnet down")
 
@@ -275,7 +275,7 @@ def test_open_embed_cache_uses_garnet_when_the_url_has_a_password(
 
     class FakeRedis:
         @staticmethod
-        def from_url(url: str, **kwargs: Any) -> FakeRedis:
+        def from_url(url: str, **kwargs: Any) -> "FakeRedis":
             recorded["url"] = url
             recorded.update(kwargs)
             return FakeRedis()
@@ -306,7 +306,7 @@ def test_configure_embed_cache_installs_garnet(monkeypatch: pytest.MonkeyPatch) 
 
     class FakeRedis:
         @staticmethod
-        def from_url(url: str, **kwargs: Any) -> FakeRedis:
+        def from_url(url: str, **kwargs: Any) -> "FakeRedis":
             recorded["url"] = url
             recorded.update(kwargs)
             return FakeRedis()

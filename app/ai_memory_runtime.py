@@ -1224,7 +1224,7 @@ def _confidence_fields(payload: Mapping[str, Any]) -> dict[str, Any]:
     else:
         try:
             confidence = float(raw)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             confidence = None
     fields: dict[str, Any] = {"confidence": confidence}
     episode = payload.get("episode_id")
@@ -1451,7 +1451,7 @@ def _bounded_int(value: Any, *, default: int, minimum: int, maximum: int) -> int
         return default
     try:
         number = int(value)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
     return max(minimum, min(number, maximum))
 
@@ -1726,7 +1726,7 @@ def _embed_query(text: str) -> list[float] | None:
     if not isinstance(vector, list):
         try:
             vector = [float(value) for value in vector]
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
     if not vector:
         return None
@@ -1950,7 +1950,7 @@ def _reinforce(items: Sequence[dict[str, Any]]) -> None:
             continue
         try:
             count = int(item.get("access_count") or 0) + 1
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             count = 1
         text = str(item.get("memory") or "")
         user_id = str(item.get("_user_id") or item.get("user_id") or "")

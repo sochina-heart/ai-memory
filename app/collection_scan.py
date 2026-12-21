@@ -163,7 +163,7 @@ def budgeted_pass(
 def _count(value: Any) -> int:
     try:
         number = int(value or 0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0
     return number if number > 0 else 0
 

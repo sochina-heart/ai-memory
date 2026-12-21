@@ -71,7 +71,7 @@ _DRAFT_LOCK = threading.Lock()
 def _read_drafts() -> dict[str, Any]:
     try:
         body = json.loads(_drafts_path().read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return {}
     if isinstance(body, dict) and isinstance(body.get("drafts"), dict):
         return body
@@ -122,7 +122,7 @@ def _parse(stamp: str) -> datetime | None:
 def _read_state_unlocked() -> dict[str, str]:
     try:
         body = json.loads(_state_path().read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return {"last_finished": ""}
     if not isinstance(body, dict):
         return {"last_finished": ""}

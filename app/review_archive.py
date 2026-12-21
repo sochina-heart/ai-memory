@@ -136,7 +136,7 @@ def listing(
             ).fetchall()
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("review archive list failed", exc_info=True)
         return audit_log.empty_listing(size)
     return {
@@ -218,7 +218,7 @@ def forget(path: Path, archive_id: int) -> bool:
             )
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("review archive delete failed", exc_info=True)
         return False
     return cursor.rowcount == 1

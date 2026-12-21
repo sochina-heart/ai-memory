@@ -90,7 +90,7 @@ def candidate_pairs(
             keep, relation = _suggest(left, left_side, right, right_side)
             try:
                 cosine = float(match.get("cosine"))
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 continue
             pairs.append(
                 {
@@ -683,7 +683,7 @@ def _scan_cap(limit: int | None) -> int:
         return _HARD_CAP
     try:
         value = int(limit)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return _HARD_CAP
     if value <= 0:
         return _HARD_CAP

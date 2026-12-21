@@ -100,7 +100,7 @@ def text_of(payload: Mapping[str, Any]) -> str:
 def _value(payload: Mapping[str, Any], key: str) -> float:
     try:
         return float(payload.get(key) or 0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0.0
 
 

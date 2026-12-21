@@ -139,6 +139,8 @@ uv run pytest
 
 集成测试默认跳过，打专用集合时设 `AI_MEMORY_INTEGRATION=1`。检索评测分两套：`tests/eval_set.py` 固定小语料做 CI 回归；`scripts/eval-recall.py` 跑现网自造题标尺，**题面由记忆正文反向生成，数字偏高，只用于前后对比，不是对外质量分**。记录见 [docs/testing/eval-history.md](docs/testing/eval-history.md)。
 
+代码只允许 Python 3 通用写法：异常捕获写 `except (A, B):`，不用 3.14 专属的无括号形式（PEP 758）。`[tool.ruff] target-version` 固定 `py313`，否则 `ruff format` 会把括号剥回去；hook 由 3.13 解释器执行，无括号写法会直接 SyntaxError。
+
 ## 边界与取舍
 
 - 没有多租户 / owner 隔离：一把 token，scope 为 global、project，以及项目可绑定的共享组（group）。

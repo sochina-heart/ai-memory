@@ -91,7 +91,7 @@ class OnnxCausalLLM:
             raise RuntimeError(f"local ONNX LLM model missing in {directory}")
         try:
             config = json.loads((directory / _CONFIG_FILE).read_text(encoding="utf-8"))
-        except OSError, json.JSONDecodeError:
+        except (OSError, json.JSONDecodeError):
             config = {}
         if not isinstance(config, dict):
             config = {}
@@ -99,7 +99,7 @@ class OnnxCausalLLM:
             tokenizer_config = json.loads(
                 (directory / _TOKENIZER_CONFIG).read_text(encoding="utf-8")
             )
-        except OSError, json.JSONDecodeError:
+        except (OSError, json.JSONDecodeError):
             tokenizer_config = {}
         if not isinstance(tokenizer_config, dict):
             tokenizer_config = {}

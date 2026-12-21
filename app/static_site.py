@@ -50,7 +50,7 @@ class StaticSite:
             return None
         try:
             candidate = (self.dist / rel).resolve()
-        except OSError, RuntimeError:
+        except (OSError, RuntimeError):
             return None
         if candidate != self.dist and self.dist not in candidate.parents:
             return None

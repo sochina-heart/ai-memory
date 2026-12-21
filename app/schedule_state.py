@@ -135,7 +135,7 @@ def _write_log(
             with os.fdopen(handle, "w", encoding="utf-8") as stream:
                 json.dump(body, stream, ensure_ascii=False, sort_keys=True, indent=2)
                 stream.write("\n")
-        except OSError, TypeError, ValueError:
+        except (OSError, TypeError, ValueError):
             try:
                 target.unlink()
             except OSError:
@@ -148,7 +148,7 @@ def _write_log(
 def _read_log(path: Path) -> dict[str, Any] | None:
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return None
     return body if isinstance(body, dict) else None
 

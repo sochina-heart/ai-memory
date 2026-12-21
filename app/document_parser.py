@@ -354,7 +354,7 @@ def iter_markdown(
             try:
                 real = path.resolve()
                 real.relative_to(base)
-            except OSError, ValueError:
+            except (OSError, ValueError):
                 skipped.append((relative, "路径越界"))
                 continue
             if not real.is_file():
@@ -384,7 +384,7 @@ def list_markdown(
     for entry in entries:
         try:
             text = entry.path.read_text(encoding="utf-8")
-        except OSError, UnicodeError:
+        except (OSError, UnicodeError):
             skipped.append((entry.relative, "无法读取"))
             continue
         files.append((entry.relative, text))

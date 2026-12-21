@@ -34,7 +34,7 @@ def _usage_tokens(usage: Any) -> tuple[int, int, int]:
     def number(value: Any) -> int:
         try:
             return max(0, int(value or 0))
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return 0
 
     prompt_n = number(prompt)

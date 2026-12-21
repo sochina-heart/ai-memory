@@ -86,7 +86,7 @@ def run_statements(statements: list[dict[str, Any]]) -> dict[str, Any]:
                 json=payload,
                 auth=(user, password),
             )
-    except httpx.TransportError, httpx.TimeoutException:
+    except (httpx.TransportError, httpx.TimeoutException):
         if graph_circuit.http.fail():
             logger.warning("graphiti http circuit open for 30s")
         return {

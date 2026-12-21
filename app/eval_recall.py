@@ -106,7 +106,7 @@ def _read_unlocked() -> dict[str, str]:
     path = _state_path()
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return _blank_state()
     if not isinstance(body, dict):
         return _blank_state()
@@ -140,7 +140,7 @@ def _due(state: dict[str, str]) -> bool:
 def _load(path: Path) -> dict[str, Any] | None:
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return None
     return body if isinstance(body, dict) else None
 
@@ -220,7 +220,7 @@ def _score_text(report: dict[str, Any]) -> str:
     misses = report.get("misses")
     try:
         return f"recall@5 {float(recall):.3f} · top1 {float(top1):.3f} · 未命中 {int(misses)}"
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return "测评完成"
 
 

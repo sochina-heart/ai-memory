@@ -143,13 +143,13 @@ class RedisEmbedCache(EmbedCache):
             return None
         try:
             parsed = json.loads(raw)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
         if not isinstance(parsed, list) or not parsed:
             return None
         try:
             return [float(value) for value in parsed]
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
 
     def put(self, key: str, vector: list[float]) -> None:

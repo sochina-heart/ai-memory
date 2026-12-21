@@ -1489,7 +1489,7 @@ def _schedules_logs(query: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         return 400, {"ok": False, "error": "未知任务"}
     try:
         limit = int(query.get("limit") or 50)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         limit = 50
     limit = max(1, min(200, limit))
     job = _SCHEDULE_BY_KEY[key]
@@ -1510,7 +1510,7 @@ def _schedules_log(query: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     raw = query.get("id")
     try:
         log_id = int(raw)  # type: ignore[arg-type]
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 400, {"ok": False, "error": "id 必须是编号"}
     record = schedule_state.log(key, log_id)
     if record is None:
@@ -1993,7 +1993,7 @@ def _activity_trend(query: Mapping[str, str], journal: ActivityLog) -> tuple[int
         try:
             payload = ActivityAnalytics(journal.directory).trend(days, end=end, tool=tool)
             return 200, {"ok": True, **payload}
-        except ActivityAnalyticsUnavailable, ValueError:
+        except (ActivityAnalyticsUnavailable, ValueError):
             logger.debug("duckdb trend unavailable, falling back to jsonl", exc_info=True)
     payload = _activity_trend_jsonl(journal, days, end, tool)
     return 200, {"ok": True, **payload}
@@ -2052,7 +2052,7 @@ def _summary(query: Mapping[str, str], journal: ActivityLog) -> tuple[int, dict[
 def _count_field(value: Any) -> int:
     try:
         number = int(value or 0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0
     return number if number > 0 else 0
 

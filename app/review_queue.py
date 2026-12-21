@@ -130,7 +130,7 @@ def get(path: Path, memory_id: str) -> dict[str, Any] | None:
             ).fetchone()
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("review queue read failed", exc_info=True)
         return None
     return _row(row) if row is not None else None
@@ -161,7 +161,7 @@ def set_status(
             )
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("review queue status failed", exc_info=True)
         return False
     if cursor.rowcount != 1:
@@ -197,7 +197,7 @@ def held_ids(path: Path) -> frozenset[str]:
             ).fetchall()
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("review queue held-id read failed", exc_info=True)
         return frozenset()
     found = frozenset(str(row["memory_id"]) for row in rows if row["memory_id"])
@@ -216,7 +216,7 @@ def pending_count(path: Path) -> int | None:
             ).fetchone()
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("review queue depth failed", exc_info=True)
         return None
     return int(row[0]) if row is not None else 0
@@ -270,7 +270,7 @@ def listing(
             ).fetchall()
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("review queue list failed", exc_info=True)
         return audit_log.empty_listing(size)
     return {

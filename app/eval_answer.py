@@ -102,7 +102,7 @@ def _parse(stamp: str) -> datetime | None:
 def _read_state_unlocked() -> dict[str, str]:
     try:
         body = json.loads(_state_path().read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return {"last_finished": ""}
     if not isinstance(body, dict):
         return {"last_finished": ""}
@@ -204,7 +204,7 @@ def _questions(limit: int) -> list[dict[str, Any]]:
 
     try:
         body = json.loads(eval_recall.questions_path().read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return []
     items = body.get("items") if isinstance(body, dict) else None
     if not isinstance(items, list):
@@ -475,7 +475,7 @@ def _write_report(report: dict[str, Any]) -> Path | None:
 def _read_latest() -> dict[str, Any]:
     try:
         body = json.loads(latest_path().read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return {}
     return body if isinstance(body, dict) else {}
 

@@ -498,7 +498,7 @@ def _bounded_retry_delay(base: float, retry_after: str | None) -> float:
     if retry_after:
         try:
             delay = max(delay, float(retry_after))
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             pass
     return min(delay, _MAX_RETRY_AFTER)
 

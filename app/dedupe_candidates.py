@@ -32,7 +32,7 @@ def upsert(path: Path, pairs: list[dict[str, Any]], *, origin: str | None = None
     written = 0
     try:
         connection = audit_log.connect(path)
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("dedupe candidate connect failed", exc_info=True)
         return 0
     try:
@@ -97,7 +97,7 @@ def get(path: Path, candidate_id: int) -> dict[str, Any] | None:
             ).fetchone()
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("dedupe candidate read failed", exc_info=True)
         return None
     return _row(row) if row is not None else None
@@ -121,7 +121,7 @@ def set_status(path: Path, candidate_id: int, status: str) -> bool:
             )
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("dedupe candidate status failed", exc_info=True)
         return False
     return cursor.rowcount == 1
@@ -143,7 +143,7 @@ def pending(path: Path) -> list[dict[str, Any]]:
             ).fetchall()
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("dedupe candidate pending read failed", exc_info=True)
         return []
     return [_row(row) for row in rows if row is not None]
@@ -190,7 +190,7 @@ def listing(
             ).fetchall()
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("dedupe candidate list failed", exc_info=True)
         return audit_log.empty_listing(size)
     return {
@@ -210,7 +210,7 @@ def _normalized(pair: dict[str, Any]) -> dict[str, Any] | None:
         return None
     try:
         cosine = float(pair.get("cosine"))
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
     if cosine < 0.0 or cosine > 1.0:
         return None

@@ -476,7 +476,7 @@ def parse_ts(value: Any) -> datetime | None:
         return None
     try:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
@@ -747,15 +747,15 @@ def quality_factor(payload: Mapping[str, Any]) -> float:
         score *= 1.1
     try:
         count = int(payload.get("access_count") or 0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         count = 0
     try:
         cites = int(payload.get("cite_count") or 0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         cites = 0
     try:
         rejects = int(payload.get("reject_count") or 0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         rejects = 0
     score *= 1.0 + min(0.25, math.log1p(max(0, count)) * 0.05)
     score *= 1.0 + min(0.15, math.log1p(max(0, cites)) * 0.06)
@@ -766,7 +766,7 @@ def quality_factor(payload: Mapping[str, Any]) -> float:
     if confidence not in (None, ""):
         try:
             parsed = float(confidence)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             parsed = None
         if parsed is not None:
             bounded = max(0.0, min(1.0, parsed))
@@ -785,7 +785,7 @@ def is_staged(payload: Mapping[str, Any]) -> bool:
 def _payload_count(payload: Mapping[str, Any], key: str) -> int:
     try:
         number = int(payload.get(key) or 0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0
     return number if number > 0 else 0
 

@@ -76,7 +76,7 @@ class BucketState:
                 cite=float(source.get("cite", 1.0)),
                 layer=float(source.get("layer", 1.0)),
             ).clamp()
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return None
         verdict = str(raw.get("last_verdict") or "").strip().lower()
         return cls(
@@ -95,7 +95,7 @@ def _clamp(value: float, low: float, high: float) -> float:
 def _safe_int(value: Any) -> int:
     try:
         return int(value)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0
 
 
@@ -109,7 +109,7 @@ def _bucket_key(scope: Any, category: Any) -> str:
 def _count(payload: Mapping[str, Any], key: str) -> int:
     try:
         return int(payload.get(key) or 0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0
 
 
@@ -224,7 +224,7 @@ class RerankStore:
             return
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
-        except OSError, json.JSONDecodeError:
+        except (OSError, json.JSONDecodeError):
             return
         if not isinstance(raw, dict):
             return
@@ -235,7 +235,7 @@ class RerankStore:
                 cite=float(raw.get("cite", 1.0)),
                 layer=float(raw.get("layer", 1.0)),
             ).clamp()
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return
         buckets: dict[str, BucketState] = {}
         source = raw.get("buckets")

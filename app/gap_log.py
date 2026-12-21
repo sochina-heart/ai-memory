@@ -251,7 +251,7 @@ def listing(
             ).fetchall()
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("search gap list failed", exc_info=True)
         return audit_log.empty_listing(size)
     return {
@@ -291,7 +291,7 @@ def recent(
             ).fetchall()
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("search gap recent read failed", exc_info=True)
         return []
     return [_row(row) for row in rows]

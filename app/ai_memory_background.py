@@ -603,7 +603,7 @@ def _reproduced_confidence(previous: Any, new: float) -> float:
     """Second independent copy keeps the higher score and at least 0.6."""
     try:
         old = float(previous) if previous not in (None, "") else 0.0
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         old = 0.0
     score = min(1.0, max(old, new, 0.6))
     normalized = policy.normalize_confidence(round(score, 3))
@@ -1847,7 +1847,7 @@ def _read_graphiti_state() -> dict[str, Any] | None:
         if time.time() - path.stat().st_mtime > _GRAPHITI_STATE_MAX_AGE_S:
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, ValueError:
+    except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
 
@@ -1916,7 +1916,7 @@ def _unpack_graphiti(payload: str) -> tuple[str, str, str, datetime, float] | No
         data = json.loads(payload)
         when = datetime.fromisoformat(str(data["w"]))
         due_at = float(data.get("n") or 0.0)
-    except TypeError, ValueError, KeyError:
+    except (TypeError, ValueError, KeyError):
         return None
     episode_id = str(data.get("e") or "")
     anchor_id = str(data.get("a") or "")
@@ -1931,7 +1931,7 @@ def _graphiti_attempt(payload: str) -> int:
     try:
         data = json.loads(payload)
         return max(0, int(data.get("k") or 0))
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0
 
 
@@ -1949,7 +1949,7 @@ def _read_graphiti_inflight() -> list[dict[str, str]]:
     path = _graphiti_inflight_path()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, ValueError:
+    except (OSError, ValueError):
         return []
     items = data.get("items") if isinstance(data, dict) else None
     if not isinstance(items, list):
@@ -2387,7 +2387,7 @@ def _dead_letter_entry(line: str) -> dict[str, Any] | None:
     try:
         entry = json.loads(line)
         when = datetime.fromisoformat(str(entry["when"]))
-    except TypeError, ValueError, KeyError:
+    except (TypeError, ValueError, KeyError):
         return None
     if not isinstance(entry, dict):
         return None
@@ -4546,7 +4546,7 @@ def _build_asgi_app() -> Any:
     streamable = mcp.streamable_http_app
     try:
         params = inspect.signature(streamable).parameters
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         params = {}
     accepts_stateless = "stateless_http" in params
     accepts_security = "transport_security" in params

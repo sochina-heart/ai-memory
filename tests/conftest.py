@@ -91,7 +91,7 @@ def live_database_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     def guarded(path: Path | str):
         try:
             target = Path(path).resolve()
-        except OSError, RuntimeError:
+        except (OSError, RuntimeError):
             return original(path)
         if target == root or root in target.parents:
             raise AssertionError(

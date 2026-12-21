@@ -473,7 +473,7 @@ class MemoryGraph:
                 continue
             try:
                 distance = max(1, min(2, int(row.get("distance") or 1)))
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 distance = 1
             weight = 1.0 if distance == 1 else 0.7
             best[fact_id] = max(best.get(fact_id, 0.0), weight)
@@ -494,7 +494,7 @@ class MemoryGraph:
                         continue
                     try:
                         distance = max(1, min(2, int(row.get("distance") or 1)))
-                    except TypeError, ValueError:
+                    except (TypeError, ValueError):
                         distance = 1
                     weight = (1.0 if distance == 1 else 0.7) * 0.8
                     best[fact_id] = max(best.get(fact_id, 0.0), weight)
@@ -572,11 +572,11 @@ class MemoryGraph:
                 continue
             try:
                 degree = int(row.get("degree") or 0)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 degree = 0
             try:
                 score = float(row.get("score") or 0.0)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 score = 0.0
             display = name or key
             entities.append(
@@ -943,7 +943,7 @@ class MemoryGraph:
             return
         try:
             count = int(counted[0].get("nodes") or 0) if counted else 0
-        except TypeError, ValueError, IndexError:
+        except (TypeError, ValueError, IndexError):
             count = 0
         if count > 1 and not self._fold_into_keep(user_id, key, legacy=legacy_key, match_name=True):
             return

@@ -245,7 +245,7 @@ class _GraphitiClient:
             future.result(_CANCEL_GRACE_S)
         except TimeoutError:
             rt.logger.error("graphiti call did not stop after cancel")
-        except KeyboardInterrupt, SystemExit:
+        except (KeyboardInterrupt, SystemExit):
             raise
         except BaseException:
             return

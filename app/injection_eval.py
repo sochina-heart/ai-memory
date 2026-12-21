@@ -56,7 +56,7 @@ def _parse(stamp: str) -> datetime | None:
 def _read_state_unlocked() -> dict[str, str]:
     try:
         body = json.loads(state_path().read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return {"last_finished": ""}
     if not isinstance(body, dict):
         return {"last_finished": ""}

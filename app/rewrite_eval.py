@@ -60,7 +60,7 @@ def _parse(stamp: str) -> datetime | None:
 def _read_state_unlocked() -> dict[str, str]:
     try:
         body = json.loads(state_path().read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return {"last_finished": ""}
     if not isinstance(body, dict):
         return {"last_finished": ""}
@@ -117,7 +117,7 @@ def _percentile(values: list[float], share: float) -> float:
 def _load_questions(path: Path, limit: int | None) -> tuple[list[dict[str, Any]], list[str]]:
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return [], []
     if not isinstance(body, dict):
         return [], []

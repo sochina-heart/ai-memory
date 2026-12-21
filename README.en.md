@@ -225,6 +225,10 @@ corpus for CI regression, while `scripts/eval-recall.py` runs a hand-made set ag
 for before/after comparison, not as an external quality score.** Records are in
 [docs/testing/eval-history.md](docs/testing/eval-history.md).
 
+Code must stay valid Python 3 syntax: write `except (A, B):`, never the 3.14-only unparenthesized
+PEP 758 form. `[tool.ruff] target-version` is pinned to `py313`; otherwise `ruff format` strips the
+parentheses back, and hooks run under a 3.13 interpreter would fail with a SyntaxError.
+
 ## Scope and trade-offs
 
 - No multi-tenancy or owner isolation: one token, with global, project, and an optional shared group scope bound to a project.

@@ -185,7 +185,7 @@ def _search(query: str, project: str | None) -> dict[str, Any]:
 def _load_report() -> dict[str, Any] | None:
     try:
         body = json.loads(report_path().read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return None
     return body if isinstance(body, dict) else None
 

@@ -59,7 +59,8 @@ markers = [
 ]
 
 [tool.ruff]
-target-version = "py314"
+# 只允许 Python 3 通用语法（异常捕获写 except (A, B):）；py313 防止 formatter 改回 3.14 专属的 PEP 758 无括号写法。
+target-version = "py313"
 line-length = 100
 extend-exclude = [".venv"]
 

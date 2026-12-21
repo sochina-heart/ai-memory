@@ -164,7 +164,7 @@ class ActivityAnalytics:
             if key in {"skipped_reasons", "redactions"}:
                 try:
                     event[key] = json.loads(value) if isinstance(value, str) else value
-                except TypeError, json.JSONDecodeError:
+                except (TypeError, json.JSONDecodeError):
                     continue
             else:
                 event[key] = value

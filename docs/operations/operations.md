@@ -195,7 +195,7 @@ ExecStart=
 ExecStart=<app-dir>/.runtime/venv/bin/python -m app.ai_memory_mcp
 ```
 
-运行时必须是 3.14：`pyproject.toml` 限定 `>=3.14,<3.15`，代码里用到了 3.11+ 的 `datetime.UTC`。
+运行时必须是 3.14：`pyproject.toml` 限定 `>=3.14,<3.15`，代码里用到了 3.11+ 的 `datetime.UTC`。但代码要保持 3.13 可解析（`[tool.ruff] target-version = "py313"`）：hook 由系统 3.13 解释器执行，且 `ruff format` 在 py314 下会把异常捕获改写成 3.14 专属的无括号 PEP 758 形式。
 
 ### 日常部署
 

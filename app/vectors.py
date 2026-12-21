@@ -77,7 +77,7 @@ def load_reembed_done(path: Path, *, model: str, dims: int) -> tuple[set[str], b
         return set(), False
     try:
         state = json.loads(path.read_text())
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return set(), True
     if not isinstance(state, dict):
         return set(), True
@@ -137,7 +137,7 @@ def load_embed_config(path: Path) -> tuple[str | None, int | None]:
         return None, None
     try:
         state = json.loads(path.read_text())
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return None, None
     if not isinstance(state, dict):
         return None, None

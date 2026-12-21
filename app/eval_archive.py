@@ -57,7 +57,7 @@ def _stored_path(path: Path) -> str:
 def _load(path: Path) -> dict[str, Any] | None:
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return None
     return body if isinstance(body, dict) else None
 
@@ -71,14 +71,14 @@ def _connect() -> sqlite3.Connection:
 def _int(value: Any) -> int:
     try:
         return int(value)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0
 
 
 def _float(value: Any) -> float | None:
     try:
         return float(value)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
 
 

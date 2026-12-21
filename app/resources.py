@@ -76,6 +76,6 @@ def load_allows(
     try:
         cpu = cpu_percent(interval)
         memory = memory_percent(MEMINFO.read_text())
-    except OSError, ValueError:
+    except (OSError, ValueError):
         return None
     return cpu < max_cpu and memory < max_mem

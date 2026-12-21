@@ -27,7 +27,7 @@ class _Session:
         self.params: dict[str, object] = {}
         self.index = 0
 
-    def __enter__(self) -> _Session:
+    def __enter__(self) -> "_Session":
         return self
 
     def __exit__(self, *args: object) -> bool:

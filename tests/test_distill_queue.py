@@ -88,7 +88,7 @@ def test_open_distill_queue_falls_back_to_memory(monkeypatch: pytest.MonkeyPatch
 
     class Broken:
         @staticmethod
-        def from_url(url: str, **kwargs: Any) -> Broken:
+        def from_url(url: str, **kwargs: Any) -> "Broken":
             del url, kwargs
             raise RuntimeError("redis down")
 
@@ -104,7 +104,7 @@ def test_open_distill_queue_uses_redis_when_ping_succeeds(
 
     class FakeRedis:
         @staticmethod
-        def from_url(url: str, **kwargs: Any) -> FakeRedis:
+        def from_url(url: str, **kwargs: Any) -> "FakeRedis":
             recorded["url"] = url
             recorded.update(kwargs)
             return FakeRedis()

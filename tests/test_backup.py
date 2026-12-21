@@ -229,7 +229,7 @@ class _Response:
     def __init__(self, status: int) -> None:
         self.status = status
 
-    def __enter__(self) -> _Response:
+    def __enter__(self) -> "_Response":
         return self
 
     def __exit__(self, *args: object) -> bool:
@@ -331,7 +331,7 @@ class _Bytes:
         self._body = body
         self.headers = headers or {}
 
-    def __enter__(self) -> _Bytes:
+    def __enter__(self) -> "_Bytes":
         return self
 
     def __exit__(self, *args: object) -> bool:

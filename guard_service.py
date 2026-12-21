@@ -292,7 +292,7 @@ class Handler(BaseHTTPRequestHandler):
             return None
         try:
             data = json.loads(self.rfile.read(length))
-        except UnicodeDecodeError, json.JSONDecodeError:
+        except (UnicodeDecodeError, json.JSONDecodeError):
             self._reply(400, {"error": "invalid_json"})
             return None
         if not isinstance(data, dict):
@@ -360,7 +360,7 @@ class Handler(BaseHTTPRequestHandler):
             min_score = data.get("min_score", MIN_SCORE)
             try:
                 min_score = float(min_score)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 self._reply(400, {"error": "invalid_min_score"})
                 return
             if not 0.0 <= min_score <= 1.0:

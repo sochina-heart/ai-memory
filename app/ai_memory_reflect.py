@@ -75,7 +75,7 @@ class _WorkflowPromote(NamedTuple):
 def _count_field(payload: dict[str, Any], key: str) -> int:
     try:
         number = int(payload.get(key) or 0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0
     return number if number > 0 else 0
 
@@ -269,7 +269,7 @@ def _bump_cites(
         payload = point.payload or {}
         try:
             count = int(payload.get("cite_count") or 0) + 1
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             count = 1
         stamp = {
             "cite_count": count,
@@ -637,11 +637,11 @@ def memory_feedback(
             )
         try:
             cites = int(payload.get("cite_count") or 0)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             cites = 0
         try:
             rejects = int(payload.get("reject_count") or 0)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             rejects = 0
         now = datetime.now(UTC).isoformat()
         update: dict[str, Any]
@@ -669,7 +669,7 @@ def memory_feedback(
             clear_staging = True
             try:
                 current = float(payload.get("provenance_confidence"))
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 current = 0.0
             if payload.get("provenance_confidence") in (None, "") or current < 0.6:
                 update["provenance_confidence"] = 0.6

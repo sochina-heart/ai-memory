@@ -168,7 +168,7 @@ def ingest_documents(
                 continue
             try:
                 text = entry.path.read_text(encoding="utf-8")
-            except OSError, UnicodeError:
+            except (OSError, UnicodeError):
                 items.append(_item(entry.relative, "", "rejected", error="无法读取"))
                 continue
             report, file_items = _reconcile_file(
@@ -464,7 +464,7 @@ def _run_queued_file(job: dict[str, Any]) -> list[dict[str, Any]]:
     try:
         real = path.resolve()
         real.relative_to(root.resolve())
-    except OSError, ValueError:
+    except (OSError, ValueError):
         rejected = [_item(relative, "", "rejected", error="路径越界")]
         _record_job(job, rejected)
         return rejected
@@ -475,7 +475,7 @@ def _run_queued_file(job: dict[str, Any]) -> list[dict[str, Any]]:
     try:
         mtime_ns = real.stat().st_mtime_ns
         text = real.read_text(encoding="utf-8")
-    except OSError, UnicodeError:
+    except (OSError, UnicodeError):
         rejected = [_item(relative, "", "rejected", error="无法读取")]
         _record_job(job, rejected)
         return rejected

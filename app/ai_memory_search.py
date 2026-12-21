@@ -1206,7 +1206,7 @@ def _safe_weight(value: Any) -> float:
     """Clamp a graph distance weight into [0.1, 1.0], defaulting to neutral."""
     try:
         parsed = float(value)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 1.0
     if not math.isfinite(parsed):
         return 1.0
@@ -2585,11 +2585,11 @@ def memory_graph_overview(
             )
             try:
                 degree = int(row.get("degree") or 0)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 degree = 0
             try:
                 score = float(row.get("score") or 0.0)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 score = 0.0
             entities.append(
                 {
@@ -2621,7 +2621,7 @@ def memory_graph_overview(
             ]
             try:
                 strength = max(0, int(row.get("strength") or 0))
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 strength = len(fact_ids)
             link["labels"] = labels[:8]
             link["fact_ids"] = fact_ids[:64]
@@ -2630,7 +2630,7 @@ def memory_graph_overview(
         payload["enabled"] = True
         try:
             payload["total"] = max(0, int(page.get("total") or 0))
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             payload["total"] = 0
         payload["count"] = len(entities)
         payload["entities"] = entities

@@ -121,7 +121,7 @@ def _as_vector(value: Any) -> list[float] | None:
         return None
     try:
         return [float(item) for item in value]
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
 
 
@@ -145,7 +145,7 @@ def near_matches(
     floor = float(rt.DEDUPE_COSINE if threshold is None else threshold)
     try:
         neighbor_limit = max(1, min(int(limit), 64))
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         neighbor_limit = 8
     if (
         floor <= 0.0

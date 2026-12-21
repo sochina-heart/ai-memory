@@ -110,7 +110,7 @@ def _count(body: dict[str, Any] | None, key: str) -> int:
         return 0
     try:
         return int(body.get(key) or 0)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return 0
 
 
@@ -120,7 +120,7 @@ def _load() -> dict[str, Any] | None:
         return None
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
+    except (OSError, json.JSONDecodeError):
         return None
     if not isinstance(body, dict):
         return None

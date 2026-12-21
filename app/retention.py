@@ -162,7 +162,7 @@ def save_settings(
             raise
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("retention settings write failed", exc_info=True)
         return {"ok": False, "error": "retention settings were not saved"}
     view = settings_view(path)
@@ -183,7 +183,7 @@ def list_rules(path: Path) -> list[dict[str, Any]]:
             ).fetchall()
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("retention rule list failed", exc_info=True)
         return []
     return [_rule_row(row) for row in rows]
@@ -229,7 +229,7 @@ def upsert_rule(
             raise
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("retention rule write failed", exc_info=True)
         return {"ok": False, "error": "retention rule was not saved"}
     return {"ok": True, "rules": list_rules(path)}
@@ -244,7 +244,7 @@ def delete_rule(path: Path, rule_id: int) -> dict[str, Any]:
             cursor = connection.execute("DELETE FROM retention_rule WHERE id = ?", (rule_id,))
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("retention rule delete failed", exc_info=True)
         return {"ok": False, "error": "retention rule was not deleted"}
     if cursor.rowcount != 1:
@@ -485,7 +485,7 @@ def _settings_row(path: Path, *, insert: bool) -> dict[str, Any] | None:
                 ).fetchone()
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("retention settings read failed", exc_info=True)
         return None
     if row is None:
@@ -513,7 +513,7 @@ def _touch_last_run(path: Path, now: datetime) -> None:
             )
         finally:
             connection.close()
-    except sqlite3.Error, OSError:
+    except (sqlite3.Error, OSError):
         logger.warning("retention last_run write failed", exc_info=True)
 
 
