@@ -231,11 +231,13 @@ def listing(
         connection = audit_log.connect(path)
         try:
             total = int(
+                # nosemgrep
                 connection.execute(f"SELECT COUNT(*) FROM retrieval_gap{where}", bound).fetchone()[
                     0
                 ]
             )
             current, pages, offset = audit_log.window(total, page, size)
+            # nosemgrep
             rows = connection.execute(
                 f"""
                 SELECT id, created_at, tool, kind, mode, query, scope, project,

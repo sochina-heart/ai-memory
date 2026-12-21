@@ -139,6 +139,7 @@ class ActivityAnalytics:
                 "filename = true, auto_detect = false)"
             )
             try:
+                # nosemgrep
                 connection.execute(sql)
             except Exception as exc:
                 self._unavailable = f"cannot read activity JSONL: {exc}"

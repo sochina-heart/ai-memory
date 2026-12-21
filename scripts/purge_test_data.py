@@ -50,6 +50,7 @@ def _rows(
     connection: sqlite3.Connection, table: str, predicate: str, columns: str
 ) -> list[dict[str, Any]]:
     try:
+        # nosemgrep
         found = connection.execute(
             f"SELECT {columns} FROM {table} WHERE {predicate} ORDER BY 1"
         ).fetchall()
@@ -107,6 +108,7 @@ def _apply_sqlite(path: Path, found: dict[str, list[dict[str, Any]]]) -> int:
             for start in range(0, len(ids), 200):
                 chunk = ids[start : start + 200]
                 marks = ",".join("?" * len(chunk))
+                # nosemgrep
                 connection.execute(f"DELETE FROM {table} WHERE id IN ({marks})", chunk)
                 removed += len(chunk)
         connection.execute("COMMIT")

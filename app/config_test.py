@@ -69,15 +69,25 @@ def _dispatch(kind: str, public: Mapping[str, Any], secret: Mapping[str, str]) -
     raise ProbeError(f"{kind} 暂不支持测试连接")
 
 
+def _checked_http_base(value: str, label: str) -> str:
+    """Only http(s) URLs reach urlopen; file:// and other schemes are refused."""
+    parsed = urllib.parse.urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ProbeError(f"{label}只能使用 http:// 或 https:// 地址")
+    return value
+
+
 def _models(public: Mapping[str, Any], secret: Mapping[str, str]) -> str:
     base = _text(public, "base_url").rstrip("/")
     if not base:
         raise ProbeError("接口地址为空")
+    base = _checked_http_base(base, "接口地址")
     request = urllib.request.Request(f"{base}/models", headers={"Accept": "application/json"})
     api_key = _text(secret, "api_key")
     if api_key:
         request.add_header("Authorization", f"Bearer {api_key}")
     try:
+        # nosemgrep
         with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
             status = int(response.status)
     except urllib.error.HTTPError as exc:
@@ -93,7 +103,7 @@ def _qdrant(public: Mapping[str, Any], secret: Mapping[str, str]) -> str:
     host = _text(public, "host") or "127.0.0.1"
     https = _as_bool(public, "https")
     if "://" in host:
-        base = host.rstrip("/")
+        base = _checked_http_base(host.rstrip("/"), "Qdrant 地址")
     else:
         scheme = "https" if https else "http"
         base = f"{scheme}://{host}:{_as_int(public, 'port', 6333)}"
@@ -114,6 +124,7 @@ def _qdrant(public: Mapping[str, Any], secret: Mapping[str, str]) -> str:
             context.check_hostname = False
     request = urllib.request.Request(f"{base}/collections", headers=headers)
     try:
+        # nosemgrep
         with urllib.request.urlopen(request, timeout=TIMEOUT_S, context=context) as response:
             status = int(response.status)
     except urllib.error.HTTPError as exc:
@@ -329,6 +340,7 @@ def _webdav(public: Mapping[str, Any], secret: Mapping[str, str]) -> str:
     if not url:
         raise ProbeError("地址为空")
     base = backup.apply_scheme(url, _as_bool(public, "https", True)).rstrip("/")
+    base = _checked_http_base(base, "WebDAV 地址")
     headers = {"Depth": "0"}
     user = _text(secret, "user")
     password = _text(secret, "password")
@@ -337,6 +349,7 @@ def _webdav(public: Mapping[str, Any], secret: Mapping[str, str]) -> str:
         headers["Authorization"] = f"Basic {token}"
     request = urllib.request.Request(base, headers=headers, method="PROPFIND")
     try:
+        # nosemgrep
         with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
             status = int(response.status)
     except urllib.error.HTTPError as exc:

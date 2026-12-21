@@ -405,7 +405,9 @@ def norm_text(text: str) -> str:
 
 
 def text_digest(text: str) -> str:
-    return hashlib.sha1(norm_text(text).encode("utf-8")).hexdigest()
+    # Content fingerprint for dedupe, not a security primitive; keep SHA1 for stored hashes.
+    # nosemgrep
+    return hashlib.sha1(norm_text(text).encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 def canonical_key(user_id: str | None, text: str) -> str:

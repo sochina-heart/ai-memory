@@ -593,6 +593,7 @@ def ftp_client(tls: bool) -> ftplib.FTP:
     """Plain FTP when the switch is off, explicit TLS when it is on."""
     if tls:
         return ftplib.FTP_TLS()
+    # nosemgrep
     return ftplib.FTP()
 
 

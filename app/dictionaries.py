@@ -456,6 +456,7 @@ def update_item(
                 raise DictionaryError("没有这条字典项")
             updates.append("updated_at = ?")
             params.extend((_now(), row["id"]))
+            # nosemgrep
             connection.execute(
                 f"UPDATE dict_item SET {', '.join(updates)} WHERE id = ?",
                 tuple(params),

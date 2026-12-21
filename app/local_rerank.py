@@ -18,6 +18,7 @@ import logging
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -33,6 +34,15 @@ _MODEL_FILES = ("model_int8.onnx", "model_quantized.onnx", "model.onnx")
 _TOKENIZER_FILE = "tokenizer.json"
 _BATCH_SIZE = 8
 _MOARK_BATCH = 24
+
+
+def _checked_http_base(value: str, label: str) -> str:
+    """Remote rerank endpoints must be explicit http(s) URLs, never file://."""
+    base = (value or "").strip().rstrip("/")
+    parsed = urllib.parse.urlsplit(base)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise RuntimeError(f"{label} 接口地址要以 http:// 或 https:// 开头")
+    return base
 
 
 def model_ready(directory: str | Path) -> bool:
@@ -116,9 +126,10 @@ class MoArkRerankModel:
         model: str,
         timeout_ms: int = 15000,
     ) -> None:
-        base = (base_url or "").strip().rstrip("/")
-        if not base or not (model or "").strip():
+        model_name = (model or "").strip()
+        if not (base_url or "").strip() or not model_name:
             raise RuntimeError("远程重排需要接口地址和模型名")
+        base = _checked_http_base(base_url, "重排")
         self._url = f"{base}/rerank"
         self._api_key = (api_key or "").strip()
         self._timeout_s = max(1.0, float(timeout_ms) / 1000.0)
@@ -144,6 +155,7 @@ class MoArkRerankModel:
             method="POST",
         )
         try:
+            # nosemgrep
             with urllib.request.urlopen(request, timeout=self._timeout_s) as response:
                 body = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
@@ -201,11 +213,11 @@ class DashScopeRerankModel:
         model: str,
         timeout_ms: int = 15000,
     ) -> None:
-        endpoint = (base_url or "").strip().rstrip("/")
         model_name = (model or "").strip()
         api_key = (api_key or "").strip()
-        if not endpoint or not model_name or not api_key:
+        if not (base_url or "").strip() or not model_name or not api_key:
             raise RuntimeError("DashScope 重排需要接口地址、模型名和 API key")
+        endpoint = _checked_http_base(base_url, "DashScope 重排")
         self._url = endpoint
         if "qianwenaiapi" in endpoint and not endpoint.endswith("/text-rerank"):
             self._url = (
@@ -232,6 +244,7 @@ class DashScopeRerankModel:
             method="POST",
         )
         try:
+            # nosemgrep
             with urllib.request.urlopen(request, timeout=self._timeout_s) as response:
                 body = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:

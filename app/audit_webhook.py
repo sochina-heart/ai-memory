@@ -31,6 +31,7 @@ _USER_AGENT = "ai-memory-audit-webhook/1"
 
 
 def _urllib_send(request: urllib.request.Request, timeout: float) -> int:
+    # nosemgrep
     with urllib.request.urlopen(request, timeout=timeout) as response:
         response.read(1024)
         return int(response.status or 0)

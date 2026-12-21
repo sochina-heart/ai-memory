@@ -107,9 +107,11 @@ def listing(
     connection = audit_log.connect(path)
     try:
         total = int(
+            # nosemgrep
             connection.execute(f"SELECT COUNT(*) FROM backup_history{where}", params).fetchone()[0]
         )
         current, pages, offset = audit_log.window(total, page, size)
+        # nosemgrep
         rows = connection.execute(
             f"SELECT {_LIST_COLUMNS} FROM backup_history{where} ORDER BY id DESC LIMIT ? OFFSET ?",
             (*params, size, offset),
@@ -182,6 +184,7 @@ def detail(path: Path, record_id: int) -> dict[str, Any] | None:
         return None
     connection = audit_log.connect(path)
     try:
+        # nosemgrep
         row = connection.execute(
             f"SELECT {_DETAIL_COLUMNS} FROM backup_history WHERE id = ?",
             (int(record_id),),

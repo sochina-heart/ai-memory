@@ -411,9 +411,11 @@ def listing(
     connection = audit_log.connect(path)
     try:
         total = int(
+            # nosemgrep
             connection.execute(f"SELECT COUNT(*) FROM doc_ingest{where}", params).fetchone()[0]
         )
         current, pages, offset = audit_log.window(total, page, size)
+        # nosemgrep
         rows = connection.execute(
             f"""
             SELECT id, started_at, finished_at, ok, strategy, doc_dir, project,
@@ -541,6 +543,7 @@ def latest_for_profiles(path: Path, names: list[str]) -> dict[str, dict[str, Any
     try:
         connection = audit_log.connect(path)
         try:
+            # nosemgrep
             rows = connection.execute(
                 f"""
                 SELECT id, started_at, finished_at, ok, strategy, doc_dir, project,

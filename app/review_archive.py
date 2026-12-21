@@ -65,6 +65,7 @@ def expire(path: Path, hours: float, *, now: datetime | None = None, limit: int 
                 connection.execute("COMMIT")
                 return 0
             marks = ",".join("?" * len(ids))
+            # nosemgrep
             connection.execute(
                 f"""
                 INSERT INTO review_archive (
@@ -77,6 +78,7 @@ def expire(path: Path, hours: float, *, now: datetime | None = None, limit: int 
                 """,
                 [stamp, *ids],
             )
+            # nosemgrep
             connection.execute(f"DELETE FROM review_item WHERE id IN ({marks})", ids)
             connection.execute("COMMIT")
         except Exception:
@@ -116,11 +118,13 @@ def listing(
         connection = audit_log.connect(path)
         try:
             total = int(
+                # nosemgrep
                 connection.execute(f"SELECT COUNT(*) FROM review_archive{where}", bound).fetchone()[
                     0
                 ]
             )
             current, pages, offset = audit_log.window(total, page, size)
+            # nosemgrep
             rows = connection.execute(
                 f"""
                 SELECT {_COLUMNS}

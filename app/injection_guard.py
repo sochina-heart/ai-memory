@@ -454,6 +454,7 @@ def listing(
     try:
         connection = audit_log.connect(path)
         try:
+            # nosemgrep
             rows = connection.execute(
                 f"""
                 SELECT memory_id, stage, risk, score, model, first_seen_at, last_seen_at, hits

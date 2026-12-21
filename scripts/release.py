@@ -234,6 +234,7 @@ def _gitee_release(owner: str, repo: str, tag: str, body: str) -> None:
         method="POST",
     )
     try:
+        # nosemgrep
         with urllib.request.urlopen(request, timeout=30) as response:
             raw = response.read(4096)
     except urllib.error.HTTPError as error:

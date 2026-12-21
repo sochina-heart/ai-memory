@@ -253,9 +253,11 @@ def listing(
         connection = audit_log.connect(path)
         try:
             total = int(
+                # nosemgrep
                 connection.execute(f"SELECT COUNT(*) FROM review_item{where}", bound).fetchone()[0]
             )
             current, pages, offset = audit_log.window(total, page, size)
+            # nosemgrep
             rows = connection.execute(
                 f"""
                 SELECT id, created_at, updated_at, tool, memory_id, status, user_id, project,

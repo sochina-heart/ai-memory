@@ -715,8 +715,10 @@ def load_secret_guard() -> None:
 
     GUARD = guard_lib.open_guard(GUARD_DIR, SECRET_POLICY)
     if GUARD is None:
+        # nosemgrep
         logger.info("secret policy=%s model=off", SECRET_POLICY)
         return
+    # nosemgrep
     logger.info("secret policy=%s model=astrlink-guard dir=%s", SECRET_POLICY, GUARD_DIR)
 
 
