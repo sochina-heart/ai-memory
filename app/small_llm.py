@@ -91,7 +91,7 @@ class OnnxCausalLLM:
             raise RuntimeError(f"local ONNX LLM model missing in {directory}")
         try:
             config = json.loads((directory / _CONFIG_FILE).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except OSError, json.JSONDecodeError:
             config = {}
         if not isinstance(config, dict):
             config = {}
@@ -99,7 +99,7 @@ class OnnxCausalLLM:
             tokenizer_config = json.loads(
                 (directory / _TOKENIZER_CONFIG).read_text(encoding="utf-8")
             )
-        except (OSError, json.JSONDecodeError):
+        except OSError, json.JSONDecodeError:
             tokenizer_config = {}
         if not isinstance(tokenizer_config, dict):
             tokenizer_config = {}
@@ -112,9 +112,7 @@ class OnnxCausalLLM:
         hidden = int(config.get("hidden_size") or 0)
         self._kv_heads = max(1, int(config.get("num_key_value_heads") or heads or 1))
         self._head_dim = max(1, hidden // heads) if heads else 64
-        self._past_inputs = sorted(
-            name for name in self._onnx.input_names if _PAST_RE.match(name)
-        )
+        self._past_inputs = sorted(name for name in self._onnx.input_names if _PAST_RE.match(name))
         output_names = set(self._onnx.output_names)
         self._past_pairs: list[tuple[str, str]] = []
         for name in self._past_inputs:
@@ -141,9 +139,7 @@ class OnnxCausalLLM:
             str(tokenizer_config.get("bos_token") or "")
             + str(tokenizer_config.get("eos_token") or "")
         )
-        self._context_limit = max(
-            256, int(config.get("max_position_embeddings") or 2048)
-        )
+        self._context_limit = max(256, int(config.get("max_position_embeddings") or 2048))
 
     def _find_stop_ids(self) -> frozenset[int]:
         found: set[int] = set(_STOP_FALLBACK_IDS)
@@ -189,9 +185,7 @@ class OnnxCausalLLM:
         if "position_ids" in self._onnx.input_names:
             feed["position_ids"] = np.arange(len(ids), dtype=np.int64)[None, :]
         for name in self._past_inputs:
-            feed[name] = np.zeros(
-                (1, self._kv_heads, 0, self._head_dim), dtype=np.float32
-            )
+            feed[name] = np.zeros((1, self._kv_heads, 0, self._head_dim), dtype=np.float32)
         outputs = self._run(feed)
         logits = self._logits(outputs)
         next_id = int(self._onnx.np.asarray(logits)[0, -1].argmax())
@@ -220,11 +214,7 @@ class OnnxCausalLLM:
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
 
     def _run(self, feed: dict[str, Any]) -> dict[str, Any]:
-        session_feed = {
-            key: value
-            for key, value in feed.items()
-            if key in self._onnx.input_names
-        }
+        session_feed = {key: value for key, value in feed.items() if key in self._onnx.input_names}
         values = self._onnx.session.run(None, session_feed)
         names = [item.name for item in self._onnx.session.get_outputs()]
         return dict(zip(names, values, strict=False))
@@ -254,9 +244,7 @@ class OpenAICompatSmallLLM:
             timeout=timeout,
         )
 
-    def generate(
-        self, messages: Sequence[dict[str, str]], *, max_tokens: int
-    ) -> str:
+    def generate(self, messages: Sequence[dict[str, str]], *, max_tokens: int) -> str:
         if max_tokens != self._client.max_tokens:
             self._client.max_tokens = max_tokens
         return self._client.generate_response(list(messages))
@@ -340,16 +328,13 @@ def should_route(task: str, *, sample: str = "") -> bool:
 
 def _ratio_bucket(task: str, sample: str) -> float:
     payload = (
-        f"{task}:{getattr(rt, 'SMALL_LLM_MODEL', '')}:"
-        f"{getattr(rt, 'SMALL_LLM_DIR', '')}:{sample}"
+        f"{task}:{getattr(rt, 'SMALL_LLM_MODEL', '')}:{getattr(rt, 'SMALL_LLM_DIR', '')}:{sample}"
     )
     digest = hashlib.sha256(payload.encode("utf-8")).digest()
     return int.from_bytes(digest[:4], "big") / float(1 << 32)
 
 
-def maybe_generate(
-    messages: Sequence[dict[str, str]], *, task: str
-) -> str | None:
+def maybe_generate(messages: Sequence[dict[str, str]], *, task: str) -> str | None:
     """Return a small-model answer, or None when the caller should use primary."""
     sample = "\n".join(str(item.get("content") or "") for item in messages)[:2000]
     if not should_route(task, sample=sample):
@@ -395,6 +380,7 @@ def _fallback(task: str) -> None:
         from app import metrics
 
         metrics.record_small_llm_fallback(task)
+        metrics.record_llm_fallback(task, "small_llm")
     except Exception:
         logger.debug("small LLM fallback metric failed", exc_info=True)
 

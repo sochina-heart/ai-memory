@@ -45,6 +45,10 @@ _REPORT_KEYS = (
     "points_live",
     "embed_model",
     "llm_model",
+    "query_rewrite",
+    "query_rewrite_mode",
+    "onnx_rerank",
+    "rerank_provider",
     "mode",
     "limit",
     "queries",
@@ -102,7 +106,7 @@ def _read_unlocked() -> dict[str, str]:
     path = _state_path()
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except OSError, json.JSONDecodeError:
         return _blank_state()
     if not isinstance(body, dict):
         return _blank_state()
@@ -136,7 +140,7 @@ def _due(state: dict[str, str]) -> bool:
 def _load(path: Path) -> dict[str, Any] | None:
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except OSError, json.JSONDecodeError:
         return None
     return body if isinstance(body, dict) else None
 
@@ -216,7 +220,7 @@ def _score_text(report: dict[str, Any]) -> str:
     misses = report.get("misses")
     try:
         return f"recall@5 {float(recall):.3f} · top1 {float(top1):.3f} · 未命中 {int(misses)}"
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return "测评完成"
 
 
@@ -239,6 +243,7 @@ def _run_generate() -> None:
 
 
 def _run_score() -> None:
+    previous = _load(report_path())
     code = _cli().run(questions_path(), report_path(), _TOP_K, _MODE)
     report = _report_view()
     if code != 0 or report is None:
@@ -249,6 +254,12 @@ def _run_score() -> None:
         for key in ("recall_at_5", "top1", "misses", "queries", "p99_ms")
         if key in report
     }
+    try:
+        from app import eval_regression
+
+        eval_regression.check("eval_recall", report, previous)
+    except Exception:
+        rt.logger.warning("eval recall regression check failed", exc_info=True)
     from app import eval_archive
 
     eval_archive.archive_run()

@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 
 import app.ai_memory_search as search_mod
-from app import dashboard, eval_answer, health_report, secret_store
 from app import ai_memory_runtime as rt
+from app import dashboard, eval_answer, health_report, secret_store
 from app.activity import ActivityLog
 from tests.fakes import FakeLLM, World
 
@@ -85,9 +85,7 @@ def live_runtime(monkeypatch: pytest.MonkeyPatch) -> Any:
         setattr(rt, name, value)
 
 
-def _runtime_store(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> secret_store.SecretStore:
+def _runtime_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> secret_store.SecretStore:
     database = tmp_path / "secrets.sqlite"
     key_file = tmp_path / "secrets.key"
     monkeypatch.setenv("AI_MEMORY_SECRETS_PATH", str(database))
@@ -221,9 +219,7 @@ def test_search_failure_or_empty_page_is_a_retrieval_miss_and_others_continue(
         ]
     )
     first: Any = (
-        RuntimeError("search exploded")
-        if failure == "raise"
-        else {"ok": True, "results": []}
+        RuntimeError("search exploded") if failure == "raise" else {"ok": True, "results": []}
     )
     _stub_search(
         monkeypatch,
@@ -237,7 +233,9 @@ def test_search_failure_or_empty_page_is_a_retrieval_miss_and_others_continue(
     )
     llm = FakeLLM()
     llm.responses = [
-        json.dumps({"answer": "答案二", "citations": ["m2"], "confidence": "high"}, ensure_ascii=False),
+        json.dumps(
+            {"answer": "答案二", "citations": ["m2"], "confidence": "high"}, ensure_ascii=False
+        ),
         json.dumps({"verdict": "correct", "reason": "一致"}, ensure_ascii=False),
     ]
 
@@ -255,6 +253,59 @@ def test_search_failure_or_empty_page_is_a_retrieval_miss_and_others_continue(
     assert result["summary"]["missing"] == 1
     assert result["summary"]["correct"] == 1
     assert len(llm.calls) == 2
+
+
+def test_answer_accepts_numeric_and_bracket_citation_indices() -> None:
+    results = [{"id": "m1", "memory": "材料一"}, {"id": "m2", "memory": "材料二"}]
+    llm = FakeLLM()
+    llm.responses = [
+        json.dumps(
+            {
+                "answer": "回答",
+                "citations": [1, "[2]", "2", " m1 ", " [ 1 ] ", "0", "3", "ghost"],
+                "confidence": "high",
+            },
+            ensure_ascii=False,
+        )
+    ]
+    parsed = eval_answer._answer(llm, "问题", results)
+    assert parsed["answer"] == "回答"
+    assert parsed["citations"] == ["m1", "m2"]
+    assert "error" not in parsed
+
+    assert eval_answer._citations("1", results) == []
+    assert eval_answer._citations(["0", "2", "[02]", "99"], results) == ["m2"]
+
+
+def test_run_numeric_citations_raise_citation_accuracy(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_questions([{"id": "m1", "question": "问题一", "project": "proj"}])
+    _stub_search(
+        monkeypatch,
+        {
+            "问题一": {
+                "ok": True,
+                "results": [
+                    {"id": "m1", "memory": "标准记忆一", "confidence": 0.9},
+                    {"id": "m2", "memory": "材料二", "confidence": 0.8},
+                ],
+            }
+        },
+    )
+    llm = FakeLLM()
+    llm.responses = [
+        json.dumps({"answer": "答案一", "citations": [1, "[2]"], "confidence": "high"}),
+        json.dumps({"verdict": "correct", "reason": "与标准一致"}),
+    ]
+
+    result = eval_answer.run(llm=llm)
+
+    row = result["results"][0]
+    assert row["citations"] == ["m1", "m2"]
+    assert row["verdict"] == "correct"
+    assert result["summary"]["retrieved"] == 1
+    assert result["summary"]["citation_accuracy"] == 1.0
 
 
 def test_answer_parses_fenced_and_prose_json() -> None:
@@ -324,7 +375,9 @@ def test_judge_invalid_json_falls_back_to_review_without_raising(
     )
     llm = FakeLLM()
     llm.responses = [
-        json.dumps({"answer": "答案", "citations": ["m1"], "confidence": "high"}, ensure_ascii=False),
+        json.dumps(
+            {"answer": "答案", "citations": ["m1"], "confidence": "high"}, ensure_ascii=False
+        ),
         "裁判不是 JSON",
     ]
 
@@ -707,9 +760,7 @@ def test_record_result_reports_retrieval_misses_from_queries_and_retrieved(
 
 
 def test_diagnostics_page_contract_for_answer_panel() -> None:
-    page = (ROOT / "web" / "src" / "pages" / "DiagnosticsPage.tsx").read_text(
-        encoding="utf-8"
-    )
+    page = (ROOT / "web" / "src" / "pages" / "DiagnosticsPage.tsx").read_text(encoding="utf-8")
 
     assert "{ value: 'answer', label: '答案评测' }" in page
     for label in ("题数", "正确", "部分", "错误", "检索未命中", "答案准确率"):

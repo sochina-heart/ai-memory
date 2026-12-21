@@ -435,6 +435,18 @@ def _rewrite_eval(manual: bool) -> Outcome:
     return Outcome(text=str(result.get("text") or "查询改写评测已开始"), record=False)
 
 
+def _injection_eval(manual: bool) -> Outcome:
+    from app import injection_eval
+
+    if not manual:
+        injection_eval.maybe_due()
+        return Outcome(record=False)
+    result = injection_eval.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "注入评测失败"), record=False)
+    return Outcome(text=str(result.get("text") or "注入评测已开始"), record=False)
+
+
 def _gap_cluster(manual: bool) -> Outcome:
     from app import gap_clusters
 
@@ -503,6 +515,7 @@ JOBS: dict[str, Job] = {
         Job("eval_feedback", _eval_feedback),
         Job("eval_answer", _eval_answer),
         Job("rewrite_eval", _rewrite_eval),
+        Job("injection_eval", _injection_eval),
         Job("gap_cluster", _gap_cluster),
         Job("conflict_review", _conflict_review),
     )
@@ -652,6 +665,12 @@ def run_due(
         rewrite_eval.maybe_due()
     except Exception:
         rt.logger.exception("rewrite eval pass failed")
+    try:
+        from app import injection_eval
+
+        injection_eval.maybe_due()
+    except Exception:
+        rt.logger.exception("injection eval pass failed")
     try:
         from app import gap_clusters
 

@@ -336,6 +336,7 @@ def reload_operator_switches() -> None:
     global EVAL_FEEDBACK_INTERVAL
     global EVAL_ANSWER, EVAL_ANSWER_INTERVAL, EVAL_ANSWER_LIMIT, EVAL_ANSWER_TOP_K
     global GAP_CLUSTER, GAP_CLUSTER_INTERVAL, GAP_CLUSTER_LIMIT, GAP_CLUSTER_DAYS
+    global GAP_CLUSTER_DRAFT
     global CONFLICT_REVIEW, CONFLICT_REVIEW_INTERVAL, CONFLICT_REVIEW_LIMIT
     global ONNX_RERANK, ONNX_RERANK_DIR, ONNX_RERANK_TOP_N, ONNX_RERANK_TIMEOUT_MS
     global ONNX_RERANK_MAX_LENGTH, ONNX_RERANK_THREADS
@@ -347,6 +348,7 @@ def reload_operator_switches() -> None:
     global BRIEF_COMPRESS_MAX_TOKENS
     global SKILL_DRAFT_LLM, SKILL_DRAFT_TIMEOUT_MS, SKILL_DRAFT_MIN, SKILL_DRAFT_DIR
     global REWRITE_EVAL, REWRITE_EVAL_INTERVAL, REWRITE_EVAL_LIMIT, REWRITE_EVAL_MODES
+    global INJECTION_EVAL, INJECTION_EVAL_INTERVAL
     global SMALL_LLM, SMALL_LLM_RATIO, SMALL_LLM_TASKS, SMALL_LLM_TIMEOUT_MS
     global SMALL_LLM_FALLBACK, SMALL_LLM_MAX_TOKENS
     global SMALL_LLM_PROVIDER, SMALL_LLM_MODEL, SMALL_LLM_BASE_URL, SMALL_LLM_API_KEY
@@ -414,32 +416,23 @@ def reload_operator_switches() -> None:
     HEALTH_REPORT_INTERVAL = _bounded_switch(
         "AI_MEMORY_HEALTH_REPORT_INTERVAL", 86400, 3600, 31622400
     )
-    HEALTH_CHECK_INTERVAL = _bounded_switch(
-        "AI_MEMORY_HEALTH_CHECK_INTERVAL", 3600, 60, 31622400
-    )
+    HEALTH_CHECK_INTERVAL = _bounded_switch("AI_MEMORY_HEALTH_CHECK_INTERVAL", 3600, 60, 31622400)
     # Off until the page turns it on. The clock reruns saved questions only.
     EVAL_RECALL = _env_bool("AI_MEMORY_EVAL_RECALL", False)
-    EVAL_RECALL_INTERVAL = _bounded_switch(
-        "AI_MEMORY_EVAL_RECALL_INTERVAL", 86400, 3600, 31622400
-    )
+    EVAL_RECALL_INTERVAL = _bounded_switch("AI_MEMORY_EVAL_RECALL_INTERVAL", 86400, 3600, 31622400)
     EVAL_RECALL_QUESTIONS = _bounded_switch("AI_MEMORY_EVAL_RECALL_QUESTIONS", 200, 20, 400)
-    EVAL_FEEDBACK_INTERVAL = _bounded_switch(
-        "AI_MEMORY_EVAL_FEEDBACK_INTERVAL", 3600, 60, 31622400
-    )
+    EVAL_FEEDBACK_INTERVAL = _bounded_switch("AI_MEMORY_EVAL_FEEDBACK_INTERVAL", 3600, 60, 31622400)
     # Answer-level eval and the two advisory passes. Off until the page turns
     # them on; each writes only under data/ and never changes a memory by itself.
     EVAL_ANSWER = _env_bool("AI_MEMORY_EVAL_ANSWER", False)
-    EVAL_ANSWER_INTERVAL = _bounded_switch(
-        "AI_MEMORY_EVAL_ANSWER_INTERVAL", 86400, 3600, 31622400
-    )
+    EVAL_ANSWER_INTERVAL = _bounded_switch("AI_MEMORY_EVAL_ANSWER_INTERVAL", 86400, 3600, 31622400)
     EVAL_ANSWER_LIMIT = _bounded_switch("AI_MEMORY_EVAL_ANSWER_LIMIT", 30, 1, 100)
     EVAL_ANSWER_TOP_K = _bounded_switch("AI_MEMORY_EVAL_ANSWER_TOP_K", 5, 1, 10)
     GAP_CLUSTER = _env_bool("AI_MEMORY_GAP_CLUSTER", False)
-    GAP_CLUSTER_INTERVAL = _bounded_switch(
-        "AI_MEMORY_GAP_CLUSTER_INTERVAL", 86400, 3600, 31622400
-    )
+    GAP_CLUSTER_INTERVAL = _bounded_switch("AI_MEMORY_GAP_CLUSTER_INTERVAL", 86400, 3600, 31622400)
     GAP_CLUSTER_LIMIT = _bounded_switch("AI_MEMORY_GAP_CLUSTER_LIMIT", 100, 10, 500)
     GAP_CLUSTER_DAYS = _bounded_switch("AI_MEMORY_GAP_CLUSTER_DAYS", 30, 1, 365)
+    GAP_CLUSTER_DRAFT = _env_bool("AI_MEMORY_GAP_CLUSTER_DRAFT", False)
     CONFLICT_REVIEW = _env_bool("AI_MEMORY_CONFLICT_REVIEW", False)
     CONFLICT_REVIEW_INTERVAL = _bounded_switch(
         "AI_MEMORY_CONFLICT_REVIEW_INTERVAL", 86400, 3600, 31622400
@@ -449,12 +442,8 @@ def reload_operator_switches() -> None:
     ONNX_RERANK = _env_bool("AI_MEMORY_ONNX_RERANK", False)
     ONNX_RERANK_DIR = _env("AI_MEMORY_ONNX_RERANK_DIR", "")
     ONNX_RERANK_TOP_N = _bounded_switch("AI_MEMORY_ONNX_RERANK_TOP_N", 20, 2, 20)
-    ONNX_RERANK_TIMEOUT_MS = _bounded_switch(
-        "AI_MEMORY_ONNX_RERANK_TIMEOUT_MS", 1500, 50, 60000
-    )
-    ONNX_RERANK_MAX_LENGTH = _bounded_switch(
-        "AI_MEMORY_ONNX_RERANK_MAX_LENGTH", 512, 64, 8192
-    )
+    ONNX_RERANK_TIMEOUT_MS = _bounded_switch("AI_MEMORY_ONNX_RERANK_TIMEOUT_MS", 1500, 50, 60000)
+    ONNX_RERANK_MAX_LENGTH = _bounded_switch("AI_MEMORY_ONNX_RERANK_MAX_LENGTH", 512, 64, 8192)
     ONNX_RERANK_THREADS = _bounded_switch("AI_MEMORY_ONNX_RERANK_THREADS", 4, 1, 64)
     rerank_provider = _env("AI_MEMORY_RERANK_PROVIDER", "onnx").strip().lower()
     RERANK_PROVIDER = (
@@ -463,20 +452,14 @@ def reload_operator_switches() -> None:
     RERANK_MODEL = _env("AI_MEMORY_RERANK_MODEL", "")
     RERANK_BASE_URL = _env("AI_MEMORY_RERANK_BASE_URL", "").rstrip("/")
     RERANK_API_KEY = _env("AI_MEMORY_RERANK_API_KEY", "")
-    RERANK_TIMEOUT_MS = _bounded_switch(
-        "AI_MEMORY_RERANK_TIMEOUT_MS", 15000, 100, 60000
-    )
+    RERANK_TIMEOUT_MS = _bounded_switch("AI_MEMORY_RERANK_TIMEOUT_MS", 15000, 100, 60000)
     INJECTION_WRITE = _env_bool("AI_MEMORY_INJECTION_WRITE", False)
     INJECTION_SEARCH = _env_bool("AI_MEMORY_INJECTION_SEARCH", False)
     INJECTION_DIR = _env("AI_MEMORY_INJECTION_DIR", "")
     INJECTION_THRESHOLD = _clamp01(_env_float("AI_MEMORY_INJECTION_THRESHOLD", 0.5))
     INJECTION_HIGH = _clamp01(_env_float("AI_MEMORY_INJECTION_HIGH", 0.9))
-    INJECTION_TIMEOUT_MS = _bounded_switch(
-        "AI_MEMORY_INJECTION_TIMEOUT_MS", 1500, 50, 60000
-    )
-    INJECTION_MAX_LENGTH = _bounded_switch(
-        "AI_MEMORY_INJECTION_MAX_LENGTH", 2048, 64, 8192
-    )
+    INJECTION_TIMEOUT_MS = _bounded_switch("AI_MEMORY_INJECTION_TIMEOUT_MS", 1500, 50, 60000)
+    INJECTION_MAX_LENGTH = _bounded_switch("AI_MEMORY_INJECTION_MAX_LENGTH", 2048, 64, 8192)
     INJECTION_THREADS = _bounded_switch("AI_MEMORY_INJECTION_THREADS", 4, 1, 64)
     QUERY_REWRITE = _env_bool("AI_MEMORY_QUERY_REWRITE", False)
     rewrite_mode = _env("AI_MEMORY_QUERY_REWRITE_MODE", "rewrite").strip().lower()
@@ -492,36 +475,30 @@ def reload_operator_switches() -> None:
     BRIEF_COMPRESS_TIMEOUT_MS = _bounded_switch(
         "AI_MEMORY_BRIEF_COMPRESS_TIMEOUT_MS", 15000, 100, 60000
     )
-    BRIEF_COMPRESS_CACHE_TTL = max(
-        0.0, _env_float("AI_MEMORY_BRIEF_COMPRESS_CACHE_TTL", 3600.0)
-    )
+    BRIEF_COMPRESS_CACHE_TTL = max(0.0, _env_float("AI_MEMORY_BRIEF_COMPRESS_CACHE_TTL", 3600.0))
     BRIEF_COMPRESS_MAX_TOKENS = _bounded_switch(
         "AI_MEMORY_BRIEF_COMPRESS_MAX_TOKENS", 4096, 256, 8192
     )
     SKILL_DRAFT_LLM = _env_bool("AI_MEMORY_SKILL_DRAFT_LLM", False)
-    SKILL_DRAFT_TIMEOUT_MS = _bounded_switch(
-        "AI_MEMORY_SKILL_DRAFT_TIMEOUT_MS", 5000, 100, 60000
-    )
+    SKILL_DRAFT_TIMEOUT_MS = _bounded_switch("AI_MEMORY_SKILL_DRAFT_TIMEOUT_MS", 5000, 100, 60000)
     SKILL_DRAFT_MIN = _bounded_switch("AI_MEMORY_SKILL_DRAFT_MIN", 3, 1, 100)
     SKILL_DRAFT_DIR = _env("AI_MEMORY_SKILL_DRAFT_DIR", "")
     REWRITE_EVAL = _env_bool("AI_MEMORY_REWRITE_EVAL", False)
     REWRITE_EVAL_INTERVAL = _bounded_switch(
         "AI_MEMORY_REWRITE_EVAL_INTERVAL", 86400, 3600, 31622400
     )
-    REWRITE_EVAL_LIMIT = _bounded_switch("AI_MEMORY_REWRITE_EVAL_LIMIT", 30, 1, 200)
-    REWRITE_EVAL_MODES = parse_rewrite_eval_modes(
-        os.getenv("AI_MEMORY_REWRITE_EVAL_MODES")
+    REWRITE_EVAL_LIMIT = _bounded_switch("AI_MEMORY_REWRITE_EVAL_LIMIT", 200, 1, 200)
+    REWRITE_EVAL_MODES = parse_rewrite_eval_modes(os.getenv("AI_MEMORY_REWRITE_EVAL_MODES"))
+    INJECTION_EVAL = _env_bool("AI_MEMORY_INJECTION_EVAL", False)
+    INJECTION_EVAL_INTERVAL = _bounded_switch(
+        "AI_MEMORY_INJECTION_EVAL_INTERVAL", 86400, 3600, 31622400
     )
     SMALL_LLM = _env_bool("AI_MEMORY_SMALL_LLM", False)
     SMALL_LLM_RATIO = _clamp01(_env_float("AI_MEMORY_SMALL_LLM_RATIO", 0.25))
     SMALL_LLM_TASKS = parse_small_llm_tasks(os.getenv("AI_MEMORY_SMALL_LLM_TASKS"))
-    SMALL_LLM_TIMEOUT_MS = _bounded_switch(
-        "AI_MEMORY_SMALL_LLM_TIMEOUT_MS", 30000, 100, 120000
-    )
+    SMALL_LLM_TIMEOUT_MS = _bounded_switch("AI_MEMORY_SMALL_LLM_TIMEOUT_MS", 30000, 100, 120000)
     SMALL_LLM_FALLBACK = _env_bool("AI_MEMORY_SMALL_LLM_FALLBACK", True)
-    SMALL_LLM_MAX_TOKENS = _bounded_switch(
-        "AI_MEMORY_SMALL_LLM_MAX_TOKENS", 512, 32, 4096
-    )
+    SMALL_LLM_MAX_TOKENS = _bounded_switch("AI_MEMORY_SMALL_LLM_MAX_TOKENS", 512, 32, 4096)
     small_provider = _env("AI_MEMORY_SMALL_LLM_PROVIDER", "openai").strip().lower()
     SMALL_LLM_PROVIDER = small_provider if small_provider in {"openai", "onnx"} else "openai"
     SMALL_LLM_MODEL = _env("AI_MEMORY_SMALL_LLM_MODEL", "")
@@ -533,9 +510,7 @@ def reload_operator_switches() -> None:
     # On by default. The pass writes a report and candidate rows. Auto-merge
     # stays off unless the page turns it on, and then only contains pairs.
     DEDUPE_SCAN = _env_bool("AI_MEMORY_DEDUPE_SCAN", True)
-    DEDUPE_SCAN_INTERVAL = _bounded_switch(
-        "AI_MEMORY_DEDUPE_SCAN_INTERVAL", 86400, 3600, 31622400
-    )
+    DEDUPE_SCAN_INTERVAL = _bounded_switch("AI_MEMORY_DEDUPE_SCAN_INTERVAL", 86400, 3600, 31622400)
     DEDUPE_AUTO_MERGE = _env_bool("AI_MEMORY_DEDUPE_AUTO_MERGE", False)
     DEDUPE_REVIEW = _env_bool("AI_MEMORY_DEDUPE_REVIEW", False)
     DEDUPE_REVIEW_INTERVAL = _bounded_switch(
@@ -943,6 +918,7 @@ GAP_CLUSTER = _env_bool("AI_MEMORY_GAP_CLUSTER", False)
 GAP_CLUSTER_INTERVAL = _bounded_switch("AI_MEMORY_GAP_CLUSTER_INTERVAL", 86400, 3600, 31622400)
 GAP_CLUSTER_LIMIT = _bounded_switch("AI_MEMORY_GAP_CLUSTER_LIMIT", 100, 10, 500)
 GAP_CLUSTER_DAYS = _bounded_switch("AI_MEMORY_GAP_CLUSTER_DAYS", 30, 1, 365)
+GAP_CLUSTER_DRAFT = _env_bool("AI_MEMORY_GAP_CLUSTER_DRAFT", False)
 CONFLICT_REVIEW = _env_bool("AI_MEMORY_CONFLICT_REVIEW", False)
 CONFLICT_REVIEW_INTERVAL = _bounded_switch(
     "AI_MEMORY_CONFLICT_REVIEW_INTERVAL", 86400, 3600, 31622400
@@ -972,27 +948,25 @@ QUERY_REWRITE = _env_bool("AI_MEMORY_QUERY_REWRITE", False)
 _rewrite_mode = _env("AI_MEMORY_QUERY_REWRITE_MODE", "rewrite").strip().lower()
 QUERY_REWRITE_MODE = _rewrite_mode if _rewrite_mode in {"rewrite", "hyde", "multi"} else "rewrite"
 QUERY_REWRITE_COUNT = _bounded_switch("AI_MEMORY_QUERY_REWRITE_COUNT", 3, 2, 5)
-QUERY_REWRITE_TIMEOUT_MS = _bounded_switch(
-    "AI_MEMORY_QUERY_REWRITE_TIMEOUT_MS", 5000, 100, 60000
-)
+QUERY_REWRITE_TIMEOUT_MS = _bounded_switch("AI_MEMORY_QUERY_REWRITE_TIMEOUT_MS", 5000, 100, 60000)
 BRIEF_COMPRESS = _env_bool("AI_MEMORY_BRIEF_COMPRESS", False)
 BRIEF_COMPRESS_TIMEOUT_MS = _bounded_switch(
     "AI_MEMORY_BRIEF_COMPRESS_TIMEOUT_MS", 15000, 100, 60000
 )
 BRIEF_COMPRESS_CACHE_TTL = max(0.0, _env_float("AI_MEMORY_BRIEF_COMPRESS_CACHE_TTL", 3600.0))
-BRIEF_COMPRESS_MAX_TOKENS = _bounded_switch(
-    "AI_MEMORY_BRIEF_COMPRESS_MAX_TOKENS", 4096, 256, 8192
-)
+BRIEF_COMPRESS_MAX_TOKENS = _bounded_switch("AI_MEMORY_BRIEF_COMPRESS_MAX_TOKENS", 4096, 256, 8192)
 SKILL_DRAFT_LLM = _env_bool("AI_MEMORY_SKILL_DRAFT_LLM", False)
 SKILL_DRAFT_TIMEOUT_MS = _bounded_switch("AI_MEMORY_SKILL_DRAFT_TIMEOUT_MS", 5000, 100, 60000)
 SKILL_DRAFT_MIN = _bounded_switch("AI_MEMORY_SKILL_DRAFT_MIN", 3, 1, 100)
 SKILL_DRAFT_DIR = _env("AI_MEMORY_SKILL_DRAFT_DIR", "")
 REWRITE_EVAL = _env_bool("AI_MEMORY_REWRITE_EVAL", False)
-REWRITE_EVAL_INTERVAL = _bounded_switch(
-    "AI_MEMORY_REWRITE_EVAL_INTERVAL", 86400, 3600, 31622400
-)
-REWRITE_EVAL_LIMIT = _bounded_switch("AI_MEMORY_REWRITE_EVAL_LIMIT", 30, 1, 200)
+REWRITE_EVAL_INTERVAL = _bounded_switch("AI_MEMORY_REWRITE_EVAL_INTERVAL", 86400, 3600, 31622400)
+REWRITE_EVAL_LIMIT = _bounded_switch("AI_MEMORY_REWRITE_EVAL_LIMIT", 200, 1, 200)
 REWRITE_EVAL_MODES = parse_rewrite_eval_modes(os.getenv("AI_MEMORY_REWRITE_EVAL_MODES"))
+INJECTION_EVAL = _env_bool("AI_MEMORY_INJECTION_EVAL", False)
+INJECTION_EVAL_INTERVAL = _bounded_switch(
+    "AI_MEMORY_INJECTION_EVAL_INTERVAL", 86400, 3600, 31622400
+)
 SMALL_LLM = _env_bool("AI_MEMORY_SMALL_LLM", False)
 SMALL_LLM_RATIO = _clamp01(_env_float("AI_MEMORY_SMALL_LLM_RATIO", 0.25))
 SMALL_LLM_TASKS = parse_small_llm_tasks(os.getenv("AI_MEMORY_SMALL_LLM_TASKS"))
@@ -1011,9 +985,7 @@ DEDUPE_SCAN = _env_bool("AI_MEMORY_DEDUPE_SCAN", True)
 DEDUPE_SCAN_INTERVAL = _bounded_switch("AI_MEMORY_DEDUPE_SCAN_INTERVAL", 86400, 3600, 31622400)
 DEDUPE_AUTO_MERGE = _env_bool("AI_MEMORY_DEDUPE_AUTO_MERGE", False)
 DEDUPE_REVIEW = _env_bool("AI_MEMORY_DEDUPE_REVIEW", False)
-DEDUPE_REVIEW_INTERVAL = _bounded_switch(
-    "AI_MEMORY_DEDUPE_REVIEW_INTERVAL", 86400, 3600, 31622400
-)
+DEDUPE_REVIEW_INTERVAL = _bounded_switch("AI_MEMORY_DEDUPE_REVIEW_INTERVAL", 86400, 3600, 31622400)
 VERSION_CHAIN_MAX = 32
 _COLD_SCROLL_OFFSET: Any = None
 # Backfill and evolve resume here so a quiet collection is not reread from the first id.
@@ -1772,6 +1744,8 @@ def _text_match_filter(text: str) -> models.Filter:
     """Nested so the hash OR stays mandatory on Qdrant versions that treat a
     top-level `should` as optional whenever `must` is also set."""
     digest = _text_digest(text)
+    # Exact-text payload fingerprint kept compatible with stored filters.
+    # nosemgrep: ai-memory-weak-hash
     raw_hash = hashlib.md5(text.encode("utf-8")).hexdigest()
     return models.Filter(
         should=[
@@ -2049,6 +2023,16 @@ def _reinforce(items: Sequence[dict[str, Any]]) -> None:
         item["last_accessed_at"] = now
 
 
+def retrieval_switches() -> dict[str, Any]:
+    """Snapshot the live retrieval-path switches for evaluation reports."""
+    return {
+        "query_rewrite": bool(QUERY_REWRITE),
+        "query_rewrite_mode": str(QUERY_REWRITE_MODE),
+        "onnx_rerank": bool(ONNX_RERANK),
+        "rerank_provider": str(RERANK_PROVIDER),
+    }
+
+
 def _llm_summary(
     prompt: str,
     system: str | None = None,
@@ -2066,22 +2050,14 @@ def _llm_summary(
         routed = small_llm.maybe_generate(messages, task=task)
         if routed is not None:
             return routed
-    generate = memory.llm.generate_response
-    if options:
-        try:
-            raw = generate(messages=messages, extra=dict(options))
-        except TypeError:
-            raw = generate(messages=messages)
-    else:
-        raw = generate(messages=messages)
-    if isinstance(raw, str):
-        return raw
-    if isinstance(raw, dict):
-        for key in ("content", "text"):
-            value = raw.get(key)
-            if isinstance(value, str):
-                return value
-    return str(raw or "")
+    from app import llm_observe
+
+    return llm_observe.invoke(
+        memory.llm,
+        messages,
+        task=task or "unknown",
+        options=options,
+    )
 
 
 def _enqueue_distill(user_id: str, memory_id: str) -> None:

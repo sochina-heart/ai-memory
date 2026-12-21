@@ -53,7 +53,7 @@ def write_report(name: str, body: dict[str, Any], *, prefix: str) -> Path | None
 def read_latest(name: str) -> dict[str, Any]:
     try:
         body = json.loads((directory(name) / "latest.json").read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except OSError, json.JSONDecodeError:
         return {}
     return body if isinstance(body, dict) else {}
 
@@ -74,14 +74,17 @@ def parse_object(raw: Any) -> dict[str, Any] | None:
     return body if isinstance(body, dict) else None
 
 
-def chat(llm: Any, system: str, prompt: str) -> str:
-    raw = llm.generate_response(
+def chat(llm: Any, system: str, prompt: str, *, task: str = "diagnostic") -> str:
+    from app import llm_observe
+
+    return llm_observe.invoke(
+        llm,
         [
             {"role": "system", "content": system},
             {"role": "user", "content": prompt},
-        ]
+        ],
+        task=task,
     )
-    return raw if isinstance(raw, str) else str(raw or "")
 
 
 def clean_text(value: Any, cap: int) -> str:
@@ -92,12 +95,12 @@ def clean_text(value: Any, cap: int) -> str:
 def as_int(value: Any) -> int | None:
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
 def as_float(value: Any) -> float | None:
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None

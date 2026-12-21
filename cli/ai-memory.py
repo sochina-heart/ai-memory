@@ -829,6 +829,8 @@ def _clip_ctx(text: str) -> str:
 
 
 def _is_duplicate(prompt: str) -> bool:
+    # Short prompt cache key, not a security primitive.
+    # nosemgrep: ai-memory-weak-hash
     key = hashlib.sha1(prompt.encode()).hexdigest()[:16]
     now = time.time()
     cache = _read_cache()
@@ -840,6 +842,8 @@ def _is_duplicate(prompt: str) -> bool:
 
 
 def _cache_write(prompt: str) -> None:
+    # Short prompt cache key, not a security primitive.
+    # nosemgrep: ai-memory-weak-hash
     key = hashlib.sha1(prompt.encode()).hexdigest()[:16]
     now = time.time()
     kept: dict = {}
@@ -870,6 +874,8 @@ def _trace(line: str) -> None:
 
 
 def _state_file(key: str) -> Path:
+    # Local dedupe state file name, not a security primitive.
+    # nosemgrep: ai-memory-weak-hash
     return HOOK_STATE / f"{hashlib.sha1(key.encode('utf-8')).hexdigest()[:16]}.json"
 
 
@@ -1229,9 +1235,7 @@ def _collect_core(cli: Client, project: str | None) -> dict:
             finally:
                 extra.close()
 
-        worker = threading.Thread(
-            target=fetch_project, name="ai-memory-core-project", daemon=True
-        )
+        worker = threading.Thread(target=fetch_project, name="ai-memory-core-project", daemon=True)
         worker.start()
         try:
             payloads = [_core_payload(cli, None)]

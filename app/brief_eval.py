@@ -94,9 +94,7 @@ def run(
         dict(item) for item in body.get("memories") or [] if isinstance(item, dict)
     ]
     original_core = [
-        str(item.get("memory") or "")
-        for item in body.get("core") or []
-        if isinstance(item, dict)
+        str(item.get("memory") or "") for item in body.get("core") or [] if isinstance(item, dict)
     ]
     if not original_memories:
         return {"ok": False, "error": "brief 没有可评测的记忆"}
@@ -150,9 +148,7 @@ def run(
         "key_tokens_kept": key_kept,
         "key_retention": round(key_kept / key_total, 4) if key_total else 1.0,
         "items_with_key_tokens": len(with_keys),
-        "items_full_key_retention": sum(
-            1 for row in with_keys if row["key_retention"] >= 1.0
-        ),
+        "items_full_key_retention": sum(1 for row in with_keys if row["key_retention"] >= 1.0),
         "fallback": not bool(compressed_body.get("compressed")),
         "core_unchanged": original_core == after_core,
         "elapsed_ms": round(elapsed_ms, 1),
@@ -171,7 +167,14 @@ def run(
         "summary": summary,
         "items": rows,
     }
+    previous_report = diag.read_latest("brief-compress")
     archived = diag.write_report("brief-compress", report, prefix="brief")
+    try:
+        from app import eval_regression
+
+        eval_regression.check("brief_eval", report, previous_report)
+    except Exception:
+        rt.logger.warning("brief eval regression check failed", exc_info=True)
     if report_path is not None:
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(

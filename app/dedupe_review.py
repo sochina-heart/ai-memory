@@ -279,11 +279,15 @@ def _review_one(
     )
     started = time.perf_counter()
     try:
-        raw = llm.generate_response(
+        from app import llm_observe
+
+        raw = llm_observe.invoke(
+            llm,
             [
                 {"role": "system", "content": _SYSTEM},
                 {"role": "user", "content": prompt},
-            ]
+            ],
+            task="dedupe_review",
         )
     except Exception as exc:  # noqa: BLE001 - one failed pair must not stop the batch
         elapsed = (time.perf_counter() - started) * 1000.0

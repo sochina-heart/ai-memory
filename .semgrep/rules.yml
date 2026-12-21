@@ -1,0 +1,63 @@
+rules:
+  - id: ai-memory-ssrf-urlopen
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Validate that the URL uses http(s) before urllib.request.urlopen; reject
+      file:// and other schemes to avoid SSRF/local-file reads. Add
+      `# nosemgrep: ai-memory-ssrf-urlopen` only where the caller already
+      validates the scheme.
+    paths:
+      include:
+        - app/
+        - cli/
+        - scripts/
+        - guard_service.py
+    pattern-either:
+      - pattern: urllib.request.urlopen(...)
+      - pattern: urlopen(...)
+
+  - id: ai-memory-dynamic-sql
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not build SQL statements with f-strings, percent formatting, or
+      concatenation from variables. Pass bound parameters with `?` instead.
+      Add `# nosemgrep: ai-memory-dynamic-sql` only for fixed internal
+      identifiers/placeholders, never for request input.
+    paths:
+      include:
+        - app/
+        - cli/
+        - scripts/
+        - guard_service.py
+    pattern-either:
+      - pattern: $CONN.execute(f"...", ...)
+      - pattern: $CONN.execute(f"""...""", ...)
+      - pattern: $CONN.execute($SQL + $OTHER, ...)
+      - pattern: $CONN.execute($SQL.format(...), ...)
+      - pattern: $CONN.execute($SQL % ..., ...)
+      - pattern: $CONN.executescript(f"...", ...)
+
+  - id: ai-memory-weak-hash
+    languages: [python]
+    severity: ERROR
+    message: >-
+      MD5/SHA1 are weak hashes. Use a SHA-256+ digest for security decisions,
+      or mark non-security content fingerprints with
+      `hashlib.new(..., usedforsecurity=False)` / `# nosemgrep:
+      ai-memory-weak-hash`.
+    paths:
+      include:
+        - app/
+        - cli/
+        - scripts/
+        - guard_service.py
+    patterns:
+      - pattern-either:
+          - pattern: hashlib.md5(...)
+          - pattern: hashlib.sha1(...)
+          - pattern: hashlib.new("md5", ...)
+          - pattern: hashlib.new("sha1", ...)
+      - pattern-not: hashlib.sha1(..., usedforsecurity=False)
+      - pattern-not: hashlib.md5(..., usedforsecurity=False)

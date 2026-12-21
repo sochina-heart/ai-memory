@@ -60,7 +60,7 @@ def _parse(stamp: str) -> datetime | None:
 def _read_state_unlocked() -> dict[str, str]:
     try:
         body = json.loads(state_path().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except OSError, json.JSONDecodeError:
         return {"last_finished": ""}
     if not isinstance(body, dict):
         return {"last_finished": ""}
@@ -114,12 +114,10 @@ def _percentile(values: list[float], share: float) -> float:
     return round(ordered[index], 1)
 
 
-def _load_questions(
-    path: Path, limit: int | None
-) -> tuple[list[dict[str, Any]], list[str]]:
+def _load_questions(path: Path, limit: int | None) -> tuple[list[dict[str, Any]], list[str]]:
     try:
         body = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except OSError, json.JSONDecodeError:
         return [], []
     if not isinstance(body, dict):
         return [], []
@@ -138,7 +136,7 @@ def _load_questions(
                 }
             )
     abstain = [str(text).strip() for text in body.get("abstain") or [] if str(text).strip()]
-    if limit is not None and limit > 0:
+    if limit is not None and limit > 0 and limit < len(items):
         items = items[:limit]
         abstain = abstain[: min(len(abstain), max(5, min(10, limit)))]
     return items, abstain
@@ -180,22 +178,43 @@ def _strategy_ids(
     top_k: int,
     count: int,
     timeout_ms: int,
-) -> tuple[list[str], float, bool]:
+    baseline_ids: list[str],
+    baseline_payload: dict[str, Any],
+    baseline_ms: float,
+) -> tuple[list[str], float, bool, str]:
+    from app.ai_memory_search import _rewrite_triggered
+
+    content = (question or "").strip()
+    if not content or len(content) > rt.MAX_QUERY_CHARS or not _rewrite_triggered(baseline_payload):
+        return list(baseline_ids), baseline_ms, False, "skipped"
     started = time.perf_counter()
     rewritten = query_rewrite.rewrite_queries(
         question, mode=mode, count=count, timeout_ms=timeout_ms
     )
     if rewritten is None:
-        payload, _search_ms = _search(question, project, top_k)
-        return _ids(payload), (time.perf_counter() - started) * 1000.0, False
+        return list(baseline_ids), (time.perf_counter() - started) * 1000.0, False, "fallback"
     if rewritten.mode == "multi":
         candidates = [question, *[item for item in rewritten.queries if item != question]]
-        groups = [_ids(_search(candidate, project, top_k)[0]) for candidate in candidates]
-        return _merge_ids(groups, rt.HYBRID_RRF_K)[:top_k], (
-            time.perf_counter() - started
-        ) * 1000.0, True
+        groups: list[list[str]] = []
+        for candidate in candidates:
+            payload, _search_ms = _search(candidate, project, top_k)
+            ids = _ids(payload)
+            if payload.get("ok") is True and ids:
+                groups.append(ids)
+        if not groups:
+            return list(baseline_ids), (time.perf_counter() - started) * 1000.0, False, "fallback"
+        return (
+            _merge_ids(groups, rt.HYBRID_RRF_K)[:top_k],
+            (time.perf_counter() - started) * 1000.0,
+            True,
+            "applied",
+        )
     payload, _search_ms = _search(rewritten.queries[0], project, top_k)
-    return _ids(payload), (time.perf_counter() - started) * 1000.0, True
+    ids = _ids(payload)
+    elapsed = (time.perf_counter() - started) * 1000.0
+    if payload.get("ok") is not True or not ids:
+        return list(baseline_ids), elapsed, False, "fallback"
+    return ids, elapsed, True, "applied"
 
 
 def run(
@@ -212,13 +231,12 @@ def run(
     path = questions or questions_path()
     chosen_modes = list(modes or rt.REWRITE_EVAL_MODES)
     chosen_count = int(rt.QUERY_REWRITE_COUNT if count is None else count)
-    chosen_timeout = int(
-        rt.QUERY_REWRITE_TIMEOUT_MS if timeout_ms is None else timeout_ms
-    )
+    chosen_timeout = int(rt.QUERY_REWRITE_TIMEOUT_MS if timeout_ms is None else timeout_ms)
     items, abstain = _load_questions(path, limit)
     if not items:
         return {"ok": False, "error": "没有可用题面"}
     rt._connect_memory()
+    switches = rt.retrieval_switches()
     saved_rewrite = getattr(rt, "QUERY_REWRITE", False)
     rt.QUERY_REWRITE = False
     token = rt.QUIET_READ.set(True)
@@ -226,6 +244,8 @@ def run(
     baseline_latency: list[float] = []
     mode_latency: dict[str, list[float]] = {mode: [] for mode in chosen_modes}
     mode_fallbacks: dict[str, int] = {mode: 0 for mode in chosen_modes}
+    mode_triggers: dict[str, int] = {mode: 0 for mode in chosen_modes}
+    mode_skipped: dict[str, int] = {mode: 0 for mode in chosen_modes}
     abstain_stats: dict[str, dict[str, int]] = {
         "baseline": {"queries": len(abstain), "returned": 0},
         **{mode: {"queries": len(abstain), "returned": 0} for mode in chosen_modes},
@@ -250,16 +270,23 @@ def run(
                 "modes": {},
             }
             for mode in chosen_modes:
-                ids, elapsed_ms, rewrote = _strategy_ids(
+                ids, elapsed_ms, rewrote, status = _strategy_ids(
                     item["question"],
                     item["project"],
                     mode=mode,
                     top_k=top_k,
                     count=chosen_count,
                     timeout_ms=chosen_timeout,
+                    baseline_ids=baseline_ids,
+                    baseline_payload=base_payload,
+                    baseline_ms=base_ms,
                 )
-                if not rewrote:
+                if status == "fallback":
                     mode_fallbacks[mode] += 1
+                elif status == "skipped":
+                    mode_skipped[mode] += 1
+                if status in {"applied", "fallback"}:
+                    mode_triggers[mode] += 1
                 mode_latency[mode].append(elapsed_ms)
                 row["modes"][mode] = {
                     "ids": ids,
@@ -269,18 +296,28 @@ def run(
                 }
             results.append(row)
         for question in abstain:
-            base_payload, _ = _search(question, None, top_k)
-            if _ids(base_payload):
+            base_payload, base_ms = _search(question, None, top_k)
+            base_ids = _ids(base_payload)
+            if base_ids:
                 abstain_stats["baseline"]["returned"] += 1
             for mode in chosen_modes:
-                ids, _elapsed, _rewrote = _strategy_ids(
+                ids, _elapsed, _rewrote, status = _strategy_ids(
                     question,
                     None,
                     mode=mode,
                     top_k=top_k,
                     count=chosen_count,
                     timeout_ms=chosen_timeout,
+                    baseline_ids=base_ids,
+                    baseline_payload=base_payload,
+                    baseline_ms=base_ms,
                 )
+                if status == "fallback":
+                    mode_fallbacks[mode] += 1
+                elif status == "skipped":
+                    mode_skipped[mode] += 1
+                if status in {"applied", "fallback"}:
+                    mode_triggers[mode] += 1
                 if ids:
                     abstain_stats[mode]["returned"] += 1
     finally:
@@ -289,23 +326,15 @@ def run(
 
     answered = [row for row in results if row["ok"]]
     total = len(answered)
-    baseline_recall = (
-        sum(1 for row in answered if row["baseline_rank"]) / total if total else 0.0
-    )
+    baseline_recall = sum(1 for row in answered if row["baseline_rank"]) / total if total else 0.0
     baseline_top1 = (
         sum(1 for row in answered if row["baseline_rank"] == 1) / total if total else 0.0
     )
     summaries: dict[str, Any] = {}
     for mode in chosen_modes:
-        recall = (
-            sum(1 for row in answered if row["modes"][mode]["rank"]) / total
-            if total
-            else 0.0
-        )
+        recall = sum(1 for row in answered if row["modes"][mode]["rank"]) / total if total else 0.0
         top1 = (
-            sum(1 for row in answered if row["modes"][mode]["rank"] == 1) / total
-            if total
-            else 0.0
+            sum(1 for row in answered if row["modes"][mode]["rank"] == 1) / total if total else 0.0
         )
         latencies = mode_latency[mode]
         summaries[mode] = {
@@ -318,6 +347,8 @@ def run(
             "latency_p50_ms": _percentile(latencies, 0.5),
             "latency_p95_ms": _percentile(latencies, 0.95),
             "rewrite_fallbacks": mode_fallbacks[mode],
+            "rewrite_triggers": mode_triggers[mode],
+            "rewrite_skipped": mode_skipped[mode],
             "abstain_queries": abstain_stats[mode]["queries"],
             "abstain_returned": abstain_stats[mode]["returned"],
         }
@@ -334,6 +365,7 @@ def run(
             "timeout_ms": chosen_timeout,
             "limit": limit,
             "modes": chosen_modes,
+            **switches,
         },
         "summary": {
             "queries": total,
@@ -349,7 +381,14 @@ def run(
         },
         "results": results,
     }
+    previous_report = diag.read_latest("rewrite")
     archived = diag.write_report("rewrite", report, prefix="rewrite")
+    try:
+        from app import eval_regression
+
+        eval_regression.check("rewrite_eval", report, previous_report)
+    except Exception:
+        rt.logger.warning("rewrite eval regression check failed", exc_info=True)
     if report_path is not None:
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(

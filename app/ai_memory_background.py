@@ -123,6 +123,8 @@ def _put_payload_text(payload: dict[str, Any], text: str) -> None:
     else:
         payload["data"] = text
     if "hash" in payload:
+        # Exact-text payload fingerprint kept compatible with existing points.
+        # nosemgrep: ai-memory-weak-hash
         payload["hash"] = hashlib.md5(text.encode("utf-8")).hexdigest()
     if "norm_hash" in payload:
         payload["norm_hash"] = policy.text_digest(text)
@@ -4414,6 +4416,7 @@ def memory_health() -> dict[str, Any]:
             "rrf_k": rt.HYBRID_RRF_K,
             "onnx": onnx_status.health_payload(),
             "small_llm": _small_llm_status(),
+            "llm": _llm_observe_status(),
             "dedupe_enabled": rt.DEDUPE_ENABLED,
             "auth_required": bool(rt.ACCESS_TOKEN),
             "daily_summary": rt.DAILY_SUMMARY,
@@ -4481,6 +4484,16 @@ def _small_llm_status() -> dict[str, Any]:
     except Exception:
         rt.logger.warning("small llm status read failed", exc_info=True)
         return {"enabled": False, "error": "status_unavailable"}
+
+
+def _llm_observe_status() -> dict[str, Any]:
+    try:
+        from app import metrics
+
+        return metrics.llm_snapshot()
+    except Exception:
+        rt.logger.warning("llm observation status read failed", exc_info=True)
+        return {"error": "status_unavailable"}
 
 
 def _mcp_transport_security() -> Any:
@@ -4937,6 +4950,9 @@ _RUNTIME_HOT = frozenset(
         "AI_MEMORY_REWRITE_EVAL_INTERVAL",
         "AI_MEMORY_REWRITE_EVAL_LIMIT",
         "AI_MEMORY_REWRITE_EVAL_MODES",
+        "AI_MEMORY_INJECTION_EVAL",
+        "AI_MEMORY_INJECTION_EVAL_INTERVAL",
+        "AI_MEMORY_GAP_CLUSTER_DRAFT",
     }
 )
 _LIVE_ENV_KEYS = {

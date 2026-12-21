@@ -116,9 +116,7 @@ def _join() -> None:
 @pytest.fixture(autouse=True)
 def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", tmp_path / "ai-memory.sqlite")
-    monkeypatch.setattr(
-        diag, "directory", lambda name: tmp_path / "data" / name
-    )
+    monkeypatch.setattr(diag, "directory", lambda name: tmp_path / "data" / name)
     monkeypatch.setattr(conflict_review, "_BUSY", False)
     monkeypatch.setattr(conflict_review, "_THREAD", None)
     monkeypatch.setattr(
@@ -142,9 +140,7 @@ def live_runtime(monkeypatch: pytest.MonkeyPatch) -> Any:
         setattr(rt, name, value)
 
 
-def _runtime_store(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> secret_store.SecretStore:
+def _runtime_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> secret_store.SecretStore:
     database = tmp_path / "secrets.sqlite"
     key_file = tmp_path / "secrets.key"
     monkeypatch.setenv("AI_MEMORY_SECRETS_PATH", str(database))
@@ -170,9 +166,7 @@ def test_pairs_reads_dedupe_first_then_same_scope_layers_without_duplicates(
         category="fact",
     )
     world.add("core2", text, user_id=marks.test_user("bob"), core=True)
-    world.add(
-        "sum2", text, user_id=marks.test_user("bob"), source=policy.SUMMARY_LAYER_SOURCE
-    )
+    world.add("sum2", text, user_id=marks.test_user("bob"), source=policy.SUMMARY_LAYER_SOURCE)
     world.add(
         "hidden_sum",
         text,
@@ -180,20 +174,23 @@ def test_pairs_reads_dedupe_first_then_same_scope_layers_without_duplicates(
         source=policy.SUMMARY_LAYER_SOURCE,
         invalid_at="2020-01-01T00:00:00+00:00",
     )
-    assert dedupe_candidates.upsert(
-        rt.BACKUP_HISTORY_DB,
-        [
-            {
-                "left_id": "core1",
-                "right_id": "fact1",
-                "suggested_keep": "core1",
-                "relation": "near",
-                "cosine": 0.95,
-                "user_id": USER,
-                "project": "",
-            }
-        ],
-    ) == 1
+    assert (
+        dedupe_candidates.upsert(
+            rt.BACKUP_HISTORY_DB,
+            [
+                {
+                    "left_id": "core1",
+                    "right_id": "fact1",
+                    "suggested_keep": "core1",
+                    "relation": "near",
+                    "cosine": 0.95,
+                    "user_id": USER,
+                    "project": "",
+                }
+            ],
+        )
+        == 1
+    )
 
     pairs = conflict_review._pairs(10)
 
@@ -210,14 +207,8 @@ def test_pairs_reads_dedupe_first_then_same_scope_layers_without_duplicates(
         frozenset(("core2", "sum2")),
     } == set(keys)
     # 跨 scope 不配对：核心与摘要只在各自 user_id 内组合。
-    assert all(
-        "core1" not in key or "sum2" not in key
-        for key in keys
-    )
-    assert all(
-        "core2" not in key or "sum1" not in key
-        for key in keys
-    )
+    assert all("core1" not in key or "sum2" not in key for key in keys)
+    assert all("core2" not in key or "sum1" not in key for key in keys)
     assert all("hidden_sum" not in key for key in keys)
     limited = conflict_review._pairs(2)
     assert len(limited) <= 2
@@ -247,9 +238,7 @@ def test_review_one_returns_keep_drop_and_suggestion_for_supersede_or_stale(
         )
     ]
 
-    item = conflict_review._review_one(
-        pair, {"data": "左侧"}, {"data": "右侧"}, llm
-    )
+    item = conflict_review._review_one(pair, {"data": "左侧"}, {"data": "右侧"}, llm)
 
     assert item["action"] == action
     assert item["keep_id"] == keep_id
@@ -312,9 +301,7 @@ def test_review_one_maps_invalid_side_or_action_to_review(
     llm = FakeLLM()
     llm.responses = [json.dumps(raw, ensure_ascii=False)]
 
-    item = conflict_review._review_one(
-        _pair(), {"data": "左"}, {"data": "右"}, llm
-    )
+    item = conflict_review._review_one(_pair(), {"data": "左"}, {"data": "右"}, llm)
 
     assert item["action"] == "review"
     assert item["keep_id"] is None
@@ -359,9 +346,7 @@ def test_run_marks_bad_pairs_and_keeps_going_when_model_throws(
     assert result["ok"] is True
     assert result["meta"]["pairs"] == 5
     assert len(result["suggestions"]) == 5
-    by_pair = {
-        (item["left_id"], item["right_id"]): item for item in result["suggestions"]
-    }
+    by_pair = {(item["left_id"], item["right_id"]): item for item in result["suggestions"]}
     assert by_pair[("a1", "a2")]["action"] == "ignore"
     assert "error" not in by_pair[("a1", "a2")]
     assert by_pair[("b1", "b2")]["action"] == "review"
@@ -398,14 +383,12 @@ def test_decide_accepted_marks_drop_side_and_updates_chain_and_cache(
     assert drop["valid_to"] == drop["invalid_at"]
     assert world.points["a1"]["supersedes"] == "a2"
     assert any(
-        call.get("new_id") == "a1" and call.get("old_id") == "a2"
-        for call in world.graph.superseded
+        call.get("new_id") == "a1" and call.get("old_id") == "a2" for call in world.graph.superseded
     )
     assert "a2" not in rt.HYBRID_CACHE._owner
     audit = memory_audit.listing("a2")["records"]
     assert any(
-        row["action"] == "conflict_supersede" and row["tool"] == "conflict_review"
-        for row in audit
+        row["action"] == "conflict_supersede" and row["tool"] == "conflict_review" for row in audit
     )
     assert rt.WRITE_LOCK.acquire(blocking=False) is True
     rt.WRITE_LOCK.release()
@@ -554,9 +537,7 @@ def test_snapshot_merges_decisions_and_health_summary_has_only_counts_and_ids(
     monkeypatch.setattr(graphiti_memory, "enabled", lambda: False)
     report = health_report.build()
     assert report["conflicts"] == summary
-    assert "SECRET_CONFLICT_REASON" not in json.dumps(
-        report["conflicts"], ensure_ascii=False
-    )
+    assert "SECRET_CONFLICT_REASON" not in json.dumps(report["conflicts"], ensure_ascii=False)
 
 
 def test_conflict_review_routes_read_run_refuse_and_decide(
@@ -585,9 +566,7 @@ def test_conflict_review_routes_read_run_refuse_and_decide(
         assert key in view
     assert view["suggestions"][0]["suggestion_id"] == sid
 
-    monkeypatch.setattr(
-        conflict_review, "start", lambda: {"ok": True, "text": "冲突巡检已开始"}
-    )
+    monkeypatch.setattr(conflict_review, "start", lambda: {"ok": True, "text": "冲突巡检已开始"})
     status, started = dashboard.handle(
         "POST",
         "/dashboard/conflict-review",
@@ -599,9 +578,7 @@ def test_conflict_review_routes_read_run_refuse_and_decide(
     assert started["ok"] is True
     assert started["text"] == "冲突巡检已开始"
 
-    monkeypatch.setattr(
-        conflict_review, "start", lambda: {"ok": False, "error": "冲突巡检进行中"}
-    )
+    monkeypatch.setattr(conflict_review, "start", lambda: {"ok": False, "error": "冲突巡检进行中"})
     status, refused = dashboard.handle(
         "POST",
         "/dashboard/conflict-review",
@@ -623,13 +600,16 @@ def test_conflict_review_routes_read_run_refuse_and_decide(
     assert status == 400
     assert bad["ok"] is False
     assert bad["error"] == "decision must be accepted or dismissed"
-    assert dashboard.handle(
-        "POST",
-        "/dashboard/conflict-review/decide",
-        {},
-        {"suggestion_id": sid},
-        journal=_journal(tmp_path),
-    )[0] == 400
+    assert (
+        dashboard.handle(
+            "POST",
+            "/dashboard/conflict-review/decide",
+            {},
+            {"suggestion_id": sid},
+            journal=_journal(tmp_path),
+        )[0]
+        == 400
+    )
 
     status, decided = dashboard.handle(
         "POST",
@@ -643,9 +623,7 @@ def test_conflict_review_routes_read_run_refuse_and_decide(
     assert decided["decided"]["ok"] is True
     assert decided["decided"]["applied"] is True
     assert decided["decided"]["suggestion"]["decision"]["decision"] == "accepted"
-    updated = next(
-        item for item in decided["suggestions"] if item["suggestion_id"] == sid
-    )
+    updated = next(item for item in decided["suggestions"] if item["suggestion_id"] == sid)
     assert updated["decision"]["decision"] == "accepted"
     assert updated["decision"]["applied"] is True
     assert world.points["a2"]["superseded_by"] == "a1"
@@ -656,9 +634,7 @@ def test_maybe_due_respects_off_interval_and_running(
 ) -> None:
     monkeypatch.setattr(rt, "CONFLICT_REVIEW", False)
     started: list[bool] = []
-    monkeypatch.setattr(
-        conflict_review, "start", lambda: started.append(True) or {"ok": True}
-    )
+    monkeypatch.setattr(conflict_review, "start", lambda: started.append(True) or {"ok": True})
     conflict_review.maybe_due()
     assert started == []
 
@@ -745,9 +721,7 @@ def test_worker_writes_conflict_review_log_and_schedules_marks_running(
 
 
 def test_diagnostics_page_contract_for_conflict_panel() -> None:
-    page = (ROOT / "web" / "src" / "pages" / "DiagnosticsPage.tsx").read_text(
-        encoding="utf-8"
-    )
+    page = (ROOT / "web" / "src" / "pages" / "DiagnosticsPage.tsx").read_text(encoding="utf-8")
 
     assert "{ value: 'conflicts', label: '冲突建议' }" in page
     for header in ("动作", "两侧", "建议", "理由", "状态", "操作"):
@@ -765,7 +739,9 @@ def test_diagnostics_page_contract_for_conflict_panel() -> None:
     assert ">\n                            忽略\n" in page
     assert "标为已失效" in page and "只记录确认，不修改记忆" in page
     assert "只记录忽略，不修改记忆" in page
-    assert "pending.suggestion.action === 'supersede' || pending.suggestion.action === 'stale'" in page
+    assert (
+        "pending.suggestion.action === 'supersede' || pending.suggestion.action === 'stale'" in page
+    )
     assert "memory_add" not in page
     assert "addMemory" not in page
 
@@ -906,3 +882,269 @@ def test_three_diagnostic_jobs_save_live_and_field_views_expose_ranges(
         assert view["group"] == "定时任务"
         assert view.get("low") == low
         assert view.get("high") == high
+
+
+def _make_super(world: World, left: str, right: str, action: str = "supersede") -> str:
+    world.add(left, f"新决定：{left}", user_id=USER)
+    world.add(right, f"旧决定：{right}", user_id=USER)
+    suggestion = _suggestion(
+        _pair(left, right),
+        action,
+        keep_id=left,
+        drop_id=right,
+        reason="旧的被新的取代",
+        suggested="保留新决定",
+    )
+    _write_latest([suggestion])
+    return str(suggestion["suggestion_id"])
+
+
+def _write_archive_file(name: str, suggestions: list[dict[str, Any]]) -> Path:
+    folder = conflict_review.directory()
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_text(
+        json.dumps(
+            {
+                "meta": {
+                    "ran_at": "2026-12-20T10:00:00+08:00",
+                    "elapsed_ms": 1.0,
+                    "pairs": len(suggestions),
+                    "reviewed": len(suggestions),
+                    "supersede": 0,
+                    "stale": 0,
+                    "conflict": len(suggestions),
+                    "duplicate": 0,
+                    "ignore": 0,
+                    "review": 0,
+                    "failed": 0,
+                    "model": "m",
+                    "limit": 20,
+                },
+                "suggestions": suggestions,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_conflict_route_selects_archived_report_and_reports_missing_or_unsafe_name(
+    world: World,
+    tmp_path: Path,
+) -> None:
+    sid = _setup_supersede(world)
+    archived = _suggestion(
+        _pair("z1", "z2"),
+        "conflict",
+        reason="两边有矛盾",
+        suggested="人工判断",
+    )
+    archive_name = "conflict-20261220T010000Z.json"
+    _write_archive_file(archive_name, [archived])
+    dismissed = conflict_review.decide(str(archived["suggestion_id"]), "dismissed")
+    assert dismissed["ok"] is True
+
+    journal = _journal(tmp_path)
+    status, view = dashboard.handle("GET", "/dashboard/conflict-review", {}, None, journal=journal)
+    assert status == 200
+    assert view["selected_report"] == "latest.json"
+    assert view["report_error"] == ""
+    names = {item["name"] for item in view["reports"]}
+    assert "latest.json" in names and archive_name in names
+    assert any(item["latest"] is True and item["name"] == "latest.json" for item in view["reports"])
+
+    status, history = dashboard.handle(
+        "GET", "/dashboard/conflict-review", {"report": archive_name}, None, journal=journal
+    )
+    assert status == 200
+    assert history["selected_report"] == archive_name
+    assert history["report_error"] == ""
+    assert [item["suggestion_id"] for item in history["suggestions"]] == [archived["suggestion_id"]]
+    assert history["suggestions"][0]["decision"]["decision"] == "dismissed"
+    assert all(item["suggestion_id"] != sid for item in history["suggestions"])
+
+    for bad in ("conflict-nope.json", "../conflict-20261220T010000Z.json", "sub/x.json"):
+        status, missing = dashboard.handle(
+            "GET", "/dashboard/conflict-review", {"report": bad}, None, journal=journal
+        )
+        assert status == 200
+        assert missing["suggestions"] == []
+        assert missing["selected_report"] == ""
+        assert missing["report_error"] == "没有这份报告"
+
+
+def test_decide_after_latest_overwritten_finds_archived_suggestion_and_merges_decision(
+    world: World,
+    tmp_path: Path,
+) -> None:
+    sid = _setup_supersede(world)
+    archive_name = next(
+        item["name"] for item in conflict_review.reports() if item["name"] != "latest.json"
+    )
+    # A newer run overwrites latest.json without the old suggestion.
+    conflict_review.latest_path().write_text(
+        json.dumps(
+            {
+                "meta": {"ran_at": "2026-12-21T12:00:00+08:00", "pairs": 0},
+                "suggestions": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    status, decided = dashboard.handle(
+        "POST",
+        "/dashboard/conflict-review/decide",
+        {},
+        {"suggestion_id": sid, "decision": "accepted", "report": archive_name},
+        journal=_journal(tmp_path),
+    )
+    assert status == 200
+    assert decided["ok"] is True
+    assert decided["decided"]["ok"] is True and decided["decided"]["applied"] is True
+    shown = next(item for item in decided["suggestions"] if item["suggestion_id"] == sid)
+    assert shown["decision"]["decision"] == "accepted"
+    assert shown["decision"]["applied"] is True
+    assert world.points["a2"]["superseded_by"] == "a1"
+
+    status, view = dashboard.handle(
+        "GET",
+        "/dashboard/conflict-review",
+        {"report": archive_name},
+        None,
+        journal=_journal(tmp_path),
+    )
+    assert status == 200
+    assert view["suggestions"][0]["decision"]["decision"] == "accepted"
+
+
+@pytest.mark.parametrize("action", ["supersede", "stale"])
+def test_decide_revoked_clears_invalid_fields_restores_history_cache_and_audit(
+    world: World, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    monkeypatch.setattr(rt, "HYBRID_ENABLED", True)
+    world.add("a1", "新决定：用 Debian 13", user_id=USER)
+    world.add("a2", "旧决定：用 Debian 12", user_id=USER, valid_to="2099-01-01T00:00:00+00:00")
+    suggestion = _suggestion(
+        _pair("a1", "a2"),
+        action,
+        keep_id="a1",
+        drop_id="a2",
+        reason="新决定取代旧决定",
+        suggested="保留新决定",
+    )
+    _write_latest([suggestion])
+    sid = str(suggestion["suggestion_id"])
+    rt.HYBRID_CACHE.upsert(USER, "a2", "旧决定：用 Debian 12")
+    accepted = conflict_review.decide(sid, "accepted")
+    assert accepted["ok"] is True and accepted["applied"] is True
+    assert world.points["a2"]["superseded_by"] == "a1"
+    assert world.points["a1"]["supersedes"] == "a2"
+    assert "a2" not in rt.HYBRID_CACHE._owner
+
+    # Graph projection restore failure must not block the revoke.
+    def broken_restore(**kwargs: Any) -> None:
+        del kwargs
+        raise RuntimeError("graph down")
+
+    monkeypatch.setattr(rt.GRAPH, "restore_supersede", broken_restore, raising=False)
+    revoked = conflict_review.decide(sid, "revoked")
+    assert revoked["ok"] is True
+    assert revoked["applied"] is False and revoked["revoked"] is True
+    record = revoked["suggestion"]["decision"]
+    assert record["decision"] == "revoked"
+    assert record["revoked_at"] and record["applied"] is False
+    assert record["revoked_applied"] is True
+
+    drop = world.points["a2"]
+    for key in ("invalid_at", "superseded_by"):
+        assert key not in drop
+    assert drop["valid_to"] == "2099-01-01T00:00:00+00:00"
+    assert "supersedes" not in world.points["a1"]
+    assert "a2" in rt.HYBRID_CACHE._owner
+    audit = memory_audit.listing("a2")["records"]
+    assert any(
+        row["action"] == "conflict_revoke" and row["tool"] == "conflict_review" for row in audit
+    )
+    saved = json.loads(conflict_review._decisions_path().read_text(encoding="utf-8"))
+    assert saved[sid]["decision"] == "revoked" and saved[sid]["applied"] is False
+
+
+def test_revoke_restores_previous_keep_supersedes_and_rejects_non_revocable(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "HYBRID_ENABLED", True)
+    world.add("k1", "保留的新决定", user_id=USER, supersedes="older")
+    world.add("k2", "失效的旧决定", user_id=USER)
+    suggestion = _suggestion(
+        _pair("k1", "k2"),
+        "supersede",
+        keep_id="k1",
+        drop_id="k2",
+        reason="新决定",
+        suggested="保留新决定",
+    )
+    _write_latest([suggestion])
+    sid = str(suggestion["suggestion_id"])
+    conflict_review.decide(sid, "accepted")
+    assert world.points["k1"]["supersedes"] == "older"
+    revoked = conflict_review.decide(sid, "revoked")
+    assert revoked["ok"] is True
+    assert world.points["k1"]["supersedes"] == "older"
+    assert "superseded_by" not in world.points["k2"]
+    assert conflict_review.decide(sid, "revoked") == {
+        "ok": False,
+        "error": "没有可撤回的确认",
+    }
+
+    # Unconfirmed, dismissed, and accepted-but-not-applied decisions cannot be revoked.
+    fresh = _make_super(world, "u1", "u2")
+    assert conflict_review.decide(fresh, "revoked") == {
+        "ok": False,
+        "error": "没有可撤回的确认",
+    }
+    assert conflict_review.decide(fresh, "dismissed")["ok"] is True
+    assert conflict_review.decide(fresh, "revoked") == {
+        "ok": False,
+        "error": "没有可撤回的确认",
+    }
+    plain = _make_super(world, "c1", "c2", action="conflict")
+    assert conflict_review.decide(plain, "accepted")["applied"] is False
+    assert conflict_review.decide(plain, "revoked") == {
+        "ok": False,
+        "error": "没有可撤回的确认",
+    }
+
+    lock_sid = _make_super(world, "l1", "l2")
+    assert conflict_review.decide(lock_sid, "accepted")["applied"] is True
+    before_points = {key: dict(value) for key, value in world.points.items()}
+    before_decisions = json.loads(conflict_review._decisions_path().read_text(encoding="utf-8"))
+    monkeypatch.setattr(rt, "_acquire_write_lock", lambda scope: False)
+    busy = conflict_review.decide(lock_sid, "revoked")
+    assert busy == {"ok": False, "error": "写入繁忙，请稍后重试"}
+    assert world.points == before_points
+    assert (
+        json.loads(conflict_review._decisions_path().read_text(encoding="utf-8"))
+        == before_decisions
+    )
+    rt.WRITE_LOCK.release() if rt.WRITE_LOCK.locked() else None
+
+
+def test_diagnostics_page_history_and_revoke_contract_keeps_existing_actions() -> None:
+    page = (ROOT / "web" / "src" / "pages" / "DiagnosticsPage.tsx").read_text(encoding="utf-8")
+    assert "item.decision ? null : (" in page
+    for text in (
+        "历史报告",
+        "reports.map",
+        "selected_report",
+        "report_error",
+        "撤回失效",
+        "撤回已确认的失效",
+        "item.decision?.decision === 'accepted' && item.decision.applied",
+        "item.decision?.decision === 'revoked'",
+        "decision: 'revoked'",
+        "setPending({ suggestion: item, decision: 'accepted' })",
+        "setPending({ suggestion: item, decision: 'dismissed' })",
+    ):
+        assert text in page

@@ -113,6 +113,13 @@ def build() -> dict[str, Any]:
         rt.logger.warning("onnx/small llm status read failed", exc_info=True)
         onnx = {"enabled": False}
         small = {"enabled": False}
+    try:
+        from app import eval_regression
+
+        eval_guard = eval_regression.summary()
+    except Exception:
+        rt.logger.warning("eval guard summary read failed", exc_info=True)
+        eval_guard = {"ok": False, "issue_count": 0, "issues": [], "kinds": {}}
     return {
         "ok": True,
         "advice_only": True,
@@ -123,6 +130,7 @@ def build() -> dict[str, Any]:
         "conflicts": conflicts,
         "onnx": onnx,
         "small_llm": small,
+        "eval_guard": eval_guard,
         "advice": dict(_ADVICE),
     }
 

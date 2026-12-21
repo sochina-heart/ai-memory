@@ -166,11 +166,13 @@ def test_rewrite_fallbacks_negative_delta_and_single_failure_continue(
     assert summary["baseline"]["recall_at_5"] == 1.0
     assert summary["baseline"]["top1"] == 1.0
     mode = summary["modes"]["rewrite"]
-    assert mode["recall_at_5"] == 0.5 and mode["recall_delta"] == -0.5
-    assert mode["top1"] == 0.5 and mode["top1_delta"] == -0.5
-    assert mode["rewrite_fallbacks"] == 1 and mode["misses"] == 1
+    # 改写后检索为空会回退原查询结果（包括命中），所以两条都仍命中。
+    assert mode["recall_at_5"] == 1.0 and mode["recall_delta"] == 0.0
+    assert mode["top1"] == 1.0 and mode["top1_delta"] == 0.0
+    assert mode["rewrite_fallbacks"] == 2 and mode["misses"] == 0
     assert result["results"][0]["modes"]["rewrite"]["rewrite_applied"] is False
-    assert result["results"][1]["modes"]["rewrite"]["rank"] == 0
+    assert result["results"][1]["modes"]["rewrite"]["rank"] == 1
+    assert result["results"][1]["modes"]["rewrite"]["rewrite_applied"] is False
 
 
 def test_worker_writes_state_record_and_maybe_due_without_questions(

@@ -227,7 +227,13 @@ def _ask(llm: Any, prompt: str) -> str:
     """单条造题：429/5xx 重试，其它错误（配置错、解析错）直接抛出。"""
     for attempt in range(_ASK_ATTEMPTS):
         try:
-            answer = llm.generate_response([{"role": "user", "content": prompt}])
+            from app import llm_observe
+
+            answer = llm_observe.invoke(
+                llm,
+                [{"role": "user", "content": prompt}],
+                task="eval_generate",
+            )
             lines = (answer or "").strip().strip('"“”').splitlines()
             return lines[0].strip() if lines else ""
         except Exception as exc:  # noqa: BLE001 - 限流要重试，配置错误要立刻暴露
@@ -444,6 +450,7 @@ def run(questions: Path, report: Path, limit: int, mode: str) -> int:
         "points_live": live,
         "embed_model": body.get("embed_model"),
         "llm_model": body.get("llm_model"),
+        **rt.retrieval_switches(),
         "mode": mode,
         "limit": limit,
         "queries": len(items),

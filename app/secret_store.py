@@ -120,9 +120,7 @@ KINDS: dict[str, KindSpec] = {
                 choices=("openai", "onnx"),
                 optional=True,
             ),
-            FieldSpec(
-                "model", "模型", "AI_MEMORY_SMALL_LLM_MODEL", optional=True
-            ),
+            FieldSpec("model", "模型", "AI_MEMORY_SMALL_LLM_MODEL", optional=True),
             FieldSpec(
                 "base_url",
                 "接口地址",
@@ -644,6 +642,14 @@ KINDS: dict[str, KindSpec] = {
                 group="定时任务",
             ),
             FieldSpec(
+                "gap_cluster_draft",
+                "缺口聚类生成候选记忆草稿（默认关闭，人工触发）",
+                "AI_MEMORY_GAP_CLUSTER_DRAFT",
+                input="bool",
+                optional=True,
+                group="测评",
+            ),
+            FieldSpec(
                 "conflict_review",
                 "冲突与失效建议",
                 "AI_MEMORY_CONFLICT_REVIEW",
@@ -691,7 +697,7 @@ KINDS: dict[str, KindSpec] = {
             ),
             FieldSpec(
                 "rewrite_eval_limit",
-                "查询改写评测题数（默认 30）",
+                "查询改写评测题数（默认 200，0/满题同时跑完全部弃答题）",
                 "AI_MEMORY_REWRITE_EVAL_LIMIT",
                 input="int",
                 low=1,
@@ -703,6 +709,24 @@ KINDS: dict[str, KindSpec] = {
                 "rewrite_eval_modes",
                 "查询改写评测策略（rewrite,hyde,multi）",
                 "AI_MEMORY_REWRITE_EVAL_MODES",
+                optional=True,
+                group="定时任务",
+            ),
+            FieldSpec(
+                "injection_eval",
+                "注入评测定时任务",
+                "AI_MEMORY_INJECTION_EVAL",
+                input="bool",
+                optional=True,
+                group="定时任务",
+            ),
+            FieldSpec(
+                "injection_eval_interval",
+                "注入评测间隔秒数（默认 86400）",
+                "AI_MEMORY_INJECTION_EVAL_INTERVAL",
+                input="int",
+                low=3600,
+                high=31622400,
                 optional=True,
                 group="定时任务",
             ),

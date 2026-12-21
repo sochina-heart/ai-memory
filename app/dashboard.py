@@ -313,7 +313,6 @@ def methods_for(path: str) -> str | None:
         "/dashboard/activity/trend",
         "/dashboard/injections",
         "/dashboard/rerank-eval",
-        "/dashboard/injection-eval",
         "/dashboard/brief-compress-eval",
     }:
         return _GET
@@ -400,9 +399,12 @@ def methods_for(path: str) -> str | None:
         "/dashboard/gap-clusters",
         "/dashboard/conflict-review",
         "/dashboard/rewrite-eval",
+        "/dashboard/injection-eval",
     }:
         return "GET, POST, OPTIONS"
     if path == "/dashboard/conflict-review/decide":
+        return _POST
+    if path in {"/dashboard/gap-clusters/draft", "/dashboard/gap-clusters/revoke"}:
         return _POST
     if path == "/dashboard/injections/review":
         return _POST
@@ -523,10 +525,14 @@ def handle(
         if _method == "POST":
             return _gap_cluster_post(body or {})
         return _gap_cluster_read()
+    if path == "/dashboard/gap-clusters/draft":
+        return _gap_cluster_draft_action(body or {}, "draft")
+    if path == "/dashboard/gap-clusters/revoke":
+        return _gap_cluster_draft_action(body or {}, "revoke")
     if path == "/dashboard/conflict-review":
         if _method == "POST":
             return _conflict_review_post(body or {})
-        return _conflict_review_read()
+        return _conflict_review_read(query)
     if path == "/dashboard/conflict-review/decide":
         return _conflict_review_decide(body or {})
     if path == "/dashboard/injections":
@@ -534,7 +540,9 @@ def handle(
     if path == "/dashboard/rerank-eval":
         return 200, onnx_eval.snapshot("rerank")
     if path == "/dashboard/injection-eval":
-        return 200, onnx_eval.snapshot("injection")
+        if _method == "POST":
+            return _injection_eval_post(body or {})
+        return _injection_eval_read()
     if path == "/dashboard/brief-compress-eval":
         from app import brief_eval
 
@@ -1069,6 +1077,13 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "key": "injection_eval",
+        "label": "注入评测",
+        "group": "测评",
+        "switch": "injection_eval",
+        "fields": ("injection_eval_interval",),
+    },
+    {
         "key": "gap_cluster",
         "label": "检索缺口聚类",
         "group": "测评",
@@ -1183,6 +1198,8 @@ def _schedule_values(key: str) -> dict[str, Any]:
             "rewrite_eval_limit": rt.REWRITE_EVAL_LIMIT,
             "rewrite_eval_modes": ",".join(rt.REWRITE_EVAL_MODES),
         }
+    if key == "injection_eval":
+        return {"injection_eval_interval": rt.INJECTION_EVAL_INTERVAL}
     if key == "gap_cluster":
         return {
             "gap_cluster_interval": rt.GAP_CLUSTER_INTERVAL,
@@ -1236,6 +1253,8 @@ def _schedule_enabled(key: str) -> bool:
         return bool(rt.EVAL_ANSWER)
     if key == "rewrite_eval":
         return bool(rt.REWRITE_EVAL)
+    if key == "injection_eval":
+        return bool(rt.INJECTION_EVAL)
     if key == "gap_cluster":
         return bool(rt.GAP_CLUSTER)
     if key == "conflict_review":
@@ -1298,6 +1317,8 @@ def _schedule_cadence(key: str) -> str:
             f"每 {_duration(rt.REWRITE_EVAL_INTERVAL)} · 每轮 {rt.REWRITE_EVAL_LIMIT} 题"
             f" · {','.join(rt.REWRITE_EVAL_MODES)}"
         )
+    if key == "injection_eval":
+        return f"每 {_duration(rt.INJECTION_EVAL_INTERVAL)} · 样例集只读评测"
     if key == "gap_cluster":
         return (
             f"每 {_duration(rt.GAP_CLUSTER_INTERVAL)} · 回看 {rt.GAP_CLUSTER_DAYS} 天"
@@ -1323,14 +1344,19 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         return _next_clock(now, rt.BACKUP_AT[0], rt.BACKUP_AT[1]).isoformat(timespec="minutes")
     if key == "review" and rt.REVIEW_TTL_HOURS <= 0:
         return ""
-    if key in {
-        "eval_recall",
-        "dedupe_review",
-        "eval_answer",
-        "rewrite_eval",
-        "gap_cluster",
-        "conflict_review",
-    } and not last_at:
+    if (
+        key
+        in {
+            "eval_recall",
+            "dedupe_review",
+            "eval_answer",
+            "rewrite_eval",
+            "injection_eval",
+            "gap_cluster",
+            "conflict_review",
+        }
+        and not last_at
+    ):
         staggered = now + timedelta(seconds=schedule_plan.stagger_seconds(key))
         return staggered.isoformat(timespec="minutes")
     interval = {
@@ -1350,6 +1376,8 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "eval_recall": rt.EVAL_RECALL_INTERVAL,
         "eval_feedback": rt.EVAL_FEEDBACK_INTERVAL,
         "eval_answer": rt.EVAL_ANSWER_INTERVAL,
+        "rewrite_eval": rt.REWRITE_EVAL_INTERVAL,
+        "injection_eval": rt.INJECTION_EVAL_INTERVAL,
         "gap_cluster": rt.GAP_CLUSTER_INTERVAL,
         "conflict_review": rt.CONFLICT_REVIEW_INTERVAL,
     }.get(key, 0)
@@ -1397,6 +1425,7 @@ def _dedupe_next_times(jobs: list[dict[str, Any]]) -> None:
         job["next_at"] = slot
         used.add(slot)
 
+
 def _schedules_payload() -> dict[str, Any]:
     """One row per periodic job: switch, knobs, cadence, next run, last runs."""
     from app import (
@@ -1405,6 +1434,7 @@ def _schedules_payload() -> dict[str, Any]:
         dedupe_review,
         eval_answer,
         gap_clusters,
+        injection_eval,
         schedule_state,
     )
 
@@ -1437,6 +1467,7 @@ def _schedules_payload() -> dict[str, Any]:
                 "running": (key == "dedupe_scan" and scanning)
                 or (key == "dedupe_review" and reviewing)
                 or (key == "eval_answer" and eval_answer.running())
+                or (key == "injection_eval" and injection_eval.running())
                 or (key == "gap_cluster" and gap_clusters.running())
                 or (key == "conflict_review" and conflict_review.running()),
             }
@@ -1458,7 +1489,7 @@ def _schedules_logs(query: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         return 400, {"ok": False, "error": "未知任务"}
     try:
         limit = int(query.get("limit") or 50)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         limit = 50
     limit = max(1, min(200, limit))
     job = _SCHEDULE_BY_KEY[key]
@@ -1479,7 +1510,7 @@ def _schedules_log(query: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     raw = query.get("id")
     try:
         log_id = int(raw)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 400, {"ok": False, "error": "id 必须是编号"}
     record = schedule_state.log(key, log_id)
     if record is None:
@@ -1735,6 +1766,43 @@ def _rewrite_eval_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     return 200, payload
 
 
+def _injection_eval_payload() -> dict[str, Any]:
+    from app import injection_eval
+
+    view = injection_eval.snapshot()
+    history = view.get("schedule_history") or []
+    return {"ok": True, **view, "last": history[0] if history else None}
+
+
+def _injection_eval_read() -> tuple[int, dict[str, Any]]:
+    return 200, _injection_eval_payload()
+
+
+def _injection_eval_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import injection_eval
+
+    action = body.get("action")
+    if action == "save":
+        status, saved = _schedules_config({"key": "injection_eval", "values": body.get("values")})
+        if status != 200:
+            return status, saved
+        payload = _injection_eval_payload()
+        payload["restart_required"] = saved.get("restart_required")
+        if saved.get("apply_error"):
+            payload["apply_error"] = saved["apply_error"]
+        return 200, payload
+    if action not in {None, "", "run"}:
+        return 400, {"ok": False, "error": "未知动作"}
+    result = injection_eval.start()
+    payload = _injection_eval_payload()
+    if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "注入评测失败"
+        return 409, payload
+    payload["text"] = result.get("text") or ""
+    return 200, payload
+
+
 def _gap_cluster_payload() -> dict[str, Any]:
     from app import gap_clusters
 
@@ -1749,10 +1817,30 @@ def _gap_cluster_read() -> tuple[int, dict[str, Any]]:
     return 200, _gap_cluster_payload()
 
 
+def _gap_cluster_draft_action(body: Mapping[str, Any], action: str) -> tuple[int, dict[str, Any]]:
+    from app import gap_clusters
+
+    if action == "draft":
+        result = gap_clusters.draft(body.get("cluster_index"))
+    else:
+        result = gap_clusters.revoke(str(body.get("memory_id") or ""))
+    payload = _gap_cluster_payload()
+    if result.get("ok") is not True:
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "草稿操作失败"
+        return 400, payload
+    payload.update(result)
+    return 200, payload
+
+
 def _gap_cluster_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     from app import gap_clusters
 
     action = body.get("action")
+    if action == "draft":
+        return _gap_cluster_draft_action(body, "draft")
+    if action == "revoke":
+        return _gap_cluster_draft_action(body, "revoke")
     if action == "save":
         status, saved = _schedules_config({"key": "gap_cluster", "values": body.get("values")})
         if status != 200:
@@ -1774,18 +1862,19 @@ def _gap_cluster_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     return 200, payload
 
 
-def _conflict_review_payload() -> dict[str, Any]:
+def _conflict_review_payload(report: str | None = None) -> dict[str, Any]:
     from app import conflict_review
 
-    view = conflict_review.snapshot()
+    view = conflict_review.snapshot(report)
     history = view.get("history") or []
     payload = {"ok": True, **view}
     payload["last"] = history[0] if history else None
     return payload
 
 
-def _conflict_review_read() -> tuple[int, dict[str, Any]]:
-    return 200, _conflict_review_payload()
+def _conflict_review_read(query: Mapping[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    report = query.get("report") if isinstance(query, Mapping) else None
+    return 200, _conflict_review_payload(report if isinstance(report, str) else None)
 
 
 def _conflict_review_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -1865,7 +1954,8 @@ def _conflict_review_decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any
     if not isinstance(suggestion_id, str) or not isinstance(decision, str):
         return 400, {"ok": False, "error": "suggestion_id 和 decision 都要填写"}
     result = conflict_review.decide(suggestion_id, decision)
-    payload = _conflict_review_payload()
+    report = body.get("report")
+    payload = _conflict_review_payload(report if isinstance(report, str) else None)
     payload["decided"] = result
     if not result.get("ok"):
         payload["ok"] = False

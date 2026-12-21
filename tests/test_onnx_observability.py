@@ -333,7 +333,7 @@ def test_onnx_eval_routes_get_only_and_project_token_denied(
 
     monkeypatch.setattr(onnx_eval, "snapshot", lambda kind: {"ok": True, "kind": kind})
     assert dashboard.methods_for("/dashboard/rerank-eval") == "GET, OPTIONS"
-    assert dashboard.methods_for("/dashboard/injection-eval") == "GET, OPTIONS"
+    assert dashboard.methods_for("/dashboard/injection-eval") == "GET, POST, OPTIONS"
     journal = ActivityLog(tmp_path, enabled=False)
     status, payload = dashboard.handle("GET", "/dashboard/rerank-eval", {}, None, journal=journal)
     assert status == 200 and payload["kind"] == "rerank"

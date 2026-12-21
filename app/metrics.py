@@ -5,7 +5,7 @@ when the process starts. A webhook is off until ``AI_MEMORY_ALERT_WEBHOOK_URL``
 is set; the scrape endpoint does not need it.
 
 Alerts are ``search_slow``, ``abstain_rate``, ``queue_backlog``,
-``backup_failure``, and ``graph_circuit``. Each name waits out
+``backup_failure``, ``graph_circuit``, and ``eval_regression``. Each name waits out
 ``AI_MEMORY_ALERT_COOLDOWN_S`` (default 900) before it can fire again.
 The body is a JSON envelope with no memory text. A secret adds
 ``X-AI-Memory-Signature: sha256=<HMAC-SHA256>``, same as the audit webhook.
@@ -52,6 +52,11 @@ _brief_cache: dict[str, int] = {"hit": 0, "miss": 0}
 _brief_items = 0
 _small_llm_requests: dict[tuple[str, str], int] = {}
 _small_llm_fallbacks: dict[str, int] = {}
+_llm_requests: dict[tuple[str, str], int] = {}
+_llm_duration: dict[str, list[float]] = {}
+_llm_tokens: dict[tuple[str, str], int] = {}
+_llm_fallbacks: dict[tuple[str, str], int] = {}
+_eval_regressions: dict[str, int] = {}
 
 _alerter: _Alerter | None = None
 
@@ -363,9 +368,7 @@ def record_onnx(
     """Count one local ONNX call and its latency; labels stay bounded."""
     clean_tags = tuple(
         sorted(
-            (str(key)[:32], str(value)[:32])
-            for key, value in (tags or {}).items()
-            if str(value)
+            (str(key)[:32], str(value)[:32]) for key, value in (tags or {}).items() if str(value)
         )
     )
     seconds = max(0.0, float(elapsed_ms)) / 1000.0
@@ -417,6 +420,102 @@ def record_small_llm_fallback(task: str) -> None:
     key = str(task)[:32]
     with _lock:
         _small_llm_fallbacks[key] = _small_llm_fallbacks.get(key, 0) + 1
+
+
+def record_llm_request(task: str, outcome: str, elapsed_ms: float) -> None:
+    """Count one non-small-model background LLM call and its latency."""
+    task_key = str(task or "unknown")[:32]
+    outcome_key = str(outcome or "error")[:32]
+    seconds = max(0.0, float(elapsed_ms)) / 1000.0
+    with _lock:
+        key = (task_key, outcome_key)
+        _llm_requests[key] = _llm_requests.get(key, 0) + 1
+        bucket = _llm_duration.setdefault(task_key, [0.0, 0.0])
+        bucket[0] += seconds
+        bucket[1] += 1
+
+
+def record_llm_tokens(
+    task: str,
+    *,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    total_tokens: int = 0,
+) -> None:
+    """Add token usage when the provider returns it."""
+    task_key = str(task or "unknown")[:32]
+    with _lock:
+        for name, value in (
+            ("prompt", int(prompt_tokens or 0)),
+            ("completion", int(completion_tokens or 0)),
+            ("total", int(total_tokens or 0)),
+        ):
+            if value > 0:
+                key = (task_key, name)
+                _llm_tokens[key] = _llm_tokens.get(key, 0) + value
+
+
+def record_llm_fallback(task: str, reason: str = "small_llm") -> None:
+    key = (str(task or "unknown")[:32], str(reason or "fallback")[:32])
+    with _lock:
+        _llm_fallbacks[key] = _llm_fallbacks.get(key, 0) + 1
+
+
+def record_eval_regression(kind: str, issues: list[dict[str, Any]]) -> None:
+    """Count an evaluation regression and forward it to the existing alert webhook."""
+    name = str(kind or "eval")[:32]
+    with _lock:
+        _eval_regressions[name] = _eval_regressions.get(name, 0) + 1
+    alerter = _alerter
+    if alerter is None or not issues:
+        return
+    safe = [
+        {
+            key: issue.get(key)
+            for key in ("kind", "metric", "previous", "current", "delta", "threshold")
+            if key in issue
+        }
+        for issue in issues[:10]
+        if isinstance(issue, dict)
+    ]
+    alerter.submit(
+        f"eval_regression:{name}",
+        severity="warning",
+        evaluation=name,
+        count=len(issues),
+        issues=safe,
+    )
+
+
+def llm_snapshot() -> dict[str, Any]:
+    """Current non-small-model LLM counters for memory_health."""
+    with _lock:
+        requests_raw = dict(_llm_requests)
+        duration_raw = {key: list(value) for key, value in _llm_duration.items()}
+        tokens_raw = dict(_llm_tokens)
+        fallbacks_raw = dict(_llm_fallbacks)
+    requests: dict[str, dict[str, int]] = {}
+    for (task, outcome), count in requests_raw.items():
+        requests.setdefault(task, {})[outcome] = count
+    duration: dict[str, dict[str, float]] = {}
+    for task, (seconds_sum, seconds_count) in duration_raw.items():
+        duration[task] = {
+            "count": int(seconds_count),
+            "total_ms": round(seconds_sum * 1000.0, 1),
+            "avg_ms": round(seconds_sum * 1000.0 / seconds_count, 1) if seconds_count else 0.0,
+        }
+    tokens: dict[str, dict[str, int]] = {}
+    for (task, kind), count in tokens_raw.items():
+        tokens.setdefault(task, {})[kind] = count
+    fallbacks: dict[str, dict[str, int]] = {}
+    for (task, reason), count in fallbacks_raw.items():
+        fallbacks.setdefault(task, {})[reason] = count
+    return {
+        "requests": requests,
+        "duration_ms": duration,
+        "tokens": tokens,
+        "fallbacks": fallbacks,
+    }
 
 
 def collect_gauges() -> dict[str, float]:
@@ -494,6 +593,11 @@ def render() -> str:
         brief_items = _brief_items
         small_llm_requests = dict(_small_llm_requests)
         small_llm_fallbacks = dict(_small_llm_fallbacks)
+        llm_requests = dict(_llm_requests)
+        llm_duration = {key: list(value) for key, value in _llm_duration.items()}
+        llm_tokens = dict(_llm_tokens)
+        llm_fallbacks = dict(_llm_fallbacks)
+        eval_regressions = dict(_eval_regressions)
     lines = [
         "# HELP ai_memory_search_duration_seconds memory_search latency.",
         "# TYPE ai_memory_search_duration_seconds histogram",
@@ -561,15 +665,9 @@ def render() -> str:
     lines.append("# TYPE ai_memory_onnx_duration_seconds summary")
     for (kind, tags), (seconds_sum, seconds_count) in sorted(onnx_duration.items()):
         labels = _labels([("kind", kind), *tags])
+        lines.append(_line("ai_memory_onnx_duration_seconds_sum", seconds_sum, labels).rstrip("\n"))
         lines.append(
-            _line(
-                "ai_memory_onnx_duration_seconds_sum", seconds_sum, labels
-            ).rstrip("\n")
-        )
-        lines.append(
-            _line(
-                "ai_memory_onnx_duration_seconds_count", seconds_count, labels
-            ).rstrip("\n")
+            _line("ai_memory_onnx_duration_seconds_count", seconds_count, labels).rstrip("\n")
         )
     lines.append("# HELP ai_memory_injection_flagged_total Injection marks by stage and risk.")
     lines.append("# TYPE ai_memory_injection_flagged_total counter")
@@ -613,9 +711,7 @@ def render() -> str:
         )
     lines.append("# HELP ai_memory_brief_compressed_items_total Brief items actually shortened.")
     lines.append("# TYPE ai_memory_brief_compressed_items_total counter")
-    lines.append(
-        _line("ai_memory_brief_compressed_items_total", brief_items).rstrip("\n")
-    )
+    lines.append(_line("ai_memory_brief_compressed_items_total", brief_items).rstrip("\n"))
     lines.append("# HELP ai_memory_small_llm_requests_total Local small-model attempts.")
     lines.append("# TYPE ai_memory_small_llm_requests_total counter")
     for (task, outcome), count in sorted(small_llm_requests.items()):
@@ -634,6 +730,54 @@ def render() -> str:
                 "ai_memory_small_llm_fallbacks_total",
                 count,
                 _labels([("task", task)]),
+            ).rstrip("\n")
+        )
+    lines.append("# HELP ai_memory_llm_requests_total Background LLM calls by task and outcome.")
+    lines.append("# TYPE ai_memory_llm_requests_total counter")
+    for (task, outcome), count in sorted(llm_requests.items()):
+        lines.append(
+            _line(
+                "ai_memory_llm_requests_total",
+                count,
+                _labels([("task", task), ("outcome", outcome)]),
+            ).rstrip("\n")
+        )
+    lines.append("# HELP ai_memory_llm_duration_seconds Background LLM call latency.")
+    lines.append("# TYPE ai_memory_llm_duration_seconds summary")
+    for task, (seconds_sum, seconds_count) in sorted(llm_duration.items()):
+        labels = _labels([("task", task)])
+        lines.append(_line("ai_memory_llm_duration_seconds_sum", seconds_sum, labels).rstrip("\n"))
+        lines.append(
+            _line("ai_memory_llm_duration_seconds_count", seconds_count, labels).rstrip("\n")
+        )
+    lines.append("# HELP ai_memory_llm_tokens_total Reported LLM token counts by task and kind.")
+    lines.append("# TYPE ai_memory_llm_tokens_total counter")
+    for (task, kind), count in sorted(llm_tokens.items()):
+        lines.append(
+            _line(
+                "ai_memory_llm_tokens_total",
+                count,
+                _labels([("task", task), ("kind", kind)]),
+            ).rstrip("\n")
+        )
+    lines.append("# HELP ai_memory_llm_fallbacks_total Background LLM fallback events.")
+    lines.append("# TYPE ai_memory_llm_fallbacks_total counter")
+    for (task, reason), count in sorted(llm_fallbacks.items()):
+        lines.append(
+            _line(
+                "ai_memory_llm_fallbacks_total",
+                count,
+                _labels([("task", task), ("reason", reason)]),
+            ).rstrip("\n")
+        )
+    lines.append("# HELP ai_memory_eval_regressions_total Evaluation regressions detected.")
+    lines.append("# TYPE ai_memory_eval_regressions_total counter")
+    for evaluation, count in sorted(eval_regressions.items()):
+        lines.append(
+            _line(
+                "ai_memory_eval_regressions_total",
+                count,
+                _labels([("eval", evaluation)]),
             ).rstrip("\n")
         )
     return "\n".join(lines) + "\n"

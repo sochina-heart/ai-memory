@@ -1038,6 +1038,16 @@ export type GapClusterSource = {
   query_state: string
 }
 
+export type GapClusterDraft = {
+  memory_id: string
+  cluster_index: number
+  label: string
+  project: string
+  status: 'draft' | 'revoked'
+  created_at: string
+  revoked_at?: string
+}
+
 export type GapClusterView = {
   ok: boolean
   enabled: boolean
@@ -1049,11 +1059,35 @@ export type GapClusterView = {
   meta: Record<string, unknown>
   clusters: GapCluster[]
   sources: GapClusterSource[]
+  draft_enabled: boolean
+  drafts: GapClusterDraft[]
   history: ScheduleRun[]
   last: ScheduleRun | null
   text?: string
   restart_required?: boolean
   apply_error?: string
+}
+
+export function draftGapCluster(clusterIndex: number, token: string): Promise<GapClusterView> {
+  return expectOk(
+    send('/dashboard/gap-clusters/draft', {
+      method: 'POST',
+      body: { cluster_index: clusterIndex },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export function revokeGapClusterDraft(memoryId: string, token: string): Promise<GapClusterView> {
+  return expectOk(
+    send('/dashboard/gap-clusters/revoke', {
+      method: 'POST',
+      body: { memory_id: memoryId },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
 }
 
 export function loadGapClusters(token: string, signal?: AbortSignal): Promise<GapClusterView> {
@@ -1072,12 +1106,13 @@ export function startGapClusters(token: string): Promise<GapClusterView> {
 }
 
 export type ConflictDecision = {
-  decision: 'accepted' | 'dismissed'
+  decision: 'accepted' | 'dismissed' | 'revoked'
   decided_at: string
+  revoked_at?: string
+  applied: boolean
   action: string
   keep_id: string | null
   drop_id: string | null
-  applied: boolean
 }
 
 export type ConflictSuggestion = {
@@ -1096,6 +1131,13 @@ export type ConflictSuggestion = {
   decision?: ConflictDecision
 }
 
+export type ConflictReport = {
+  name: string
+  ran_at: string | null
+  suggestions: number
+  latest: boolean
+}
+
 export type ConflictReviewView = {
   ok: boolean
   enabled: boolean
@@ -1105,16 +1147,26 @@ export type ConflictReviewView = {
   error: string
   meta: Record<string, unknown>
   suggestions: ConflictSuggestion[]
+  reports: ConflictReport[]
+  selected_report: string
+  report_error: string
   history: ScheduleRun[]
   last: ScheduleRun | null
   text?: string
   restart_required?: boolean
   apply_error?: string
-  decided?: { ok: boolean; error?: string; applied?: boolean }
+  decided?: { ok: boolean; error?: string; applied?: boolean; revoked?: boolean }
 }
 
-export function loadConflictReview(token: string, signal?: AbortSignal): Promise<ConflictReviewView> {
-  return expectOk(send('/dashboard/conflict-review', { token, signal, timeoutMs: 20_000 }))
+export function loadConflictReview(
+  token: string,
+  signal?: AbortSignal,
+  report?: string,
+): Promise<ConflictReviewView> {
+  const suffix = report ? `?report=${encodeURIComponent(report)}` : ''
+  return expectOk(
+    send(`/dashboard/conflict-review${suffix}`, { token, signal, timeoutMs: 20_000 }),
+  )
 }
 
 export function startConflictReview(token: string): Promise<ConflictReviewView> {
@@ -1130,13 +1182,14 @@ export function startConflictReview(token: string): Promise<ConflictReviewView> 
 
 export function decideConflict(
   suggestionId: string,
-  decision: 'accepted' | 'dismissed',
+  decision: 'accepted' | 'dismissed' | 'revoked',
   token: string,
+  report?: string,
 ): Promise<ConflictReviewView> {
   return expectOk(
     send('/dashboard/conflict-review/decide', {
       method: 'POST',
-      body: { suggestion_id: suggestionId, decision },
+      body: { suggestion_id: suggestionId, decision, ...(report ? { report } : {}) },
       token,
       timeoutMs: 20_000,
     }),
@@ -1391,6 +1444,13 @@ export type OnnxEvalView = {
   has_report: boolean
   latest: Record<string, unknown>
   history: OnnxEvalHistoryItem[]
+  running?: boolean
+  error?: string
+  enabled?: boolean
+  interval?: number
+  schedule_history?: ScheduleRun[]
+  last?: ScheduleRun | null
+  text?: string
 }
 
 export function loadOnnxEval(
@@ -1400,6 +1460,17 @@ export function loadOnnxEval(
 ): Promise<OnnxEvalView> {
   const path = kind === 'rerank' ? '/dashboard/rerank-eval' : '/dashboard/injection-eval'
   return expectOk(send(path, { token, signal, timeoutMs: 20_000 }))
+}
+
+export function startInjectionEval(token: string): Promise<OnnxEvalView> {
+  return expectOk(
+    send('/dashboard/injection-eval', {
+      method: 'POST',
+      body: { action: 'run' },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
 }
 
 export type RewriteModeSummary = {

@@ -61,6 +61,48 @@ def _state_path() -> Path:
     return diag.directory("gap-cluster") / "state.json"
 
 
+def _drafts_path() -> Path:
+    return directory() / "drafts.json"
+
+
+_DRAFT_LOCK = threading.Lock()
+
+
+def _read_drafts() -> dict[str, Any]:
+    try:
+        body = json.loads(_drafts_path().read_text(encoding="utf-8"))
+    except OSError, json.JSONDecodeError:
+        return {}
+    if isinstance(body, dict) and isinstance(body.get("drafts"), dict):
+        return body
+    if isinstance(body, dict):
+        return {"drafts": body}
+    return {}
+
+
+def _write_drafts(body: dict[str, Any]) -> None:
+    try:
+        path = _drafts_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(
+            json.dumps(body, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    except OSError:
+        rt.logger.warning("gap cluster drafts write failed", exc_info=True)
+
+
+def list_drafts() -> list[dict[str, Any]]:
+    records = _read_drafts().get("drafts") or {}
+    if not isinstance(records, dict):
+        return []
+    rows = [dict(item) for item in records.values() if isinstance(item, dict)]
+    rows.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+    return rows[:100]
+
+
 def _now() -> str:
     return diag.now()
 
@@ -80,7 +122,7 @@ def _parse(stamp: str) -> datetime | None:
 def _read_state_unlocked() -> dict[str, str]:
     try:
         body = json.loads(_state_path().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except OSError, json.JSONDecodeError:
         return {"last_finished": ""}
     if not isinstance(body, dict):
         return {"last_finished": ""}
@@ -131,10 +173,7 @@ def _record_result(result: dict[str, Any]) -> None:
 
     if result.get("ok"):
         meta = result.get("meta") or {}
-        text = (
-            f"缺口 {meta.get('source_count') or 0} 条"
-            f" · 聚成 {meta.get('cluster_count') or 0} 簇"
-        )
+        text = f"缺口 {meta.get('source_count') or 0} 条 · 聚成 {meta.get('cluster_count') or 0} 簇"
         if meta.get("fallback"):
             text += " · 规则回退"
         schedule_state.record(
@@ -321,7 +360,7 @@ def run(*, llm: Any | None = None) -> dict[str, Any]:
     error = ""
     clusters: list[dict[str, Any]] | None = None
     try:
-        raw = diag.chat(client_llm, _SYSTEM, _PROMPT.format(lines=lines))
+        raw = diag.chat(client_llm, _SYSTEM, _PROMPT.format(lines=lines), task="gap_cluster")
     except Exception as exc:  # noqa: BLE001 - one batch failure falls back
         rt.logger.warning("gap cluster model failed: %s", type(exc).__name__)
         raw = ""
@@ -358,6 +397,156 @@ def run(*, llm: Any | None = None) -> dict[str, Any]:
     }
 
 
+def _cluster_project(cluster: dict[str, Any], sources: list[Any]) -> str | None:
+    ids = {int(value) for value in cluster.get("gap_ids") or [] if diag.as_int(value) is not None}
+    projects: set[str] = set()
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        source_id = diag.as_int(source.get("id"))
+        if source_id is None or source_id not in ids:
+            continue
+        project = str(source.get("project") or "").strip()
+        if project:
+            projects.add(project)
+    return next(iter(projects)) if len(projects) == 1 else None
+
+
+def draft(cluster_index: Any) -> dict[str, Any]:
+    """Turn one cluster's suggestion into a staged candidate and a review row."""
+    if not bool(getattr(rt, "GAP_CLUSTER_DRAFT", False)):
+        return {"ok": False, "error": "缺口聚类草稿未开启"}
+    index = diag.as_int(cluster_index)
+    body = diag.read_latest("gap-clusters")
+    clusters = body.get("clusters") if isinstance(body.get("clusters"), list) else []
+    if index is None or index < 0 or index >= len(clusters):
+        return {"ok": False, "error": "没有这个主题簇"}
+    cluster = clusters[index]
+    if not isinstance(cluster, dict):
+        return {"ok": False, "error": "没有这个主题簇"}
+    text = str(cluster.get("suggestion") or "").strip()
+    if not text:
+        return {"ok": False, "error": "这个簇没有建议文本"}
+    sources = body.get("sources") if isinstance(body.get("sources"), list) else []
+    project = _cluster_project(cluster, sources)
+    from app.ai_memory_write import memory_add
+
+    result = memory_add(
+        text,
+        project=project,
+        category="fact",
+        source="gap_cluster",
+        kind="fact",
+        split=False,
+        dedupe=True,
+        provenance_writer="dashboard",
+        provenance_method="gap_cluster",
+        staged=True,
+    )
+    if result.get("ok") is not True:
+        return {"ok": False, "error": str(result.get("error") or "生成草稿失败")}
+    added = [
+        str(row.get("id"))
+        for row in result.get("added") or []
+        if isinstance(row, dict) and row.get("id")
+    ]
+    if not added:
+        return {"ok": False, "error": "候选记忆已存在（去重命中）"}
+    memory_id = added[0]
+    user_id, project_clean, scope, _ref, _error = rt._write_scope(project)
+    from app import review_queue
+
+    row_id = review_queue.enqueue(
+        rt.BACKUP_HISTORY_DB,
+        tool="gap_cluster",
+        memory_id=memory_id,
+        user_id=user_id,
+        project=str(result.get("project") or project_clean or ""),
+        enters_search=True,
+    )
+    record = {
+        "memory_id": memory_id,
+        "cluster_index": index,
+        "label": str(cluster.get("label") or ""),
+        "project": project or "",
+        "user_id": user_id,
+        "scope": scope,
+        "review_id": row_id,
+        "created_at": _now(),
+        "status": "draft",
+    }
+    with _DRAFT_LOCK:
+        body_drafts = _read_drafts()
+        records = body_drafts.get("drafts")
+        if not isinstance(records, dict):
+            records = {}
+            body_drafts["drafts"] = records
+        records[memory_id] = record
+        _write_drafts(body_drafts)
+    try:
+        from app import memory_audit
+
+        memory_audit.remember(
+            "gap_cluster_draft",
+            [memory_id],
+            tool="gap_cluster",
+            scope=scope,
+            project=project or "",
+        )
+    except Exception:
+        rt.logger.warning("gap draft audit failed", exc_info=True)
+    return {"ok": True, "draft": record}
+
+
+def revoke(memory_id: str) -> dict[str, Any]:
+    """Delete a pending generated draft and keep an audit record."""
+    wanted = (memory_id or "").strip()
+    if not wanted:
+        return {"ok": False, "error": "memory_id is required"}
+    with _DRAFT_LOCK:
+        body = _read_drafts()
+        records = body.get("drafts")
+        record = records.get(wanted) if isinstance(records, dict) else None
+    if not isinstance(record, dict):
+        return {"ok": False, "error": "没有这条草稿"}
+    if record.get("status") == "revoked":
+        return {"ok": False, "error": "草稿已撤回"}
+    from app import review_queue
+
+    row = review_queue.get(rt.BACKUP_HISTORY_DB, wanted)
+    if row is not None and row.get("status") == "accepted":
+        return {"ok": False, "error": "已确认的记忆请在记忆管理中处理"}
+    from app.ai_memory_write import memory_delete
+
+    deleted = memory_delete(wanted)
+    if deleted.get("ok") is not True:
+        return {"ok": False, "error": str(deleted.get("error") or "撤回失败")}
+    if row is not None:
+        review_queue.set_status(rt.BACKUP_HISTORY_DB, wanted, "rejected")
+    updated = {**record, "status": "revoked", "revoked_at": _now()}
+    with _DRAFT_LOCK:
+        body = _read_drafts()
+        records = body.get("drafts")
+        if not isinstance(records, dict):
+            records = {}
+            body["drafts"] = records
+        records[wanted] = updated
+        _write_drafts(body)
+    try:
+        from app import memory_audit
+
+        memory_audit.remember(
+            "gap_cluster_revoke",
+            [wanted],
+            tool="gap_cluster",
+            scope=str(record.get("scope") or ""),
+            project=str(record.get("project") or ""),
+        )
+    except Exception:
+        rt.logger.warning("gap draft revoke audit failed", exc_info=True)
+    return {"ok": True, "draft": updated}
+
+
 def snapshot() -> dict[str, Any]:
     """Latest saved report plus live background state."""
     body = diag.read_latest("gap-clusters")
@@ -382,6 +571,8 @@ def snapshot() -> dict[str, Any]:
         "interval": int(rt.GAP_CLUSTER_INTERVAL),
         "days": int(rt.GAP_CLUSTER_DAYS),
         "limit": int(rt.GAP_CLUSTER_LIMIT),
+        "draft_enabled": bool(getattr(rt, "GAP_CLUSTER_DRAFT", False)),
+        "drafts": list_drafts(),
         "history": history,
     }
 

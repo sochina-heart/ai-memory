@@ -777,8 +777,13 @@ def _rrf_fuse(
             ranked = None
         _timing_add("rerank_ms", rerank_started)
         if ranked is not None:
+            ordered = list(ranked)
+            seen_ids = {str(item.get("id") or "") for item in ordered}
+            ordered.extend(
+                item for item in deduped[top_n:] if str(item.get("id") or "") not in seen_ids
+            )
             return _take_diverse(
-                ranked,
+                ordered,
                 count,
                 lam=None if trial is None else trial.mmr(),
                 mmr_out=mmr_out,
@@ -982,9 +987,7 @@ def _all_scope_items(
     if category:
         scroll_filter = rt.models.Filter(
             must=[
-                rt.models.FieldCondition(
-                    key="category", match=rt.models.MatchValue(value=category)
-                )
+                rt.models.FieldCondition(key="category", match=rt.models.MatchValue(value=category))
             ]
         )
     items: list[dict[str, Any]] = []
@@ -1012,9 +1015,7 @@ def _all_scope_items(
                 memory_id=str(point.id),
             ):
                 continue
-            items.append(
-                rt._payload_item(str(point.id), None, payload, rt._scope_of(payload))
-            )
+            items.append(rt._payload_item(str(point.id), None, payload, rt._scope_of(payload)))
         if offset is None:
             return items
 
@@ -1931,9 +1932,7 @@ def _rewrite_triggered(payload: Mapping[str, Any]) -> bool:
         return False
     if payload.get("note") == "no_relevant_match":
         return True
-    gap = gap_log.classify(
-        payload, rules=gap_log.Rules(rt.GAP_COSINE_MIN, rt.GAP_RRF_MIN)
-    )
+    gap = gap_log.classify(payload, rules=gap_log.Rules(rt.GAP_COSINE_MIN, rt.GAP_RRF_MIN))
     return gap is not None
 
 
@@ -1985,9 +1984,7 @@ def _merge_multi_children(
                     set(existing.get("sources") or []) | set(item.get("sources") or [])
                 )
                 existing["sources"] = sources
-            scores[point_id] = scores.get(point_id, 0.0) + 1.0 / (
-                rt.HYBRID_RRF_K + rank + 1
-            )
+            scores[point_id] = scores.get(point_id, 0.0) + 1.0 / (rt.HYBRID_RRF_K + rank + 1)
     ordered = sorted(
         merged.values(),
         key=lambda item: scores.get(str(item.get("id")), 0.0),
@@ -1996,9 +1993,7 @@ def _merge_multi_children(
     results: list[dict[str, Any]] = []
     for item in ordered[:count]:
         entry = dict(item)
-        entry["_rewrite_score"] = round(
-            scores.get(str(entry.get("id")), 0.0), 6
-        )
+        entry["_rewrite_score"] = round(scores.get(str(entry.get("id")), 0.0), 6)
         results.append(entry)
     return results
 

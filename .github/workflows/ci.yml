@@ -28,5 +28,10 @@ jobs:
       - name: Ruff format
         run: uv run --locked ruff format --check
 
+      - name: Semgrep
+        run: >-
+          uvx semgrep scan --config .semgrep/rules.yml --error --metrics=off
+          app cli scripts guard_service.py
+
       - name: Pytest
         run: uv run --locked pytest

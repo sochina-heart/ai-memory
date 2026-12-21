@@ -758,6 +758,19 @@ class MemoryGraph:
             invalid_at=invalid_at,
         )
 
+    def restore_supersede(self, *, new_id: str, old_id: str) -> None:
+        """Undo one supersede edge and clear the old node's invalidation fields."""
+        self._run(
+            """
+            MATCH (n:Memory {id: $new_id})-[r:SUPERSEDES]->(o:Memory {id: $old_id})
+            SET o.invalid_at = null,
+                o.superseded_by = null
+            DELETE r
+            """,
+            new_id=new_id,
+            old_id=old_id,
+        )
+
     def delete(self, memory_id: str) -> None:
         """Drop one Memory, its fact edges, and entities left with no RELATES.
 

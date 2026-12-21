@@ -166,12 +166,12 @@ class OpenAICompatLLM:
         self.max_tokens = max_tokens
         self.timeout = timeout
 
-    def generate_response(
+    def generate_with_usage(
         self,
         messages: list[dict[str, str]],
         *,
         extra: Mapping[str, Any] | None = None,
-    ) -> str:
+    ) -> tuple[str, dict[str, Any]]:
         payload_body: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
@@ -192,12 +192,23 @@ class OpenAICompatLLM:
             payload_body,
             timeout=self.timeout,
         )
+        raw_usage = payload.get("usage")
+        usage = dict(raw_usage) if isinstance(raw_usage, Mapping) else {}
         choices = payload.get("choices") or []
         if not choices:
-            return ""
+            return "", usage
         message = choices[0].get("message") or {}
         content = message.get("content")
-        return content if isinstance(content, str) else str(content or "")
+        return (content if isinstance(content, str) else str(content or "")), usage
+
+    def generate_response(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        extra: Mapping[str, Any] | None = None,
+    ) -> str:
+        content, _usage = self.generate_with_usage(messages, extra=extra)
+        return content
 
 
 class QdrantVectorSearch:
@@ -287,6 +298,8 @@ class MemoryStore:
         payload: dict[str, Any] = {
             "user_id": user_id,
             "data": text,
+            # Exact-text payload fingerprint kept compatible with existing collections.
+            # nosemgrep: ai-memory-weak-hash
             "hash": hashlib.md5(text.encode("utf-8")).hexdigest(),
             "created_at": now,
             "updated_at": now,
@@ -324,6 +337,8 @@ class MemoryStore:
         changed: dict[str, Any] = {"updated_at": datetime.now(UTC).isoformat()}
         if text is not None:
             changed["data"] = text
+            # Exact-text payload fingerprint, same compatibility rule as add.
+            # nosemgrep: ai-memory-weak-hash
             changed["hash"] = hashlib.md5(text.encode("utf-8")).hexdigest()
         if metadata:
             changed.update({key: value for key, value in metadata.items() if value is not None})

@@ -899,7 +899,7 @@ def stages_for_trust(tier: str, payload: Mapping[str, Any]) -> bool:
 
 # Organized products wait in the review queue. Daily summaries are included.
 # Core slots, document chunks, and command or path lines are not.
-REVIEW_TOOLS = ("distill", "evolve", "summary", "absorb", "injection")
+REVIEW_TOOLS = ("distill", "evolve", "summary", "absorb", "injection", "gap_cluster")
 REVIEW_STATUSES = ("pending", "accepted", "rejected")
 # `all` queues every eligible product; `low_trust` queues only what write-time
 # staging already held back, and lets the rest into search without a human.

@@ -74,6 +74,81 @@ def latest_path() -> Path:
     return directory() / "latest.json"
 
 
+def _read_report_file(path: Path) -> dict[str, Any]:
+    try:
+        body = json.loads(path.read_text(encoding="utf-8"))
+    except OSError, json.JSONDecodeError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _archive_paths() -> list[Path]:
+    try:
+        files = [path for path in directory().glob("conflict-*.json") if path.is_file()]
+    except OSError:
+        files = []
+    return sorted(files, key=lambda path: path.name, reverse=True)
+
+
+def overall_report_paths() -> list[Path]:
+    """Latest report first, then every archived report newest first."""
+    paths: list[Path] = []
+    if latest_path().is_file():
+        paths.append(latest_path())
+    paths.extend(_archive_paths())
+    return paths
+
+
+def reports() -> list[dict[str, Any]]:
+    """Report choices for the page; archived runs survive a newer latest.json."""
+    rows: list[dict[str, Any]] = []
+    for path in overall_report_paths():
+        body = _read_report_file(path)
+        if not body:
+            continue
+        meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
+        suggestions = body.get("suggestions") if isinstance(body.get("suggestions"), list) else []
+        rows.append(
+            {
+                "name": path.name,
+                "ran_at": meta.get("ran_at"),
+                "suggestions": len(suggestions),
+                "latest": path.name == "latest.json",
+            }
+        )
+    return rows
+
+
+def _report_path(name: str | None) -> Path | None:
+    wanted = (name or "").strip()
+    if not wanted or wanted == "latest.json":
+        return latest_path() if latest_path().is_file() else None
+    if Path(wanted).name != wanted:
+        return None
+    folder = directory()
+    candidate = folder / wanted
+    try:
+        resolved = candidate.resolve()
+        if resolved.parent != folder.resolve() or not resolved.is_file():
+            return None
+    except OSError:
+        return None
+    return candidate
+
+
+def _find_suggestion(suggestion_id: str) -> dict[str, Any] | None:
+    """Find one suggestion in the latest report or any archived report."""
+    for path in overall_report_paths():
+        body = _read_report_file(path)
+        raw = body.get("suggestions")
+        if not isinstance(raw, list):
+            continue
+        for item in raw:
+            if isinstance(item, dict) and str(item.get("suggestion_id") or "") == suggestion_id:
+                return item
+    return None
+
+
 def _state_path() -> Path:
     return diag.directory("conflict-review") / "state.json"
 
@@ -101,7 +176,7 @@ def _parse(stamp: str) -> datetime | None:
 def _read_state_unlocked() -> dict[str, str]:
     try:
         body = json.loads(_state_path().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except OSError, json.JSONDecodeError:
         return {"last_finished": ""}
     if not isinstance(body, dict):
         return {"last_finished": ""}
@@ -427,7 +502,7 @@ def _review_one(
     )
     started = time.perf_counter()
     try:
-        raw = diag.chat(llm, _SYSTEM, prompt)
+        raw = diag.chat(llm, _SYSTEM, prompt, task="conflict_review")
     except Exception as exc:  # noqa: BLE001 - one pair must not stop the batch
         elapsed = (time.perf_counter() - started) * 1000.0
         rt.logger.warning(
@@ -461,7 +536,7 @@ def _review_one(
 def _read_decisions() -> dict[str, Any]:
     try:
         body = json.loads(_decisions_path().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except OSError, json.JSONDecodeError:
         return {}
     return body if isinstance(body, dict) else {}
 
@@ -480,26 +555,33 @@ def _write_decisions(body: dict[str, Any]) -> None:
         rt.logger.warning("conflict decision write failed", exc_info=True)
 
 
-def _apply_supersede(keep_id: str, drop_id: str) -> tuple[bool, str]:
+def _apply_supersede(keep_id: str, drop_id: str) -> tuple[bool, str, dict[str, Any]]:
     if rt.QDRANT_CLIENT is None:
-        return False, "需要 Qdrant"
+        return False, "需要 Qdrant", {}
     if not keep_id or not drop_id or keep_id == drop_id:
-        return False, "保留侧和失效侧无效"
+        return False, "保留侧和失效侧无效", {}
     points = rt._load_points([keep_id, drop_id])
     keep_point = points.get(keep_id)
     drop_point = points.get(drop_id)
     if keep_point is None or drop_point is None:
-        return False, "记忆不在库中"
+        return False, "记忆不在库中", {}
     keep_payload = keep_point.payload or {}
     drop_payload = drop_point.payload or {}
     if policy.is_core(drop_payload) or policy.is_protected(drop_payload):
-        return False, "不能失效核心槽或受保护记忆"
+        return False, "不能失效核心槽或受保护记忆", {}
     if rt._is_hidden(keep_payload) or rt._is_hidden(drop_payload):
-        return False, "一侧记忆已失效"
+        return False, "一侧记忆已失效", {}
     if str(keep_payload.get("user_id") or "global") != str(drop_payload.get("user_id") or "global"):
-        return False, "两条记忆不在同一 scope"
+        return False, "两条记忆不在同一 scope", {}
     if not rt._acquire_write_lock("conflict_review"):
-        return False, "写入繁忙，请稍后重试"
+        return False, "写入繁忙，请稍后重试", {}
+    previous_supersedes = keep_payload.get("supersedes")
+    added_keep_supersedes = not str(previous_supersedes or "").strip()
+    previous_drop = {
+        key: drop_payload[key]
+        for key in ("invalid_at", "valid_to", "superseded_by")
+        if key in drop_payload
+    }
     try:
         invalid_at = datetime.now(UTC).isoformat()
         rt.QDRANT_CLIENT.set_payload(
@@ -512,7 +594,7 @@ def _apply_supersede(keep_id: str, drop_id: str) -> tuple[bool, str]:
             points=[drop_id],
             wait=True,
         )
-        if not str(keep_payload.get("supersedes") or "").strip():
+        if added_keep_supersedes:
             rt.QDRANT_CLIENT.set_payload(
                 collection_name=rt.COLLECTION,
                 payload={"supersedes": drop_id},
@@ -526,7 +608,84 @@ def _apply_supersede(keep_id: str, drop_id: str) -> tuple[bool, str]:
             rt.logger.warning("conflict review graph supersede failed", exc_info=True)
     except Exception:
         rt.logger.exception("conflict review supersede failed")
-        return False, "写入失败，详见日志"
+        return False, "写入失败，详见日志", {}
+    finally:
+        rt.WRITE_LOCK.release()
+    undo = {
+        "keep_id": keep_id,
+        "drop_id": drop_id,
+        "added_keep_supersedes": added_keep_supersedes,
+        "previous_keep_supersedes": previous_supersedes,
+        "previous_drop": previous_drop,
+    }
+    return True, "", undo
+
+
+def _undo_supersede(record: dict[str, Any]) -> tuple[bool, str]:
+    """Roll back an accepted supersede/stale decision."""
+    if rt.QDRANT_CLIENT is None:
+        return False, "需要 Qdrant"
+    undo = record.get("undo") if isinstance(record.get("undo"), dict) else {}
+    keep_id = str(undo.get("keep_id") or record.get("keep_id") or "")
+    drop_id = str(undo.get("drop_id") or record.get("drop_id") or "")
+    if not keep_id or not drop_id or keep_id == drop_id:
+        return False, "保留侧和失效侧无效"
+    points = rt._load_points([keep_id, drop_id])
+    keep_point = points.get(keep_id)
+    drop_point = points.get(drop_id)
+    if keep_point is None or drop_point is None:
+        return False, "记忆不在库中"
+    keep_payload = keep_point.payload or {}
+    drop_payload = drop_point.payload or {}
+    if not rt._acquire_write_lock("conflict_review"):
+        return False, "写入繁忙，请稍后重试"
+    try:
+        rt.QDRANT_CLIENT.delete_payload(
+            collection_name=rt.COLLECTION,
+            keys=["invalid_at", "valid_to", "superseded_by"],
+            points=[drop_id],
+            wait=True,
+        )
+        previous_drop = undo.get("previous_drop")
+        if isinstance(previous_drop, dict) and previous_drop:
+            rt.QDRANT_CLIENT.set_payload(
+                collection_name=rt.COLLECTION,
+                payload=previous_drop,
+                points=[drop_id],
+                wait=True,
+            )
+        added = undo.get("added_keep_supersedes")
+        if added is None:
+            added = str(keep_payload.get("supersedes") or "") == drop_id
+        if added:
+            previous = undo.get("previous_keep_supersedes")
+            if previous is None:
+                rt.QDRANT_CLIENT.delete_payload(
+                    collection_name=rt.COLLECTION,
+                    keys=["supersedes"],
+                    points=[keep_id],
+                    wait=True,
+                )
+            else:
+                rt.QDRANT_CLIENT.set_payload(
+                    collection_name=rt.COLLECTION,
+                    payload={"supersedes": previous},
+                    points=[keep_id],
+                    wait=True,
+                )
+        try:
+            restore = getattr(rt.GRAPH, "restore_supersede", None)
+            if callable(restore):
+                restore(new_id=keep_id, old_id=drop_id)
+        except Exception:
+            rt.logger.warning("conflict review graph restore failed", exc_info=True)
+        owner = str(drop_payload.get("user_id") or "global")
+        text = rt._payload_text(drop_payload)
+        if owner and text:
+            rt.HYBRID_CACHE.upsert(owner, drop_id, text)
+    except Exception:
+        rt.logger.exception("conflict review undo failed")
+        return False, "撤回失败，详见日志"
     finally:
         rt.WRITE_LOCK.release()
     return True, ""
@@ -636,9 +795,13 @@ def run(*, llm: Any | None = None) -> dict[str, Any]:
     }
 
 
-def snapshot() -> dict[str, Any]:
-    """Latest report with decisions merged in, plus live background state."""
-    body = diag.read_latest("conflicts")
+def snapshot(report_name: str | None = None) -> dict[str, Any]:
+    """Latest (or one archived) report with decisions merged in, plus live state."""
+    selected = (report_name or "").strip() or "latest.json"
+    explicit = bool((report_name or "").strip())
+    path = _report_path(selected)
+    body = _read_report_file(path) if path is not None else {}
+    report_error = "没有这份报告" if explicit and path is None else ""
     with _LOCK:
         state = dict(_LAST)
     decisions = _read_decisions()
@@ -667,6 +830,9 @@ def snapshot() -> dict[str, Any]:
         "report": str(state.get("report") or ""),
         "meta": meta,
         "suggestions": suggestions,
+        "reports": reports(),
+        "selected_report": selected if path is not None else "",
+        "report_error": report_error,
         "enabled": bool(rt.CONFLICT_REVIEW),
         "interval": int(rt.CONFLICT_REVIEW_INTERVAL),
         "limit": int(rt.CONFLICT_REVIEW_LIMIT),
@@ -709,35 +875,68 @@ def health_summary() -> dict[str, Any]:
 
 
 def decide(suggestion_id: str, decision: str) -> dict[str, Any]:
-    """Record a human decision. Only accept on supersede/stale writes."""
+    """Record a human decision. Only accept on supersede/stale writes; revoked undoes it."""
     wanted = (suggestion_id or "").strip()
     verdict = (decision or "").strip().lower()
-    if verdict not in {"accepted", "dismissed"}:
+    if verdict not in {"accepted", "dismissed", "revoked"}:
         return {"ok": False, "error": "decision must be accepted or dismissed"}
-    body = diag.read_latest("conflicts")
-    raw = body.get("suggestions")
-    if not isinstance(raw, list):
-        return {"ok": False, "error": "还没有冲突建议"}
-    suggestion = next(
-        (
-            item
-            for item in raw
-            if isinstance(item, dict) and str(item.get("suggestion_id") or "") == wanted
-        ),
-        None,
-    )
+    suggestion = _find_suggestion(wanted)
     if suggestion is None:
         return {"ok": False, "error": "没有这条建议"}
+    decisions = _read_decisions()
+    if verdict == "revoked":
+        existing = decisions.get(wanted)
+        if (
+            not isinstance(existing, dict)
+            or existing.get("decision") != "accepted"
+            or existing.get("applied") is not True
+        ):
+            return {"ok": False, "error": "没有可撤回的确认"}
+        undone, error = _undo_supersede(existing)
+        if not undone:
+            return {"ok": False, "error": error or "撤回失败"}
+        record = {
+            **existing,
+            "decision": "revoked",
+            "decided_at": _now(),
+            "revoked_at": _now(),
+            "applied": False,
+            "revoked_applied": True,
+        }
+        decisions[wanted] = record
+        _write_decisions(decisions)
+        try:
+            from app import memory_audit
+
+            ids = [
+                str(value)
+                for value in (suggestion.get("keep_id"), suggestion.get("drop_id"))
+                if value
+            ]
+            memory_audit.remember(
+                "conflict_revoke",
+                ids
+                or [
+                    str(suggestion.get("left_id") or ""),
+                    str(suggestion.get("right_id") or ""),
+                ],
+                tool="conflict_review",
+            )
+        except Exception:
+            rt.logger.warning("conflict revoke audit failed", exc_info=True)
+        updated = dict(suggestion)
+        updated["decision"] = record
+        return {"ok": True, "suggestion": updated, "applied": False, "revoked": True}
     applied = False
     error = ""
+    undo: dict[str, Any] = {}
     if verdict == "accepted" and suggestion.get("action") in {"supersede", "stale"}:
-        applied, error = _apply_supersede(
+        applied, error, undo = _apply_supersede(
             str(suggestion.get("keep_id") or ""),
             str(suggestion.get("drop_id") or ""),
         )
         if not applied:
             return {"ok": False, "error": error or "应用失败"}
-    decisions = _read_decisions()
     record = {
         "decision": verdict,
         "decided_at": _now(),
@@ -746,15 +945,15 @@ def decide(suggestion_id: str, decision: str) -> dict[str, Any]:
         "drop_id": suggestion.get("drop_id"),
         "applied": applied,
     }
+    if undo:
+        record["undo"] = undo
     decisions[wanted] = record
     _write_decisions(decisions)
     try:
         from app import memory_audit
 
         ids = [
-            str(value)
-            for value in (suggestion.get("keep_id"), suggestion.get("drop_id"))
-            if value
+            str(value) for value in (suggestion.get("keep_id"), suggestion.get("drop_id")) if value
         ]
         memory_audit.remember(
             "conflict_supersede" if applied else f"conflict_{verdict}",

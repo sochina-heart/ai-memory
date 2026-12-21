@@ -404,6 +404,7 @@ def memory_add(
     document_path: str | None = None,
     protected: bool = False,
     group: str | None = None,
+    staged: bool = False,
 ) -> dict[str, Any]:
     """Store one durable memory verbatim (no LLM rewrite on write).
 
@@ -706,17 +707,22 @@ def memory_add(
                     metadata["injection_score"] = round(item_mark.score, 6)
                     if item_mark.model:
                         metadata["injection_model"] = item_mark.model
-                if policy.stages_for_trust(
-                    trust,
-                    {
-                        "category": resolved_category,
-                        "source": metadata["source"],
-                        "kind": metadata["kind"],
-                        "data": item_text,
-                    },
+                if (
+                    policy.stages_for_trust(
+                        trust,
+                        {
+                            "category": resolved_category,
+                            "source": metadata["source"],
+                            "kind": metadata["kind"],
+                            "data": item_text,
+                        },
+                    )
+                    or staged
                 ):
                     metadata["staging"] = True
-                    metadata["staging_reason"] = policy.STAGING_LOW_TRUST
+                    metadata["staging_reason"] = (
+                        "gap_cluster" if staged else policy.STAGING_LOW_TRUST
+                    )
                 upsert_started = time.perf_counter()
                 result = rt.memory.add(
                     [{"role": "user", "content": item_text}],

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   decideConflict,
+  draftGapCluster,
   errorText,
   isAbort,
   loadBriefCompressEval,
@@ -10,10 +11,12 @@ import {
   loadInjections,
   loadOnnxEval,
   loadRewriteEval,
+  revokeGapClusterDraft,
   sendInjectionReview,
   startConflictReview,
   startEvalAnswer,
   startGapClusters,
+  startInjectionEval,
   startRewriteEval,
   type BriefCompressEvalView,
   type ConflictReviewView,
@@ -274,6 +277,34 @@ function GapPanel() {
     }
   }
 
+  async function makeDraft(index: number) {
+    setBusy(true)
+    try {
+      const next = await draftGapCluster(index, token)
+      setView(next)
+      setError(null)
+      setNotice(next.text ?? '已生成候选记忆草稿，等待审核队列确认。')
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function revokeDraft(memoryId: string) {
+    setBusy(true)
+    try {
+      const next = await revokeGapClusterDraft(memoryId, token)
+      setView(next)
+      setError(null)
+      setNotice('草稿已撤回。')
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (error) return <Banner tone="bad" text={error} />
   if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有缺口聚类数据。'}</p>
 
@@ -322,11 +353,56 @@ function GapPanel() {
                   {cluster.queries.join(' / ') || '没有代表查询'}
                 </div>
                 <div>{cluster.suggestion || '—'}</div>
+                {view.draft_enabled ? (
+                  <div className="row-actions">
+                    <Button disabled={busy} onClick={() => makeDraft(index)}>
+                      生成草稿
+                    </Button>
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>
         )}
       </Card>
+      {view.drafts.length > 0 ? (
+        <Card title="候选记忆草稿">
+          <div className="table-wrap-new">
+            <table className="table-new">
+              <thead>
+                <tr>
+                  <th>记忆 id</th>
+                  <th>主题簇</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.drafts.map((item) => (
+                  <tr key={item.memory_id}>
+                    <td>
+                      <code>{item.memory_id}</code>
+                    </td>
+                    <td>{item.label}</td>
+                    <td>
+                      <Tag tone={item.status === 'revoked' ? 'info' : 'warning'}>
+                        {item.status === 'revoked' ? '已撤回' : '待审核'}
+                      </Tag>
+                    </td>
+                    <td>
+                      {item.status === 'draft' ? (
+                        <Button disabled={busy} onClick={() => revokeDraft(item.memory_id)}>
+                          撤回
+                        </Button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : null}
     </>
   )
 }
@@ -355,9 +431,10 @@ function ConflictPanel() {
   const [loading, setLoading] = useState(true)
   const [reloadKey, setReloadKey] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [report, setReport] = useState('')
   const [pending, setPending] = useState<{
     suggestion: ConflictSuggestion
-    decision: 'accepted' | 'dismissed'
+    decision: 'accepted' | 'dismissed' | 'revoked'
   } | null>(null)
 
   const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
@@ -366,7 +443,7 @@ function ConflictPanel() {
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
-    loadConflictReview(token, controller.signal)
+    loadConflictReview(token, controller.signal, report || undefined)
       .then((next) => {
         if (controller.signal.aborted) return
         setView(next)
@@ -379,7 +456,7 @@ function ConflictPanel() {
         setLoading(false)
       })
     return () => controller.abort()
-  }, [token, reloadKey])
+  }, [token, reloadKey, report])
 
   async function run() {
     setBusy(true)
@@ -399,15 +476,22 @@ function ConflictPanel() {
     if (!pending) return
     setBusy(true)
     try {
-      const next = await decideConflict(pending.suggestion.suggestion_id, pending.decision, token)
+      const next = await decideConflict(
+        pending.suggestion.suggestion_id,
+        pending.decision,
+        token,
+        view?.selected_report || undefined,
+      )
       setView(next)
       setError(null)
       setNotice(
-        pending.decision === 'accepted'
-          ? next.decided?.applied
-            ? '已确认并标记失效。'
-            : '已记录确认，记忆未改动。'
-          : '已记录忽略。',
+        pending.decision === 'revoked'
+          ? '已撤回确认并恢复记忆。'
+          : pending.decision === 'accepted'
+            ? next.decided?.applied
+              ? '已确认并标记失效。'
+              : '已记录确认，记忆未改动。'
+            : '已记录忽略。',
       )
       setPending(null)
     } catch (reason: unknown) {
@@ -428,7 +512,20 @@ function ConflictPanel() {
         <Button variant="primary" disabled={busy || view.running} onClick={run}>
           {view.running ? '巡检中…' : '运行冲突巡检'}
         </Button>
+        {view.reports.length > 1 ? (
+          <label>
+            历史报告
+            <select value={report} onChange={(event) => setReport(event.target.value)}>
+              {view.reports.map((item) => (
+                <option key={item.name} value={item.latest ? '' : item.name}>
+                  {item.latest ? '最新' : item.name} · {item.ran_at || '—'} · {item.suggestions} 条
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
       </div>
+      {view.report_error ? <Banner tone="bad" text={view.report_error} /> : null}
       <section className="stats" aria-label="冲突巡检摘要">
         <article>
           <span>候选对</span>
@@ -498,8 +595,20 @@ function ConflictPanel() {
                     <td>{item.reason || '—'}</td>
                     <td>
                       {item.decision ? (
-                        <Tag tone={item.decision.decision === 'accepted' ? 'success' : 'info'}>
-                          {item.decision.decision === 'accepted' ? '已确认' : '已忽略'}
+                        <Tag
+                          tone={
+                            item.decision.decision === 'accepted'
+                              ? 'success'
+                              : item.decision.decision === 'revoked'
+                                ? 'warning'
+                                : 'info'
+                          }
+                        >
+                          {item.decision.decision === 'accepted'
+                            ? '已确认'
+                            : item.decision.decision === 'revoked'
+                              ? '已撤回'
+                              : '已忽略'}
                         </Tag>
                       ) : (
                         <span className="muted-hint">待处理</span>
@@ -522,6 +631,32 @@ function ConflictPanel() {
                           </Button>
                         </div>
                       )}
+                      {item.decision?.decision === 'accepted' && item.decision.applied ? (
+                        <div className="row-actions">
+                          <Button
+                            disabled={busy}
+                            onClick={() => setPending({ suggestion: item, decision: 'revoked' })}
+                          >
+                            撤回失效
+                          </Button>
+                        </div>
+                      ) : null}
+                      {item.decision?.decision === 'revoked' ? (
+                        <div className="row-actions">
+                          <Button
+                            disabled={busy}
+                            onClick={() => setPending({ suggestion: item, decision: 'accepted' })}
+                          >
+                            确认
+                          </Button>
+                          <Button
+                            disabled={busy}
+                            onClick={() => setPending({ suggestion: item, decision: 'dismissed' })}
+                          >
+                            忽略
+                          </Button>
+                        </div>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -532,15 +667,29 @@ function ConflictPanel() {
       </Card>
       {pending ? (
         <ConfirmDialog
-          title={pending.decision === 'accepted' ? '确认这条建议' : '忽略这条建议'}
-          body={
-            pending.decision === 'accepted'
-              ? pending.suggestion.action === 'supersede' || pending.suggestion.action === 'stale'
-                ? `会把 ${pending.suggestion.drop_id ?? '失效侧'} 标为已失效，并保留 ${pending.suggestion.keep_id ?? '保留侧'}。`
-                : '只记录确认，不修改记忆。合并或改写请到记忆管理里操作。'
-              : '只记录忽略，不修改记忆。'
+          title={
+            pending.decision === 'revoked'
+              ? '撤回已确认的失效'
+              : pending.decision === 'accepted'
+                ? '确认这条建议'
+                : '忽略这条建议'
           }
-          confirmLabel={pending.decision === 'accepted' ? '确认' : '忽略'}
+          body={
+            pending.decision === 'revoked'
+              ? `会恢复 ${pending.suggestion.drop_id ?? '失效侧'}，清除失效标记，并保留历史审计。`
+              : pending.decision === 'accepted'
+                ? pending.suggestion.action === 'supersede' || pending.suggestion.action === 'stale'
+                  ? `会把 ${pending.suggestion.drop_id ?? '失效侧'} 标为已失效，并保留 ${pending.suggestion.keep_id ?? '保留侧'}。`
+                  : '只记录确认，不修改记忆。合并或改写请到记忆管理里操作。'
+                : '只记录忽略，不修改记忆。'
+          }
+          confirmLabel={
+            pending.decision === 'revoked'
+              ? '撤回'
+              : pending.decision === 'accepted'
+                ? '确认'
+                : '忽略'
+          }
           danger={
             pending.decision === 'accepted' &&
             (pending.suggestion.action === 'supersede' || pending.suggestion.action === 'stale')
@@ -714,8 +863,13 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
   const { token } = useSession()
   const [view, setView] = useState<OnnxEvalView | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [reloadKey, setReloadKey] = useState(0)
+  const [busy, setBusy] = useState(false)
+
+  const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
+  usePoll(kind === 'injection' ? view?.running : undefined, refresh)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -735,6 +889,20 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
     return () => controller.abort()
   }, [kind, token, reloadKey])
 
+  async function runInjection() {
+    setBusy(true)
+    try {
+      const next = await startInjectionEval(token)
+      setView(next)
+      setError(null)
+      setNotice(next.text ?? '注入评测已开始')
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (error) return <Banner tone="bad" text={error} />
   if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有评测数据。'}</p>
 
@@ -753,9 +921,20 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
 
   return (
     <>
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
+      {kind === 'injection' && view.error ? <Banner tone="bad" text={view.error} /> : null}
       <div className="page-actions">
+        {kind === 'injection' ? (
+          <Button
+            variant="primary"
+            disabled={busy || Boolean(view.running)}
+            onClick={runInjection}
+          >
+            {view.running ? '评测中…' : '运行注入评测'}
+          </Button>
+        ) : null}
         <Button
-          variant="primary"
+          variant={kind === 'injection' ? 'default' : 'primary'}
           className="refresh"
           disabled={loading}
           onClick={() => setReloadKey((value) => value + 1)}
