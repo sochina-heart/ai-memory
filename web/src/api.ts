@@ -269,6 +269,7 @@ export type MemoryListQuery = {
   includeCold: boolean
   includePrivate: boolean
   category?: string
+  tags?: string
   asOf?: string
   limit: number
   offset: number
@@ -284,6 +285,7 @@ export function listMemories(query: MemoryListQuery, token: string, signal: Abor
   if (query.includeCold) params.set('include_cold', 'true')
   if (query.includePrivate) params.set('include_private', 'true')
   if (query.category) params.set('category', query.category)
+  if (query.tags) params.set('tags', query.tags)
   if (query.asOf) params.set('as_of', query.asOf)
   return expectOk(send(`/dashboard/memories?${params}`, { token, signal, timeoutMs: 30_000 }))
 }

@@ -2445,6 +2445,7 @@ def _memories(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
     offset, error = _int(query.get("offset"), 0, 0, 100_000, "offset")
     if error:
         return 400, {"ok": False, "error": error}
+    tags = [part.strip() for part in (query.get("tags") or "").split(",") if part.strip()] or None
     result = memory_list(
         project=_blank(query.get("project")),
         limit=limit,
@@ -2456,6 +2457,7 @@ def _memories(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
         include_private=include_private,
         group=_blank(query.get("group")),
         all_projects=all_projects,
+        tags=tags,
     )
     return _status(result), result
 

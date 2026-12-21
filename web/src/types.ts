@@ -58,6 +58,7 @@ export type MemoryItem = {
   scope?: string | null
   project?: string | null
   category?: string | null
+  tags?: string[]
   source?: string | null
   created_at?: string | null
   updated_at?: string | null

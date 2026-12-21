@@ -405,6 +405,7 @@ def memory_add(
     protected: bool = False,
     group: str | None = None,
     staged: bool = False,
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Store one durable memory verbatim (no LLM rewrite on write).
 
@@ -456,6 +457,9 @@ def memory_add(
     group: slug stored in the group scope only when project is omitted. A project
     write stays in that project. Bind the project with memory_group_bind so
     search reads project, then the group, then global.
+    tags: optional labels (max 12, each at most 32 chars, stored lowercase).
+    memory_search and memory_list accept `tags` and require every requested tag
+    to be present (AND).
     """
     started = time.perf_counter()
     timing_token = _WRITE_TIMING.set(_WriteTiming())
@@ -503,6 +507,9 @@ def memory_add(
         valid_at, valid_error = policy.parse_valid_from(valid_from)
         if valid_error:
             return rt._finish({"ok": False, "error": valid_error}, started, "memory_add")
+        wanted_tags, tags_error = rt._optional_tags(tags)
+        if tags_error:
+            return rt._finish({"ok": False, "error": tags_error}, started, "memory_add")
 
         user_id, project_clean, scope, ref, scope_error = rt._write_scope(project, group)
         if scope_error:
@@ -695,6 +702,8 @@ def memory_add(
                     metadata["pointer_missing"] = True
                 if scope == "group" and project_clean:
                     metadata["group"] = project_clean
+                if wanted_tags:
+                    metadata["tags"] = wanted_tags
                 if protected:
                     metadata["protected"] = True
                 item_mark = (
@@ -871,8 +880,9 @@ def memory_update(
     secret_ref: str | None = None,
     embed_cache: str = "",
     protected: bool | None = None,
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Change the text, category, expiration, or protection of one memory.
+    """Change the text, category, expiration, protection, or tags of one memory.
 
     Pass only the fields that should change. category is a concrete label
     (not "auto") unless text is also provided, in which case "auto" re-infers.
@@ -882,6 +892,8 @@ def memory_update(
     protected true pins the memory: it is marked hot, skipped by distill, and
     evolve will not supersede it. protected false clears the pin. Omit it to
     leave the flag alone.
+    tags replaces the label list; pass an empty list to clear it. Omit it to
+    leave the tags unchanged.
     """
     started = time.perf_counter()
     try:
@@ -968,15 +980,19 @@ def memory_update(
                 started,
                 "memory_update",
             )
+        wanted_tags, tags_error = rt._optional_tags(tags)
+        if tags_error:
+            return rt._finish({"ok": False, "error": tags_error}, started, "memory_update")
         unchanged = (
             resolved_category is None
             and expiration is None
             and not clear_expiration
             and protected is None
+            and tags is None
         )
         if not content and unchanged:
             return rt._finish(
-                {"ok": False, "error": "pass text, category, or expiration_date"},
+                {"ok": False, "error": "pass text, category, expiration_date, protected, or tags"},
                 started,
                 "memory_update",
             )
@@ -1016,6 +1032,8 @@ def memory_update(
             metadata["storage_tier"] = policy.STORAGE_HOT
         elif protected is False:
             metadata["protected"] = False
+        if tags is not None:
+            metadata["tags"] = wanted_tags or []
         update_kwargs: dict[str, Any] = {"memory_id": memory_id}
         if content:
             update_kwargs["text"] = content

@@ -13,6 +13,11 @@
     .runtime/venv/bin/python scripts/eval-recall.py run \\
         --questions <本地目录>/questions.json \\
         --report data/eval-recall-report.json
+    .runtime/venv/bin/python scripts/eval-recall.py ablate \\
+        --questions <本地目录>/questions.json \\
+        --variant baseline: --variant no_mmr:mmr_lambda=1.0
+
+`ablate` 在同一个进程里扫多组 RRF/MMR 参数，只比 top1/recall@5，不写回默认值。
 
 题面由记忆正文反向生成，所以召回天然偏高：这是回归标尺，不是绝对质量分。
 报告里同时记集合条数、模型名和 git 版本，跨版本比较前先看这三项是否一致。
@@ -362,13 +367,17 @@ def generate(limit: int, seed: int, out: Path) -> int:
 
 
 def _search(
-    question: str, project: str | None, limit: int, mode: str
+    question: str,
+    project: str | None,
+    limit: int,
+    mode: str,
+    params: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], float]:
     from app.ai_memory_search import memory_search
 
     started = time.perf_counter()
     try:
-        payload = memory_search(question, project=project, limit=limit, mode=mode)
+        payload = memory_search(question, project=project, limit=limit, mode=mode, **(params or {}))
     except Exception as exc:  # noqa: BLE001 - a broken query must not stop the run
         rt.logger.warning("eval recall search failed: %s", exc)
         payload = {"ok": False, "results": []}
@@ -391,6 +400,57 @@ def _percentile(values: list[float], share: float) -> float:
     return round(ordered[rank], 1)
 
 
+def _evaluate(
+    items: list[dict[str, Any]],
+    abstain: list[str],
+    limit: int,
+    mode: str,
+    params: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], list[float], int, int]:
+    """跑一遍题面；run 和 ablate 共用同一套打分循环。"""
+    latencies: list[float] = []
+    hits: list[dict[str, Any]] = []
+    empty = 0
+    no_hit = 0
+    token = rt.QUIET_READ.set(True)
+    try:
+        for item in items:
+            payload, elapsed = _search(item["question"], item.get("project"), limit, mode, params)
+            latencies.append(elapsed)
+            found = _ids(payload)
+            gold = str(item["id"])
+            hits.append(
+                {
+                    "id": gold,
+                    "question": item["question"],
+                    "project": item.get("project"),
+                    "ok": payload.get("ok") is True,
+                    "rank": found.index(gold) + 1 if gold in found else 0,
+                    "found": len(found),
+                }
+            )
+        for question in abstain:
+            payload, elapsed = _search(question, None, limit, mode, params)
+            latencies.append(elapsed)
+            found = _ids(payload)
+            if not found:
+                empty += 1
+            elif payload.get("ok") is not True:
+                no_hit += 1
+    finally:
+        rt.QUIET_READ.reset(token)
+    return hits, latencies, empty, no_hit
+
+
+def _metrics(
+    hits: list[dict[str, Any]], latencies: list[float]
+) -> tuple[list[dict[str, Any]], float, float]:
+    answered = [hit for hit in hits if hit["ok"]]
+    recall = sum(1 for hit in answered if hit["rank"]) / len(answered) if answered else 0.0
+    top1 = sum(1 for hit in answered if hit["rank"] == 1) / len(answered) if answered else 0.0
+    return answered, recall, top1
+
+
 def run(questions: Path, report: Path, limit: int, mode: str) -> int:
     body = json.loads(questions.read_text(encoding="utf-8"))
     items = [item for item in body.get("items") or [] if item.get("question")]
@@ -406,41 +466,8 @@ def run(questions: Path, report: Path, limit: int, mode: str) -> int:
     for warmup in ("warmup one", "warmup two"):
         _search(warmup, None, limit, mode)
 
-    token = rt.QUIET_READ.set(True)
-    latencies: list[float] = []
-    hits: list[dict[str, Any]] = []
-    try:
-        for item in items:
-            payload, elapsed = _search(item["question"], item.get("project"), limit, mode)
-            latencies.append(elapsed)
-            found = _ids(payload)
-            gold = str(item["id"])
-            hits.append(
-                {
-                    "id": gold,
-                    "question": item["question"],
-                    "project": item.get("project"),
-                    "ok": payload.get("ok") is True,
-                    "rank": found.index(gold) + 1 if gold in found else 0,
-                    "found": len(found),
-                }
-            )
-        empty = 0
-        no_hit = 0
-        for question in abstain:
-            payload, elapsed = _search(question, None, limit, mode)
-            latencies.append(elapsed)
-            found = _ids(payload)
-            if not found:
-                empty += 1
-            elif payload.get("ok") is not True:
-                no_hit += 1
-    finally:
-        rt.QUIET_READ.reset(token)
-
-    answered = [hit for hit in hits if hit["ok"]]
-    recall = sum(1 for hit in answered if hit["rank"]) / len(answered) if answered else 0.0
-    top1 = sum(1 for hit in answered if hit["rank"] == 1) / len(answered) if answered else 0.0
+    hits, latencies, empty, no_hit = _evaluate(items, abstain, limit, mode)
+    answered, recall, top1 = _metrics(hits, latencies)
     summary = {
         "ran_at": _now(),
         "git": _git_rev(),
@@ -478,6 +505,92 @@ def run(questions: Path, report: Path, limit: int, mode: str) -> int:
     return 0
 
 
+# 只开放 memory_search 已有的调参口，避免 ablate 变成任意 kwargs 后门。
+_ABLATE_KEYS = {
+    "rrf_k",
+    "rrf_w_dense",
+    "rrf_w_bm25",
+    "rrf_w_entity",
+    "mmr_lambda",
+    "abstain_cosine_min",
+}
+
+
+def _parse_variant(spec: str) -> tuple[str, dict[str, Any]]:
+    """`name:key=value,key=value`；没有冒号时整个字符串当参数列表。"""
+    name, sep, body = spec.partition(":")
+    if not sep:
+        name, body = "baseline", spec
+    params: dict[str, Any] = {}
+    for part in (piece.strip() for piece in body.split(",") if piece.strip()):
+        key, eq, value = part.partition("=")
+        key = key.strip()
+        if not eq or key not in _ABLATE_KEYS:
+            raise ValueError(
+                f"variant 参数 {part!r} 不合法；可用键：{', '.join(sorted(_ABLATE_KEYS))}"
+            )
+        params[key] = float(value) if "." in value else int(value)
+    return (name.strip() or "baseline"), params
+
+
+def ablate(questions: Path, report: Path, limit: int, mode: str, specs: list[str]) -> int:
+    """同一套题面、同一个进程里扫多组 RRF/MMR 参数，结果都指向同一份题面。"""
+    body = json.loads(questions.read_text(encoding="utf-8"))
+    items = [item for item in body.get("items") or [] if item.get("question")]
+    abstain = [str(text) for text in body.get("abstain") or [] if str(text).strip()]
+    if not items:
+        print("题面文件里没有可用问题", file=sys.stderr)
+        return 1
+
+    rt._connect_memory()
+    live = rt.QDRANT_CLIENT.count(collection_name=rt.COLLECTION).count
+    for warmup in ("warmup one", "warmup two"):
+        _search(warmup, None, limit, mode)
+
+    rows: list[dict[str, Any]] = []
+    print(f"题数 {len(items)} + 弃答 {len(abstain)}，模式 {mode}，集合 {live} 条")
+    for spec in specs or ["baseline:"]:
+        name, params = _parse_variant(spec)
+        hits, latencies, empty, no_hit = _evaluate(items, abstain, limit, mode, params)
+        answered, recall, top1 = _metrics(hits, latencies)
+        row = {
+            "name": name,
+            "params": params,
+            "recall_at_5": round(recall, 4),
+            "top1": round(top1, 4),
+            "misses": len(answered) - sum(1 for hit in answered if hit["rank"]),
+            "median_ms": _percentile(latencies, 0.5),
+            "p99_ms": _percentile(latencies, 0.99),
+            "abstain_empty": empty,
+            "abstain_failed": no_hit,
+            "results": hits,
+        }
+        rows.append(row)
+        print(
+            f"{name:<18} recall@5={recall:.3f} top1={top1:.3f} miss={row['misses']:<3} "
+            f"p50={row['median_ms']}ms p99={row['p99_ms']}ms",
+            flush=True,
+        )
+
+    _write(
+        report,
+        {
+            "ran_at": _now(),
+            "git": _git_rev(),
+            "questions_file": str(questions),
+            "collection": rt.COLLECTION,
+            "points_live": live,
+            "mode": mode,
+            "limit": limit,
+            "queries": len(items),
+            "abstain_queries": len(abstain),
+            "configs": rows,
+        },
+    )
+    print(f"报告已写入 {report}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="现网召回标尺")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -493,9 +606,23 @@ def main(argv: list[str] | None = None) -> int:
     go.add_argument("--limit", type=int, default=5)
     go.add_argument("--mode", default="hybrid", choices=("hybrid", "semantic", "keyword"))
 
+    ab = sub.add_parser("ablate", help="同一套题面扫 RRF/MMR 参数，比较 top1")
+    ab.add_argument("--questions", type=Path, required=True)
+    ab.add_argument("--report", type=Path, default=Path("data/eval-recall-ablation.json"))
+    ab.add_argument("--limit", type=int, default=5)
+    ab.add_argument("--mode", default="hybrid", choices=("hybrid", "semantic", "keyword"))
+    ab.add_argument(
+        "--variant",
+        action="append",
+        default=[],
+        help="name:key=value,key=value，可重复；不给则只跑 baseline。可用键见 --help 说明",
+    )
+
     args = parser.parse_args(argv)
     if args.command == "generate":
         return generate(args.limit, args.seed, args.out)
+    if args.command == "ablate":
+        return ablate(args.questions, args.report, args.limit, args.mode, args.variant)
     return run(args.questions, args.report, args.limit, args.mode)
 
 

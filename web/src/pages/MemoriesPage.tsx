@@ -66,6 +66,12 @@ export function MemoriesPage() {
     setQuery({ project: null, all_projects: '1', include_global: null, offset: null })
   }, [setQuery])
   const [projectDraft, setProjectDraft, flushProject] = useDraftParam(project, commitProject)
+  const tags = params.get('tags') ?? ''
+  const commitTags = useCallback(
+    (value: string) => setQuery({ tags: value.trim() || null, offset: null }),
+    [setQuery],
+  )
+  const [tagsDraft, setTagsDraft, flushTags] = useDraftParam(tags, commitTags)
   const [rows, setRows] = useState<MemoryItem[]>([])
   const [total, setTotal] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -115,6 +121,7 @@ export function MemoriesPage() {
         includeCold,
         includePrivate,
         category: category || undefined,
+        tags: tags || undefined,
         asOf: asOf || undefined,
         limit,
         offset,
@@ -147,6 +154,7 @@ export function MemoriesPage() {
     includeCold,
     includePrivate,
     category,
+    tags,
     asOf,
     limit,
     offset,
@@ -173,7 +181,7 @@ export function MemoriesPage() {
       document.getElementById('mem-list')?.scrollIntoView({ block: 'start' })
     })
   }
-  const otherFilters = Boolean(category || asOf || project || !includeGlobal)
+  const otherFilters = Boolean(category || tags || asOf || project || !includeGlobal)
   const empty = loading
     ? '正在读取…'
     : blocked
@@ -217,6 +225,19 @@ export function MemoriesPage() {
               { value: '', label: '全部' },
               ...CATEGORIES.map((name) => ({ value: name, label: CATEGORY_LABELS[name] })),
             ]}
+          />
+        </label>
+        <label>
+          标签
+          <input
+            type="text"
+            value={tagsDraft}
+            placeholder="逗号分隔，全部命中"
+            onChange={(event) => setTagsDraft(event.target.value)}
+            onBlur={() => flushTags()}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') flushTags()
+            }}
           />
         </label>
         <label>

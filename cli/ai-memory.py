@@ -44,6 +44,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import socket
 import ssl
 import stat
@@ -1802,6 +1803,157 @@ def cmd_install_hooks(
     return EXIT_OK
 
 
+# --------------------------------------------------------------------------- 自检
+
+# 装了但不在 CLIENTS 注册表里的客户端：只提示，不假装支持。
+_EXTRA_CLIENTS = {
+    "qoder": "Qoder",
+    "cursor": "Cursor",
+    "windsurf": "Windsurf",
+}
+
+
+def _doctor_row(name: str, status: str, detail: str) -> dict:
+    return {"name": name, "status": status, "detail": detail}
+
+
+def _doctor_interpreter() -> dict:
+    ver = sys.version_info
+    detail = f"Python {ver.major}.{ver.minor}.{ver.micro} · {sys.executable}"
+    if ver < (3, 13):
+        return _doctor_row(
+            "interpreter", "fail", detail + "（hook 需要 3.13+，当前解释器解析不了括号异常写法）"
+        )
+    return _doctor_row("interpreter", "ok", detail)
+
+
+def _doctor_launcher() -> dict:
+    launcher = _ai_memory_launcher()
+    path = Path(launcher)
+    if not path.is_absolute():
+        found = shutil.which(launcher)
+        path = Path(found) if found else path
+    if not path.exists():
+        return _doctor_row("launcher", "fail", f"找不到 ai-memory 入口：{launcher}")
+    return _doctor_row("launcher", "ok", str(path))
+
+
+def _doctor_config(cfg: dict) -> dict:
+    if not CONFIG_PATH.is_file():
+        return _doctor_row("config", "fail", f"缺少 {CONFIG_PATH}")
+    parts = [f"{CONFIG_PATH}", f"url={cfg.get('url') or '（空）'}"]
+    parts.append("token=已设置" if cfg.get("token") else "token=缺失")
+    ca = cfg.get("ca")
+    if ca and Path(str(ca)).is_file():
+        parts.append("CA=存在")
+    elif cfg.get("pin_sha256"):
+        parts.append("pin=已设置")
+    else:
+        parts.append("CA/pin=都缺失")
+    ok = bool(cfg.get("token")) and (
+        bool(ca and Path(str(ca)).is_file()) or bool(cfg.get("pin_sha256"))
+    )
+    return _doctor_row("config", "ok" if ok else "warn", " · ".join(parts))
+
+
+def _doctor_service(cfg: dict) -> dict:
+    started = time.perf_counter()
+    try:
+        data, _ = _call(cfg, "memory_health", {})
+    except (TransportError, ServerError, OSError) as exc:
+        return _doctor_row("service", "fail", f"不可用：{str(exc)[:200]}")
+    elapsed = int((time.perf_counter() - started) * 1000)
+    if not isinstance(data, dict):
+        return _doctor_row("service", "warn", f"返回不可解析：{str(data)[:120]}")
+    detail = (
+        f"{data.get('service') or 'ai-memory'} · collection={data.get('collection') or '?'} · "
+        f"{elapsed}ms"
+    )
+    return _doctor_row("service", "ok", detail)
+
+
+def _doctor_hooks() -> list[dict]:
+    """逐客户端看 hook 注册与包装脚本；只用配置文件和脚本路径，不发请求。"""
+    rows: list[dict] = []
+    for name, spec in CLIENTS.items():
+        path = spec["config"]()
+        label = f"hooks:{name}"
+        if not path.parent.exists():
+            continue  # 客户端没装
+        if not path.is_file():
+            rows.append(
+                _doctor_row(label, "warn", f"已安装但无 hook 配置（{path} 不存在，可能只用 MCP）")
+            )
+            continue
+        events = spec["events"]
+        data = _load_json(path)
+        present = [e for e in events if _has_command(_hook_entries(data, e), "ai-memory")]
+        missing = [e for e in events if e not in present]
+        wrapper = _wrapper_path(name)
+        if not present:
+            rows.append(_doctor_row(label, "warn", f"已安装但未注册 hook（{path}）"))
+        elif not wrapper.is_file():
+            rows.append(_doctor_row(label, "fail", f"已注册但包装脚本缺失：{wrapper}"))
+        elif missing:
+            rows.append(
+                _doctor_row(
+                    label,
+                    "warn",
+                    f"{len(present)}/{len(events)} 事件已注册，缺 {', '.join(missing)}",
+                )
+            )
+        else:
+            rows.append(_doctor_row(label, "ok", f"{len(present)}/{len(events)} 事件已注册"))
+    for dirname, label in _EXTRA_CLIENTS.items():
+        if (HOME / f".{dirname}").exists():
+            rows.append(
+                _doctor_row(f"hooks:{dirname}", "warn", f"{label} 已安装但未接入（无 hook 注册）")
+            )
+    return rows
+
+
+def render_doctor(data: dict, elapsed: float = 0.0) -> str:
+    if not isinstance(data, dict):
+        return str(data)
+    icons = {"ok": "ok  ", "warn": "warn", "fail": "FAIL"}
+    lines = ["ai-memory doctor"]
+    for row in data.get("checks") or []:
+        status = str(row.get("status") or "warn")
+        lines.append(
+            f"[{icons.get(status, status):4}] {str(row.get('name') or '-'):<16} {row.get('detail')}"
+        )
+    warns = sum(1 for row in data.get("checks") or [] if row.get("status") == "warn")
+    if data.get("ok"):
+        summary = f"无阻塞问题（{warns} 条警告）" if warns else "全部正常"
+    else:
+        summary = "存在需要处理的问题"
+    lines.append(f"\n{summary}")
+    return "\n".join(lines)
+
+
+def cmd_doctor(as_json: bool = False) -> int:
+    started = time.perf_counter()
+    checks = [_doctor_interpreter(), _doctor_launcher()]
+    try:
+        cfg = load_config()
+    except TransportError as exc:
+        checks.append(_doctor_row("config", "fail", str(exc)))
+    else:
+        config_row = _doctor_config(cfg)
+        checks.append(config_row)
+        if config_row["status"] != "fail":
+            checks.append(_doctor_service(cfg))
+    checks.extend(_doctor_hooks())
+    ok = not any(row["status"] == "fail" for row in checks)
+    data = {
+        "ok": ok,
+        "checks": checks,
+        "elapsed_ms": int((time.perf_counter() - started) * 1000),
+    }
+    print(dump(data) if as_json else render_doctor(data))
+    return EXIT_OK if ok else 1
+
+
 # --------------------------------------------------------------------------- 子命令
 
 
@@ -1962,6 +2114,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--limit", type=int, default=8)
     s.add_argument("--as-of", dest="as_of", help="读某个时间点有效的记忆，YYYY-MM-DD")
     s.add_argument("--category", help="fact / gotcha / preference / workflow …")
+    s.add_argument("--tag", action="append", default=[], help="按标签过滤，可重复；全部命中才返回")
     s.add_argument("--mode", help="hybrid（默认）/ keyword / vector")
     s.add_argument("--include-private", action="store_true")
     s.add_argument("--include-global", action="store_true", help="带 project 时也捎上全局条目")
@@ -1975,6 +2128,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--supersedes", help="被取代的旧 id（本次只写一条）")
     a.add_argument("--valid-from", dest="valid_from", help="YYYY-MM-DD")
     a.add_argument("--sensitivity", choices=["private", "normal"])
+    a.add_argument("--tag", action="append", default=[], help="给这条记忆打标签，可重复")
     a.add_argument("--source", default="cli")
     a.add_argument("--json", action="store_true")
 
@@ -1982,6 +2136,8 @@ def build_parser() -> argparse.ArgumentParser:
     u.add_argument("memory_id")
     u.add_argument("text", nargs="+")
     u.add_argument("--secret-ref", dest="secret_ref")
+    u.add_argument("--tag", action="append", default=[], help="替换标签，可重复")
+    u.add_argument("--clear-tags", action="store_true", help="清空标签")
     u.add_argument("--json", action="store_true")
 
     g = sub.add_parser("get", help="按 id 取一条")
@@ -2038,6 +2194,9 @@ def build_parser() -> argparse.ArgumentParser:
     ih.add_argument("--config", help="额外挂一个未登记客户端的配置文件路径")
     ih.add_argument("--events", help="只装这些事件，逗号分隔，默认 SessionStart,Stop")
     ih.add_argument("--dry-run", action="store_true", help="只看会改什么，不写盘")
+
+    d = sub.add_parser("doctor", help="本机自检：解释器、配置、服务连通与各客户端 hook")
+    d.add_argument("--json", action="store_true")
     return p
 
 
@@ -2055,6 +2214,9 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:  # noqa: BLE001 —— hook 绝不能弄坏客户端
             _log(getattr(args, "client", "unknown"), f"fail {exc}")
             return EXIT_OK
+
+    if args.cmd == "doctor":
+        return cmd_doctor(args.json)
 
     if args.cmd == "install-hooks":
         events = None
@@ -2088,6 +2250,8 @@ def main(argv: list[str] | None = None) -> int:
                 body["include_private"] = True
             if args.include_global:
                 body["include_global"] = True
+            if args.tag:
+                body["tags"] = args.tag
             data, el = _call(cfg, "memory_search", body)
             _emit(data, args.json, render_search, el)
         elif args.cmd == "add":
@@ -2099,12 +2263,18 @@ def main(argv: list[str] | None = None) -> int:
                 body["valid_from"] = args.valid_from
             if args.sensitivity:
                 body["sensitivity"] = args.sensitivity
+            if args.tag:
+                body["tags"] = args.tag
             data, el = _call(cfg, "memory_add", body)
             _emit(data, args.json, render_write, el)
         elif args.cmd == "update":
             body = {"memory_id": args.memory_id, "text": " ".join(args.text)}
             if args.secret_ref:
                 body["secret_ref"] = args.secret_ref
+            if args.clear_tags:
+                body["tags"] = []
+            elif args.tag:
+                body["tags"] = args.tag
             data, el = _call(cfg, "memory_update", body)
             _emit(data, args.json, render_write, el)
         elif args.cmd == "get":

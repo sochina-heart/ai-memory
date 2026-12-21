@@ -679,6 +679,22 @@ def _rrf_gain(rank: int, weight: float, *, k: int | None = None) -> float:
     return max(0.0, float(weight)) / (used + rank + 1)
 
 
+def _has_all_tags(item: Mapping[str, Any], tags: Sequence[str] | None) -> bool:
+    """AND semantics: every requested tag must be present on the item."""
+    if not tags:
+        return True
+    present = set(rt._item_tags(item))
+    return all(tag in present for tag in tags)
+
+
+def _filter_tags(
+    items: Sequence[dict[str, Any]], tags: Sequence[str] | None
+) -> list[dict[str, Any]]:
+    if not tags:
+        return list(items)
+    return [item for item in items if _has_all_tags(item, tags)]
+
+
 def _rrf_fuse(
     dense_items: Sequence[dict[str, Any]],
     bm25_scores: dict[str, float],
@@ -692,6 +708,7 @@ def _rrf_fuse(
     category: str | None = None,
     trial: SearchTrial | None = None,
     mmr_out: dict[str, Any] | None = None,
+    tags: Sequence[str] | None = None,
 ) -> list[dict[str, Any]]:
     explain = trial is not None and trial.explain
     k = None if trial is None else trial.rrf_k
@@ -754,6 +771,8 @@ def _rrf_fuse(
         if explain:
             _add_channel(existing, "graph", contribution)
 
+    if tags:
+        fused = {point_id: item for point_id, item in fused.items() if _has_all_tags(item, tags)}
     for item in fused.values():
         item["rrf_score"] = round(float(item.get("rrf_score") or 0.0), 6)
         if explain:
@@ -1517,6 +1536,7 @@ def _memory_search_core(
     mmr_lambda: float | None = None,
     abstain_cosine_min: float | None = None,
     group: str | None = None,
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Search durable memories.
 
@@ -1527,6 +1547,8 @@ def _memory_search_core(
     the old case-folded scope). Set include_global=false to skip global memories;
     project is required in that case.
     category limits results to one of preference, decision, gotcha, command, fact, workflow.
+    tags limits results to memories carrying every listed label (AND); omit or pass an
+    empty list for no filter.
 
     mode: "hybrid" (dense vector + BM25 keyword fused via RRF, default), "semantic"
     (vector only), or "keyword" (BM25 only). Hybrid improves exact identifier, port,
@@ -1625,6 +1647,9 @@ def _memory_search_core(
         wanted, category_error = rt._optional_category(category)
         if category_error:
             return rt._finish({"ok": False, "error": category_error}, started, "memory_search")
+        wanted_tags, tags_error = rt._optional_tags(tags)
+        if tags_error:
+            return rt._finish({"ok": False, "error": tags_error}, started, "memory_search")
         wanted_mode = (mode or "hybrid").strip().lower()
         if wanted_mode not in {"hybrid", "semantic", "keyword"}:
             wanted_mode = "hybrid"
@@ -1655,6 +1680,10 @@ def _memory_search_core(
                 trial=trial,
                 mmr_out=mmr_out,
             )
+            if wanted_tags:
+                results = _filter_tags(results, wanted_tags)
+                if not results and not note:
+                    note = "tag_no_match"
             payload = {
                 "ok": True,
                 "query": content,
@@ -1699,7 +1728,10 @@ def _memory_search_core(
             content, scopes, pool, moment, include_cold=cold, include_private=private
         )
         dense_ranked = sorted(
-            rt._filter_category(rt._dedupe_by_text(rt._dedupe(dense_items)), wanted),
+            _filter_tags(
+                rt._filter_category(rt._dedupe_by_text(rt._dedupe(dense_items)), wanted),
+                wanted_tags,
+            ),
             key=lambda item: float(item.get("score") or 0),
             reverse=True,
         )
@@ -1722,7 +1754,10 @@ def _memory_search_core(
             )
             if not more_failed:
                 dense_ranked = sorted(
-                    rt._filter_category(rt._dedupe_by_text(rt._dedupe(more_items)), wanted),
+                    _filter_tags(
+                        rt._filter_category(rt._dedupe_by_text(rt._dedupe(more_items)), wanted),
+                        wanted_tags,
+                    ),
                     key=lambda item: float(item.get("score") or 0),
                     reverse=True,
                 )
@@ -1881,6 +1916,7 @@ def _memory_search_core(
             category=wanted,
             trial=trial,
             mmr_out=mmr_out,
+            tags=wanted_tags,
         )
         page_best = _page_best_cosine(results, cosines)
         results, abstain_note = _cut_weak_page(
@@ -2017,6 +2053,7 @@ def memory_search(
     mmr_lambda: float | None = None,
     abstain_cosine_min: float | None = None,
     group: str | None = None,
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
     if not bool(getattr(rt, "QUERY_REWRITE", False)):
         return _memory_search_core(
@@ -2038,6 +2075,7 @@ def memory_search(
             mmr_lambda=mmr_lambda,
             abstain_cosine_min=abstain_cosine_min,
             group=group,
+            tags=tags,
         )
     started = time.perf_counter()
     kwargs: dict[str, Any] = {
@@ -2058,6 +2096,7 @@ def memory_search(
         "mmr_lambda": mmr_lambda,
         "abstain_cosine_min": abstain_cosine_min,
         "group": group,
+        "tags": tags,
     }
     raw, meta = _deferred_search(query=query, **kwargs)
     if meta is None:
@@ -2652,8 +2691,11 @@ def memory_list(
     include_staged: bool = False,
     group: str | None = None,
     all_projects: bool = False,
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
-    """List stored memories, optionally filtered by project and category.
+    """List stored memories, optionally filtered by project, category, and tags.
+
+    category and tags are applied before paging; every listed tag must be present.
 
     include_global=false lists only the project scope. all_projects=true lists
     every project and group scope in one result set (and global unless
@@ -2697,6 +2739,9 @@ def memory_list(
         wanted, category_error = rt._optional_category(category)
         if category_error:
             return rt._finish({"ok": False, "error": category_error}, started, "memory_list")
+        wanted_tags, tags_error = rt._optional_tags(tags)
+        if tags_error:
+            return rt._finish({"ok": False, "error": tags_error}, started, "memory_list")
         cold = bool(include_cold)
         private = bool(include_private)
         staged = bool(include_staged)
@@ -2728,6 +2773,8 @@ def memory_list(
 
         if wanted:
             collected = [item for item in collected if item.get("category") == wanted]
+        if wanted_tags:
+            collected = _filter_tags(collected, wanted_tags)
         ordered = sorted(
             rt._dedupe(collected),
             key=lambda item: str(item.get("updated_at") or item.get("created_at") or ""),
@@ -2745,6 +2792,8 @@ def memory_list(
         }
         if wanted:
             payload["category"] = wanted
+        if wanted_tags:
+            payload["tags"] = wanted_tags
         return rt._finish(payload, started, "memory_list")
     except Exception:
         return rt._internal_error(started, "memory_list")

@@ -1334,7 +1334,7 @@ def _scope_of(payload: Mapping[str, Any]) -> str:
 def _payload_item(
     point_id: str, score: float | None, payload: Mapping[str, Any], scope: str
 ) -> dict[str, Any]:
-    return {
+    item = {
         "id": point_id,
         "memory": _payload_text(payload),
         "score": None if score is None else round(float(score), 6),
@@ -1349,6 +1349,10 @@ def _payload_item(
         **_annotation_fields(payload),
         **_confidence_fields(payload),
     }
+    tags = payload.get("tags")
+    if isinstance(tags, list) and tags:
+        item["tags"] = [str(tag) for tag in tags]
+    return item
 
 
 def _strip_private_fields(value: Any) -> Any:
@@ -1892,6 +1896,43 @@ def _optional_category(category: str | None) -> tuple[str | None, str | None]:
         allowed = ", ".join(sorted(policy.CATEGORIES))
         return None, f"category must be one of: {allowed}"
     return wanted, None
+
+
+MAX_TAGS = 12
+MAX_TAG_CHARS = 32
+
+
+def _optional_tags(tags: Any) -> tuple[list[str] | None, str | None]:
+    """Normalize `tags` to lowercase, de-duplicated, order-preserving; None means no filter.
+
+    A single string is accepted as a one-element list so CLI/MCP callers cannot
+    accidentally iterate characters.
+    """
+    if tags is None:
+        return None, None
+    if isinstance(tags, str):
+        tags = [tags]
+    if not isinstance(tags, (list, tuple)):
+        return None, "tags must be a list of strings"
+    clean: list[str] = []
+    for raw in tags:
+        if not isinstance(raw, str):
+            return None, "tags must be a list of strings"
+        tag = raw.strip().lower()
+        if not tag:
+            continue
+        if len(tag) > MAX_TAG_CHARS:
+            return None, f"tag too long (max {MAX_TAG_CHARS} chars)"
+        if tag not in clean:
+            clean.append(tag)
+    if len(clean) > MAX_TAGS:
+        return None, f"too many tags (max {MAX_TAGS})"
+    return (clean or None), None
+
+
+def _item_tags(item: Mapping[str, Any]) -> list[str]:
+    raw = item.get("tags")
+    return [str(tag) for tag in raw] if isinstance(raw, list) else []
 
 
 def _filter_category(items: Sequence[dict[str, Any]], category: str | None) -> list[dict[str, Any]]:

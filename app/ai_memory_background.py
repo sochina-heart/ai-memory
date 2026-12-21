@@ -141,6 +141,7 @@ _PAYLOAD_INDEX_FIELDS = (
     "norm_hash",
     "kind",
     "category",
+    "tags",
     "workflow_review",
     "superseded_by",
     "expiration_date",
