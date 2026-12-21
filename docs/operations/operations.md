@@ -75,9 +75,9 @@ sha256sum -c MANIFEST.sha256
   --model-dir <app-dir>/models/prompt-injection-guard-small
 ```
 
-重排报告落 `data/rerank/`，注入样例报告落 `data/injection/`；调整哪个目录或阈值在页面「系统设置 → 应用配置 → 运行时开关」的「本地模型」分组，保存后热生效；`AI_MEMORY_*` 环境变量仍可作启动兜底。注入检测记录在 `data/ai-memory.sqlite` 的 `injection_mark` 表，可通过 `GET /dashboard/injections` 按 memory id、阶段和风险等级查看。启动或配置热生效后会后台预热已开启模型；`memory_health.onnx` 给出开关、目录、就绪/加载/预热、调用与回退统计，`/metrics` 的 `ai_memory_onnx_requests_total`、`ai_memory_onnx_duration_seconds_*`、`ai_memory_injection_flagged_total` 给出运行指标。仪表盘「智能诊断 → 重排评测 / 注入评测」读取 `GET /dashboard/rerank-eval`、`GET /dashboard/injection-eval` 展示最新与历次报告。
+重排报告落 `data/rerank/`，注入样例报告落 `data/injection/`；调整哪个目录或阈值在页面「系统设置 → 应用配置 → 运行时开关」的「本地模型」分组，保存后热生效；`AI_MEMORY_*` 环境变量仍可作启动兜底。注入检测记录在 `data/ai-memory.sqlite` 的 `injection_mark` 表，可通过 `GET /dashboard/injections` 按 memory id、阶段和风险等级查看。启动或配置热生效后会后台预热已开启模型；`memory_health.onnx` 给出开关、目录、就绪/加载/预热、调用与回退统计，`/metrics` 的 `ai_memory_onnx_requests_total`、`ai_memory_onnx_duration_seconds_*`、`ai_memory_injection_flagged_total` 给出运行指标。仪表盘「智能诊断 → 重排评测 / 注入评测」读取 `GET /dashboard/rerank-eval` 与 `GET/POST /dashboard/injection-eval`（`POST {"action":"run"}` 立即运行，`{"action":"save"}` 修改间隔），展示最新与历次报告；注入评测的页面按钮和定时任务共用同一份 `data/injection/` 报告。
 
-查询改写离线评测与消融（默认关闭）用 `scripts/eval-rewrite.py`，报告落 `data/rewrite/`；页面「智能诊断 → 改写评测」和 `GET/POST /dashboard/rewrite-eval` 读取/触发同一条评测，定时任务页可配置开关、间隔、题数和策略（`AI_MEMORY_REWRITE_EVAL*`，默认关闭）；启用开关和策略也在「运行时开关」的「查询改写」分组。`memory_brief` 压缩在同一个配置页的「简报压缩」分组，默认关闭；质量评测用 `scripts/eval-brief-compress.py`，报告落 `data/brief-compress/`，`GET /dashboard/brief-compress-eval` 可读，`/metrics` 带 `ai_memory_brief_compress_*` 指标。技能草稿增强在「技能草稿」分组（`AI_MEMORY_SKILL_DRAFT_LLM` 默认关、超时、最少成功次数、目录）；模型失败时回退原文草稿。本地小模型 provider 在「系统设置 → 应用配置 → 本地小模型」新增档案（`provider=onnx` 时目录放 `model_int8.onnx`、`tokenizer.json`、`config.json`；一二百 MB 的 int8 模型可直接由进程内 `onnxruntime` 解码，不需要 llama.cpp/Ollama；更大的模型改用 `provider=openai` 指向本地 OpenAI 兼容服务）。开关、比例、任务列表、超时、回退和最大 token 在「运行时开关 → 本地小模型」调整，保存后热生效；`memory_health.small_llm` 给出状态，`/metrics` 有 `ai_memory_small_llm_*` 指标。详细行为见 [usage.md](../guides/usage.md)。
+查询改写离线评测与消融（默认关闭）用 `scripts/eval-rewrite.py`，报告落 `data/rewrite/`；页面「智能诊断 → 改写评测」和 `GET/POST /dashboard/rewrite-eval` 读取/触发同一条评测，定时任务页可配置开关、间隔、题数和策略（`AI_MEMORY_REWRITE_EVAL*`，默认关闭）；启用开关和策略也在「运行时开关」的「查询改写」分组。`memory_brief` 压缩在同一个配置页的「简报压缩」分组，默认关闭；质量评测用 `scripts/eval-brief-compress.py`，报告落 `data/brief-compress/`，`GET /dashboard/brief-compress-eval` 可读，`/metrics` 带 `ai_memory_brief_compress_*` 指标。技能草稿增强在「技能草稿」分组（`AI_MEMORY_SKILL_DRAFT_LLM` 默认关、超时、最少成功次数、目录）；模型失败时回退原文草稿。本地小模型 provider 在「系统设置 → 应用配置 → 本地小模型」新增档案（`provider=onnx` 时目录放 `model_int8.onnx`、`tokenizer.json`、`config.json`；一二百 MB 的 int8 模型可直接由进程内 `onnxruntime` 解码，不需要 llama.cpp/Ollama；更大的模型改用 `provider=openai` 指向本地 OpenAI 兼容服务）。开关、比例、任务列表、超时、回退和最大 token 在「运行时开关 → 本地小模型」调整，保存后热生效；`memory_health.small_llm` 给出状态，`memory_health.llm` 给出统一后台 LLM 观测（按 task 的请求结果、耗时、token 与回退），`/metrics` 有 `ai_memory_small_llm_*` 与 `ai_memory_llm_*` 指标；评测回归门禁的指标、阈值和告警见下文指标章节。详细行为见 [usage.md](../guides/usage.md)。
 
 ## 缓存、队列和图
 
@@ -94,9 +94,9 @@ Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选�
 
 必填项与变量默认值见仓库根目录 [.env.example](../../.env.example)。
 
-**正式环境的运行配置由 `data/secrets.sqlite` 里选中的档案导出**：`llm` / `embedding` / `qdrant` / `neo4j` / `cache` / `queue` / `storage` / `app` / `runtime` 等 profile 覆盖之后，`.env` 只作本地开发兜底，正式环境可以为空。`secret_store.export_environ()` 能导出的键不必再写进 `.env`，写了也会被库里的选中行覆盖。
+**正式环境的运行配置由 `data/secrets.sqlite` 里选中的档案导出**：`llm` / `embedding` / `qdrant` / `cache` / `queue` / `storage` / `app` / `runtime` 等 profile 覆盖之后，`.env` 只作本地开发兜底，正式环境可以为空。已退役的 `neo4j` 档案仅留在库中供回滚，不再导出。`secret_store.export_environ()` 能导出的键不必再写进 `.env`，写了也会被库里的选中行覆盖。
 
-缓存和队列的备选档案（`memory` / `redis` / `sqlite`）可用 `scripts/seed_cache_queue_profiles.py` 补齐：幂等，只插入非默认行。缓存、队列和模型的选中行保存后立即生效：缓存直接切换；队列让新任务先进新队列，旧队列排空后再切消费端；模型只热切接口地址、密钥和 LLM 模型名，嵌入模型或维度变化仍需重启并重建向量。Qdrant、Neo4j、存储、备份等配置需要重启。
+缓存和队列的备选档案（`memory` / `redis` / `sqlite`）可用 `scripts/seed_cache_queue_profiles.py` 补齐：幂等，只插入非默认行。缓存、队列和模型的选中行保存后立即生效：缓存直接切换；队列让新任务先进新队列，旧队列排空后再切消费端；模型只热切接口地址、密钥和 LLM 模型名，嵌入模型或维度变化仍需重启并重建向量。Qdrant、存储、备份等配置需要重启。
 
 运行时开关（脱敏策略、审核队列、检索调参、定时任务、请求与日志等）可在页面「服务配置」修改，多数保存即生效；脱敏策略、备份间隔和跨域来源仍需重启。召回测评在「定时任务 → 召回测评」，默认关。定时开关、间隔和造题条数在「定时任务 → 召回测评」。打开后按间隔重跑 `data/eval-questions.json`，不重新造题；造题走 `scripts/eval-recall.py`，或 `POST /dashboard/eval-recall` 的 `generate`；用模型页勾选的「测评造题」，没勾就用默认语言模型。每次成功的造题和跑分另存题面 / 报告到 `data/questions/<编号>.json`、`data/reports/<编号>.json`，`GET /dashboard/eval-recall/questions` 和 `/runs` 可查历次归档，失败不归档。同一套题的历次分数可从 `/dashboard/eval-recall/runs` 读取。`memory_feedback` 的 `wrong` 若带上检索问句，问句经凭证检查后写入 `eval_feedback_case`，最多留 200 条；冻结题面不动。跑分成功或「负反馈回归」定时/立即执行后另写 `data/eval-feedback-report.json`，接口只给条数和分数。召回测评结果接口：`GET /dashboard/eval-recall` 返回最近 `report`、`history`、`feedback` 与 `running`/`phase`，`GET /dashboard/eval-recall/runs` 返回历次归档跑分摘要，`GET /dashboard/eval-recall/questions` 返回题面归档元数据，`POST /dashboard/eval-recall` 支持 `{"action":"run"}` / `generate` / `save`；逐题明细与题面正文不通过接口返回。`AI_MEMORY_BACKUP_AT` / `AI_MEMORY_BACKUP_INTERVAL` 改动后页面会提示需要重启备份线程。字段分组与校验以配置页为准。
 
@@ -108,13 +108,15 @@ Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选�
 
 「定时任务」的「负反馈回归」独立定时给 `eval_feedback_case` 里的题打分，频率用 `AI_MEMORY_EVAL_FEEDBACK_INTERVAL` 配置（默认 3600 秒，范围 60–31622400，热生效），进程启动后首轮先计时，弹窗可「立即运行」；召回测评成功跑完后仍会自动打一次。`GET /dashboard/eval-feedback` 返回 `interval`、`count`、`report`、`latest` 和 `history`，`POST /dashboard/eval-feedback`（`{"action":"run"}`）立即执行并返回同一结构外加本次 `ran` 结果；没有回归题时成功记为「回归题 0 条」，有题但打分失败记失败。
 
-「智能诊断」（页面 `/diagnostics`）的三项都默认关，时钟在维护 tick 里检查各自的 `maybe_due()`，手动走定时任务页的「立即运行」或对应 `POST` 接口：
+「智能诊断」（页面 `/diagnostics`）里的定时任务都默认关，时钟在维护 tick 里检查各自的 `maybe_due()`，手动走定时任务页的「立即运行」或对应 `POST` 接口：
 
 - 「答案级评测」：`AI_MEMORY_EVAL_ANSWER` 默认 false，间隔 `AI_MEMORY_EVAL_ANSWER_INTERVAL`（默认 86400 秒，范围 3600–31622400），题数 `AI_MEMORY_EVAL_ANSWER_LIMIT`（默认 30，范围 1–100），前 K 条 `AI_MEMORY_EVAL_ANSWER_TOP_K`（默认 5，范围 1–10）。只读 `data/eval-questions.json`；报告落 `data/eval-answer/answer-*.json` 与 `latest.json`，不改召回标尺。`GET/POST /dashboard/eval-answer`。
-- 「检索缺口聚类」：`AI_MEMORY_GAP_CLUSTER` 默认 false，间隔 `AI_MEMORY_GAP_CLUSTER_INTERVAL`（默认 86400 秒），回看 `AI_MEMORY_GAP_CLUSTER_DAYS`（默认 30 天），取样 `AI_MEMORY_GAP_CLUSTER_LIMIT`（默认 100，范围 10–500）。读 `retrieval_gap` 里已脱敏的查询，报告落 `data/gap-clusters/clusters-*.json` 与 `latest.json`，模型失败退回规则分组。`GET/POST /dashboard/gap-clusters`。
-- 「冲突与失效建议」：`AI_MEMORY_CONFLICT_REVIEW` 默认 false，间隔 `AI_MEMORY_CONFLICT_REVIEW_INTERVAL`（默认 86400 秒），每轮最多 `AI_MEMORY_CONFLICT_REVIEW_LIMIT`（默认 20 对，范围 1–100）。候选对来自待审近重和同 scope 跨层文本相近对；报告落 `data/conflicts/conflict-*.json` 与 `latest.json`，并挂到记忆巡检报告的 `conflicts` 字段。只有人工在 `POST /dashboard/conflict-review/decide` 确认 `supersede` / `stale` 才会把失效侧标成 `superseded_by` + `invalid_at`，核心槽和受保护记忆会被拒绝；决定写 `data/conflicts/decisions.json` 并记 `memory_audit`。
+- 「检索缺口聚类」：`AI_MEMORY_GAP_CLUSTER` 默认 false，间隔 `AI_MEMORY_GAP_CLUSTER_INTERVAL`（默认 86400 秒），回看 `AI_MEMORY_GAP_CLUSTER_DAYS`（默认 30 天），取样 `AI_MEMORY_GAP_CLUSTER_LIMIT`（默认 100，范围 10–500）。读 `retrieval_gap` 里已脱敏的查询，报告落 `data/gap-clusters/clusters-*.json` 与 `latest.json`，模型失败退回规则分组。`GET/POST /dashboard/gap-clusters`；`AI_MEMORY_GAP_CLUSTER_DRAFT`（默认关闭）打开后可经 `POST /dashboard/gap-clusters/draft` / `revoke`（或 `action=draft|revoke`）人工生成或撤回暂存候选草稿，草稿走 `memory_add` 写 `source=gap_cluster`、`staging=true` 并进入审核队列，采纳前不进默认检索/brief。
+- 「冲突与失效建议」：`AI_MEMORY_CONFLICT_REVIEW` 默认 false，间隔 `AI_MEMORY_CONFLICT_REVIEW_INTERVAL`（默认 86400 秒），每轮最多 `AI_MEMORY_CONFLICT_REVIEW_LIMIT`（默认 20 对，范围 1–100）。候选对来自待审近重和同 scope 跨层文本相近对；报告落 `data/conflicts/conflict-*.json` 与 `latest.json`，并挂到记忆巡检报告的 `conflicts` 字段。`GET /dashboard/conflict-review?report=<归档文件名>` 可读历史报告；只有人工在 `POST /dashboard/conflict-review/decide` 确认 `supersede` / `stale` 才会把失效侧标成 `superseded_by` + `invalid_at`，核心槽和受保护记忆会被拒绝；`decision=revoked` 只撤回已确认生效的失效，恢复字段与缓存并记 `conflict_revoke` 审计；决定写 `data/conflicts/decisions.json` 并记 `memory_audit`。
+- 「查询改写评测」：`AI_MEMORY_REWRITE_EVAL` 默认 false，间隔 `AI_MEMORY_REWRITE_EVAL_INTERVAL`（默认 86400 秒，范围 3600–31622400），题数 `AI_MEMORY_REWRITE_EVAL_LIMIT`（默认 200，范围 1–200），策略 `AI_MEMORY_REWRITE_EVAL_MODES`。评测与产品触发条件一致，改写检索为空/失败/超时回退原查询；报告落 `data/rewrite/rewrite-*.json` 与 `latest.json`，`GET/POST /dashboard/rewrite-eval`。
+- 「注入评测」：`AI_MEMORY_INJECTION_EVAL` 默认 false，间隔 `AI_MEMORY_INJECTION_EVAL_INTERVAL`（默认 86400 秒，范围 3600–31622400）；复用 `scripts/eval-injection.py`，报告落 `data/injection/`，不依赖注入写入/检索开关，也不写记忆；`GET/POST /dashboard/injection-eval`。
 
-三项的定时执行记录分别写 `data/eval_answer/`、`data/gap_cluster/`、`data/conflict_review/`，与其它定时任务一样每任务保留最新 2000 份。`GET /dashboard/schedules` 的 `running` 在后台任务运行期间为真。
+这些任务的执行记录分别写 `data/eval_answer/`、`data/gap_cluster/`、`data/conflict_review/`、`data/rewrite/`、`data/injection/`，与其它定时任务一样每任务保留最新 2000 份。`GET /dashboard/schedules` 的 `running` 在后台任务运行期间为真。召回、答案级、查询改写、简报压缩评测完成后自动调用回归门禁（`data/eval-guard/latest.json`、`data/eval-guard/baselines.json`），阈值与告警说明见下文指标章节。
 
 ## 请求记录与审核队列
 
@@ -256,10 +258,15 @@ curl -sk -X POST https://<memory-host>:8765/mcp \
 | `ai_memory_queue_depth{queue}` | `distill`、`review`（待审）、`graphiti`。读不到该队列时这一条省略 |
 | `ai_memory_backup_failures_total` | 这次进程里没有成功的备份次数 |
 | `ai_memory_graph_circuit_open{graph}` | `graphiti` 或已退役的 `projection` 为 1 时，连续失败窗口开着 |
+| `ai_memory_llm_requests_total{task,outcome}` | 后台主模型调用次数，`outcome` 为 `ok` / `empty` / `error` / `timeout` |
+| `ai_memory_llm_duration_seconds_sum/count{task}` | 后台主模型调用耗时 |
+| `ai_memory_llm_tokens_total{task,kind}` | 模型返回 usage 时的 token 计数（`prompt` / `completion` / `total`） |
+| `ai_memory_llm_fallbacks_total{task,reason}` | 后台调用回退事件（如小模型回退主模型） |
+| `ai_memory_eval_regressions_total{eval}` | 评测回归门禁检出的回归次数 |
 
 Graphiti 的 HTTP（图谱页、实体维护）连续 3 次连不上或 5xx 后，30 秒内直接返回 `graph_circuit_open`，不再请求。检索路径上的失败只把同一指标置 1，调用仍会发出。投影库本来就会在窗口内跳过调用。401 和查询错误不计失败。
 
-告警在「系统设置 → 应用配置」的告警一行里改，保存后立即生效。地址留空就停止发送。载荷是 JSON，`type` 为 `alert`，没有记忆正文。签名密钥非空时带 `X-AI-Memory-Signature: sha256=<HMAC-SHA256>`。后台单线程，超时 5 秒，5xx/408/429 最多 3 次。同一告警名默认 900 秒内不重复。阈值留空用原来的默认：慢检索 5000 毫秒、拒答样本 20、拒答比例 0.5、队列深度 100、冷却 900 秒。进程里对应 `AI_MEMORY_ALERT_WEBHOOK_URL`、`AI_MEMORY_ALERT_WEBHOOK_SECRET`、`AI_MEMORY_ALERT_SEARCH_MS`、`AI_MEMORY_ALERT_ABSTAIN_MIN`、`AI_MEMORY_ALERT_ABSTAIN_RATIO`、`AI_MEMORY_ALERT_QUEUE_DEPTH`、`AI_MEMORY_ALERT_COOLDOWN_S`。
+告警在「系统设置 → 应用配置」的告警一行里改，保存后立即生效。地址留空就停止发送。载荷是 JSON，`type` 为 `alert`，没有记忆正文。签名密钥非空时带 `X-AI-Memory-Signature: sha256=<HMAC-SHA256>`。后台单线程，超时 5 秒，5xx/408/429 最多 3 次。同一告警名默认 900 秒内不重复。阈值留空用原来的默认：慢检索 5000 毫秒、拒答样本 20、拒答比例 0.5、队列深度 100、冷却 900 秒。进程里对应 `AI_MEMORY_ALERT_WEBHOOK_URL`、`AI_MEMORY_ALERT_WEBHOOK_SECRET`、`AI_MEMORY_ALERT_SEARCH_MS`、`AI_MEMORY_ALERT_ABSTAIN_MIN`、`AI_MEMORY_ALERT_ABSTAIN_RATIO`、`AI_MEMORY_ALERT_QUEUE_DEPTH`、`AI_MEMORY_ALERT_COOLDOWN_S`。评测回归阈值进程里对应 `AI_MEMORY_EVAL_GUARD_SCORE_DROP`（默认 0.05）、`AI_MEMORY_EVAL_GUARD_LATENCY_RATIO`（默认 1.5）、`AI_MEMORY_EVAL_GUARD_LATENCY_DELTA_MS`（默认 100）、`AI_MEMORY_EVAL_GUARD_ABSTAIN_DELTA`（默认 0.10）；可比基线可放在 `data/eval-guard/baselines.json`（按 `eval_recall` / `eval_answer` / `rewrite_eval` / `brief_eval` 键存放报告），有上一份报告时优先与上一份对照；召回、答案级、查询改写会先比对双方报告 `meta` 中的 `query_rewrite`、`query_rewrite_mode`、`onnx_rerank`、`rerank_provider`，任一侧缺失或不同则记 `compared=false` / `skip_reason=config_missing|config_mismatch`（`compatible=false`）并跳过告警，结果写入记忆巡检报告的 `eval_guard`。
 
 | 告警 | 默认条件 |
 |---|---|
@@ -268,6 +275,7 @@ Graphiti 的 HTTP（图谱页、实体维护）连续 3 次连不上或 5xx 后�
 | `queue_backlog` | 任一队列深度 ≥ `AI_MEMORY_ALERT_QUEUE_DEPTH`（100） |
 | `backup_failure` | 一次备份没有成功 |
 | `graph_circuit` | 熔断从关闭变为打开 |
+| `eval_regression` | 召回、答案级、查询改写或简报压缩评测与上一份/基线相比分数下降、延迟或弃答误返回超阈值 |
 
 本机 Prometheus 用 Docker，时序数据放在当前用户的 `doc/prometheus`（不要放进仓库）：
 
@@ -312,6 +320,7 @@ docker run -d --name ai-memory-prometheus \
 - 环境变量里的 `AI_MEMORY_ACCESS_TOKEN` 仍是这台实例的管理员令牌，能读、改、删。另外可以签发只读或可写令牌，范围是全部、某一个项目，或仅 global；可设过期时间。轮换会发一把新令牌，旧令牌在宽限期内继续可用，默认 24 小时，`grace_hours` 取 1–168。撤销立即失效。明文只在创建和轮换的响应里出现一次，库里只存哈希。这不是多租户。项目令牌不会读到 global，也不能备份、改配置或签发令牌。`/metrics` 和 `/activity/api` 只给管理员，以及范围为 all 的令牌。
 - 不把密钥、token、密码、私钥写进记忆：URL 里的 `user:pass@host`、`eyJ` 开头的 JWT，以及「密码 / 口令 / 密钥 / 秘钥 / 私钥」后紧跟分隔符的值会被拒绝。
 - `memory_export` / `memory_import` 只接受 `data/exports/` 下的相对文件名；归档和导出 gzip 有体积上限，避免压缩炸弹。
+- CI 的 Semgrep 步骤读取仓库内 `.semgrep/rules.yml`，静态检查 `file://`/非 http(s) 的 `urlopen`（SSRF）、动态拼接 SQL 和弱哈希；只做门禁，不改运行时行为。已有的合法例外用行前 `# nosemgrep` 注解并写明原因（弱哈希规则使用 `# nosemgrep: ai-memory-weak-hash`），新增调用应显式校验 scheme 或使用参数化查询。
 
 ## AstrLink Guard 隐私检测服务
 

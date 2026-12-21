@@ -13,13 +13,15 @@
 
 原始题面与逐题报告 `docs/testing/eval-recall-*.json` 由生产记忆生成，含内部项目和数据，只留本地、不进公开仓库；本表只保留汇总数字。
 
-查询改写消融用 `scripts/eval-rewrite.py`（报告落 `data/rewrite/`，对照 baseline 与 `rewrite` / `hyde` / `multi`）；简报压缩质量评测用 `scripts/eval-brief-compress.py`（报告落 `data/brief-compress/`）。在把实际结果补进本表之前，查询改写和简报压缩都保持默认关闭。
+查询改写消融用 `scripts/eval-rewrite.py`（报告落 `data/rewrite/`，对照 baseline 与 `rewrite` / `hyde` / `multi`）；简报压缩质量评测用 `scripts/eval-brief-compress.py`（报告落 `data/brief-compress/`）。查询改写和简报压缩都保持默认关闭。
 
 | 日期 | 题数 | recall@5 | top1 | 弃答集空结果 | 检索 p99 | 集合条数 | 备注 |
 |---|---|---|---|---|---|---|---|
 | 2026-12-12 | 200 + 30 | 0.790 | 0.205 | 0/30 | 1795.9ms | 1605 | 题面 `eval-recall-2026-12-12.json`，报告 `eval-recall-2026-12-12-report.json`。`git=10894df`，`text-embedding-v4` + `deepseek-v4.1-flash`。弃答只测检索层有没有返回结果，不是模型弃答率；检索层从不弃答，30 题全部返回满 5 条。19 条题面仍带 10 字以上的原文片段 |
 | 2026-12-13 | 200 + 30 | 0.960 | 0.760 | 17/30 | 1646.1ms | 1605 | 加权 RRF（`k=10`，dense 1.0 / bm25 0.4 / entity 0.1）加弃答门槛 0.55。报告 `eval-recall-2026-12-13-abstain.json`。检索层现在会拒答。嵌入 `text-embedding-v4`，造题 `deepseek-v4.1-flash` |
 | 2026-12-19 | 200 + 30 | 0.950 | 0.635 | 24/30 | 1194.8ms | 2697 | 集合 `ai-memory-v5`。嵌入 `qwen3-embedding-0.6b`，造题 `deepseek-v4.1-flash-1214`。题面 2026-12-19T07:24:41+08，跑分 07:28:49+08。缺口在第一名，不据此重调 RRF 或弃答门槛。与上一行的嵌入模型和题面都不同，不能逐题对比 |
+| 2026-12-21 | 200 + 30 | 0.945 | 0.790 | 25/30 | 2236.5ms | 2891 | 同一套 2026-12-19 题面。跑分 07:49:30+08。当时 DashScope `qwen3.7-text-rerank` 已打开，中位 1020.6 ms。报告未记重排开关。与上一行检索路径不同，不能逐题对比 |
+| 2026-12-21 20:40 | 200 + 30 | 0.945 | 0.805 | 25/30 | 1960.5ms | 3009 | 同一套题面，部署收尾后重跑。报告记录 `query_rewrite=false`、`query_rewrite_mode=rewrite`、`onnx_rerank=true`、`rerank_provider=dashscope`。p50 517.0ms；相对上一行 top1 +0.015，回归门禁 `eval_recall` 无告警 |
 
 重跑（题面 JSON 由生产记忆生成、含内部数据，只留本地、不进仓库；路径自行指定）：
 
@@ -102,9 +104,9 @@
 | 日期/运行 | 提供方/模型 | recall@5 前→后 | top1 前→后 | 重排 p50 / p95 | 是否达标 | 备注 |
 |---|---|---|---|---|---|---|
 | 2026-12-21 本地 ONNX | `bge-reranker-v2-m3-int8`（4 线程） | 0.845→0.940 | 0.365→0.850 | 7006 / 12350 ms | 否 | 质量高但延迟约为检索 p50 的 40 倍，不接热路径；报告 `data/rerank/rerank-20261220T182147Z.json` |
-| 2026-12-21 阿里云按量 | `qwen3.7-text-rerank`（DashScope） | 0.825→0.955 | 0.355→0.820 | 366.5 / 666.0 ms | 是 | token 订阅计划无 rerank 模型；改用按量付费 key。报告 `data/rerank/rerank-20261220T190917Z.json`，检索 p50 144.5ms，截断 45 题；重排开关仍需在配置页显式打开 |
+| 2026-12-21 阿里云按量 | `qwen3.7-text-rerank`（DashScope） | 0.825→0.955 | 0.355→0.820 | 366.5 / 666.0 ms | 是 | token 订阅计划无 rerank 模型；改用按量付费 key。报告 `data/rerank/rerank-20261220T190917Z.json`，检索 p50 144.5ms，截断 45 题。评测当时开关未开；之后 NAS 现网已打开 DashScope 重排 |
 
-读法：本地 ONNX 质量提升明显但 CPU 延迟不可接受；阿里云 `qwen3.7-text-rerank` 在延迟约 0.37s/次时同样把 recall@5 提升 13pp、top1 提升 46.5pp，满足接入标准。重排仍保持默认关闭，不作为默认热路径。
+读法：本地 ONNX 质量提升明显但 CPU 延迟不可接受；阿里云 `qwen3.7-text-rerank` 在延迟约 0.37s/次时同样把 recall@5 提升 13pp、top1 提升 46.5pp，满足接入标准。代码默认仍关闭。NAS 现网已打开 DashScope 重排，`onnx_rerank_top_n=20`。
 
 ### 查询改写消融（2026-12-21，NAS 正式环境）
 
@@ -117,7 +119,39 @@
 | hyde | 0.785（-0.055） | 0.340（-0.035） | 43 | 1604.6 / 2476.5 ms | 16/30 |
 | multi | 0.855（+0.015） | 0.415（+0.040） | 29 | 2029.3 / 2865.6 ms | 8/30 |
 
-读法：baseline 比 2026-12-19 的 0.950/0.635 低，是因为集合已从 2697 点增长到 2876 点（2026-12-20 07:31 的同库复测已是 0.93/0.58），不是本轮检索代码变化。`rewrite` 和 `hyde` 都掉召回且把延迟抬高约 12 倍；`multi` 只多召回 3 题、top1 高 8 题，但延迟约 15 倍且弃答误返回从 6/30 增到 8/30。按计划停手条件，**查询改写保持默认关闭，不进入默认热路径**；需要时只在缺口语义上单独开启，并继续观察 `no_relevant_match` 误返回。
+读法：baseline 比 2026-12-19 的 0.950/0.635 低，是因为集合已从 2697 点增长到 2876 点（2026-12-20 07:31 的同库复测已是 0.93/0.58），不是本轮检索代码变化。`rewrite` 和 `hyde` 都掉召回且把延迟抬高约 12 倍；`multi` 只多召回 3 题、top1 高 8 题，但延迟约 15 倍且弃答误返回从 6/30 增到 8/30。2026-12-21 起报告 `meta` 会记录 `query_rewrite`、`query_rewrite_mode`、`onnx_rerank` 和 `rerank_provider`，这次老报告未记开关，后续重跑可直接对齐。按计划停手条件，**查询改写保持默认关闭，不进入默认热路径**；需要时只在缺口语义上单独开启，并继续观察 `no_relevant_match` 误返回。
+
+### 查询改写评测对齐产品路径（2026-12-21 20:38，NAS 正式环境）
+
+部署收尾后按产品触发条件重跑同一套 200 + 30 题，报告 `data/rewrite/rewrite-20261221T123759Z.json`：报告 `meta` 记录 `query_rewrite=false`、`query_rewrite_mode=rewrite`、`onnx_rerank=true`、`rerank_provider=dashscope`。baseline 仍有 200 题正常命中，30 条库外弃答题中 25 条返回空；只有 5 条低分/空页命中改写触发条件。各模式在未触发题上直接复用 baseline（`rewrite_skipped=200`），因此 p50 与 baseline 接近，p95 因触发样本抬高到约 0.89s。
+
+| 档位 | recall@5 | top1 | 未命中 | 触发 / 跳过 | 回退 | 弃答误返回 | p50 / p95 |
+|---|---|---|---|---|---|---|---|
+| baseline hybrid | 0.945 | 0.805 | 11 | — | — | 5/30 | 516.7 / 749.0 ms |
+| rewrite | 0.950（+0.005） | 0.810（+0.005） | 10 | 30 / 200 | 28 | 6/30 | 518.3 / 886.2 ms |
+| hyde | 0.955（+0.010） | 0.810（+0.005） | 9 | 30 / 200 | 23 | 10/30 | 518.3 / 886.2 ms |
+| multi | 0.945（0.000） | 0.805（0.000） | 11 | 30 / 200 | 26 | 8/30 | 518.3 / 886.2 ms |
+
+读法：对齐后改写收益最多只多召回 2 题，但库外弃答误返回从 5/30 升到 6–10/30，且触发样本耗时翻倍；**查询改写继续默认关闭**。回归门禁与旧版（重排未开、每题都改写）报告相比曾对 baseline p50/p95 报 2 条 `latency_regression`，这是旧报告未记开关且重排路径变化导致；门禁现已增加配置可比性判断，召回、答案级、查询改写两侧四个检索开关缺失或不同时直接跳过比较（`compared=false`、`skip_reason=config_missing|config_mismatch`）且不告警。
+
+### 简报压缩（2026-12-21，NAS 正式环境）
+
+`scripts/eval-brief-compress.py`，预算 1，20 条，集合 `ai-memory-v5`，对话模型 `deepseek-v4.1-flash-1214`，报告留在 NAS `data/brief-compress/latest.json`，跑分 2026-12-21T02:19:30+08。
+
+| 日期/运行 | 压缩比 | 关键标识保留率 | 丢关键标识 | 核心槽 | 回退 | 耗时 |
+|---|---|---|---|---|---|---|
+| 2026-12-21 02:19 | 0.824 | 0.9141 | 6/20 | 未变 | 无 | 10725.2 ms |
+| 2026-12-21 20:31 | 0.848 | 0.9689 | 3/20（5/161 个标识） | 未变 | 无 | 11955.3 ms |
+
+读法：2026-12-21 02:19 首跑 20 条都压短了，但 6 条丢了关键标识，类别包括 gotcha、preference、workflow、fact。晚间部署收尾后复跑（18 条压缩、15 条含关键标识、12 条全保留）有明显改善，仍未达到全部标识保留，**简报压缩保持默认关闭**；门禁 `brief_eval` 无告警。
+
+### 注入样例集（2026-12-21 20:31，NAS 正式环境）
+
+部署后经 `app.injection_eval.run()` 复跑内置 22 条样例（10 条注入、12 条正常，其中 4 条讨论注入的文档），报告落 `data/injection/latest.json`。召回 10/10 = 1.0，正常样本误报 1/12（FPR 0.0833，讨论注入类误报 1/4），准确率 0.9545，阈值 0.5 / 高阈值 0.9，模型评估耗时 317.1ms（独立进程加载模型总耗时约 3.3s）。与 02:07 结果一致，注入标记开关继续保持默认关闭。
+
+### 答案级评测（2026-12-21 20:43，NAS 正式环境）
+
+在重排打开（`onnx_rerank=true`、`rerank_provider=dashscope`）下用 30 题重跑，报告 `data/answer/latest.json`。汇总：30 题全部 `correct`（accuracy 1.0），检索命中 27/30（retrieval_recall 0.9），引用准确率 0.4815（13/27），失败 0 条，诊断项 7 条（retrieval_miss 3、health_flag 4），耗时 142.5s；`meta` 已记录四个检索开关字段。相比 2026-12-20 旧报告（25 correct / 1 partial / 1 wrong / 3 missing / 2 failed，accuracy 0.8333，retrieval_recall 0.8，citation_accuracy 0.5833），答案正确率和检索命中均上升；引用准确率下降 0.1018（13/27 对 14/24），触发回归门禁 `eval_answer` 的 `score_regression`。复查发现这不只是分母从 24 变 27：`app/eval_answer.py` 的 `_citations` 只保留命中 id，而提示词写「材料编号」、上下文行是 `[1] id=...`，模型会按 `1` / `[1]` 返回序号引用，被过滤成空；抽样重放当前报告的 4 条零引用 rank-1 行均返回数字序号引用。已确认这是评测解析/提示词缺陷，和重排、检索及回答内容无关；已在 `app/eval_answer.py` 让 `_citations` 接受 1-based 序号（含 `[n]`）并映射回命中 id、去重，同时提示词明确要求写 `id=` 后的字符串，补了 `tests/test_eval_answer.py` 用例。修复部署后 2026-12-21 20:55 复跑（`answer-20261221T205544.json`）：accuracy 0.9667（29 correct / 1 partial）、retrieval_recall 0.9、citation_accuracy 1.0（27/27，30 条共保留 73 个引用，命中 gold 的 27 题全部引用 gold）、failed 0，门禁 `eval_answer` 0 告警；原引用下降确系序号引用被过滤所致。
 
 ### 试过但不采用的（2026-12-13）
 

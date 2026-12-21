@@ -1,5 +1,19 @@
 # 变更
 
+## 未发布 — 2026-12-21
+
+- 修复答案级评测引用解析：`citations` 接受模型返回的 1-based 序号 / `[n]` 并映射回命中 id，提示词明确要求写 `id=` 后的字符串；新增对应单测。
+- 重排成功后只调整 RRF 前 `AI_MEMORY_ONNX_RERANK_TOP_N` 条，其余候选保留原 RRF 顺序继续进入 MMR 池；`TOP_N < limit` 时仍能补足请求条数。
+- 冲突建议支持浏览归档报告（`GET /dashboard/conflict-review?report=<归档文件名>`），归档建议可按 `suggestion_id` 决策；已确认的 `supersede` / `stale` 可 `decision=revoked` 撤回，恢复失效侧字段、保留侧 `supersedes` 与 BM25 缓存，并记 `conflict_revoke` 审计。
+- 查询改写评测与产品路径对齐：只在首次空页、`note=no_relevant_match` 或缺口阈值命中时改写，改写检索为空/失败/超时回退原查询；`multi` 按 RRF 融合并截断。报告 `meta` 记录 `query_rewrite`、`query_rewrite_mode`、`onnx_rerank`、`rerank_provider`，召回与答案级评测也记录这四个检索开关；查询改写定时题数默认改为 200，满题时跑完全部弃答题。
+- 新增评测回归门禁 `app/eval_regression.py`：`eval_recall` / `eval_answer` / `rewrite_eval` / `brief_eval` 完成后与上一份报告或 `data/eval-guard/baselines.json` 对比，阈值可由 `AI_MEMORY_EVAL_GUARD_*` 调整；超阈值写 `data/eval-guard/latest.json`、健康报告 `eval_guard`，触发 `eval_regression` 告警和 `ai_memory_eval_regressions_total{eval}` 指标。
+- 评测回归门禁增加配置可比性判断：`eval_recall` / `eval_answer` / `rewrite_eval` 比较前校验四个检索开关，任一侧缺失或不同时跳过比较（`compared=false`、`skip_reason=config_missing|config_mismatch`）且不告警，健康报告 `eval_guard` 带 `compatible` / `skip_reason`。
+- 统一后台 LLM 调用观测 `app/llm_observe.py`：按 task 记录 `ok` / `empty` / `error` / `timeout`、耗时、token（`OpenAICompatLLM.generate_with_usage`）与回退，`/metrics` 增 `ai_memory_llm_*`，`memory_health` 增 `llm`；`ai_diagnostics.chat` 与后台直调补齐任务名。
+- 新增仓库内 Semgrep 规则 `.semgrep/rules.yml`（SSRF `urlopen`、动态 SQL、弱哈希）并在 CI 的 Ruff format 与 Pytest 之间运行。
+- 新增定时任务「注入评测」（`AI_MEMORY_INJECTION_EVAL` / `AI_MEMORY_INJECTION_EVAL_INTERVAL`）和「智能诊断 → 注入评测」的立即运行按钮，读写同一份 `data/injection/` 报告；`GET/POST /dashboard/injection-eval`。
+- 缺口聚类新增 `AI_MEMORY_GAP_CLUSTER_DRAFT`（默认关闭）与 `POST /dashboard/gap-clusters/draft|revoke`：人工把簇建议转为 `source=gap_cluster` 的暂存候选记忆并进入审核队列，采纳前不进默认检索/brief，撤回删除暂存点并记审计。
+- 补齐上述能力及相关回归的测试用例，并清理 `docs/testing/` 已完成待生成清单（当前无待生成项）。
+
 ## 未发布 — 2026-12-20
 
 - 修复答案级评测执行记录里的「未命中」统计：按 `queries - retrieved` 计算并写入 `stats.retrieval_misses`。

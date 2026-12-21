@@ -47,7 +47,7 @@
 | 对话队列满了就摘要并移出窗口 | 不在这个服务里。服务看不到客户端的上下文窗口 |
 | 空闲时整理 | 后台空闲时每 10 分钟补几条还没整理的原文。大约每 30 分钟再复查一批有效事实，矛盾的写失效时间，换措辞的不动。本地 0 点仍写日终 `summary`。另有软冷藏扫描 |
 | 矛盾留下失效时间 | `supersedes` 写入双向链和 `invalid_at`。默认检索跳过。`as_of`（`YYYY-MM-DD` 或 ISO 时间）按当时是否仍有效来返回 |
-| 图数据库 | 可选 Neo4j：`Scope -[:CONTAINS]-> Memory`、`Memory -[:SUPERSEDES]-> Memory`，以及事实里的 `Entity -[:RELATES]-> Entity`。URI 为空则关闭。图写失败不影响 Qdrant |
+| 图数据库 | 可选 Graphiti（Graphiti 之外的旧 Neo4j 投影已退役）：`Memory -[:SUPERSEDES]-> Memory` 等版本链与实体关系由 Graphiti 维护。未配置则关闭。图写失败不影响 Qdrant |
 
 本仓库的 CRUD / 嵌入 / LLM 由 `app/store.py` 直连 Qdrant 与 OpenAI 兼容端点。记忆正文写在自己的 Qdrant 里，不上传云端。环境变量统一用 `AI_MEMORY_*` 前缀。
 
@@ -64,8 +64,8 @@
 这几家的共同前提是「库会很大，检索时再挑」。分歧在写入和结构：
 
 - **写入放不放模型**。Mem0 在写入路径上抽事实并合并；这里原文立刻落库，模型只在后台 distill / evolve 里跑。同 scope 余弦达到 `AI_MEMORY_DEDUPE_COSINE`（默认 0.92）时沿用旧 id。归一化后旧正文是新正文的真子集，则写入新记忆并 `supersedes` 旧的。换一种说法、又没有包住旧句，不另写一条。
-- **图是不是查询面**。Zep / Graphiti、Cognee 把图当一等公民；这里的 Neo4j 只是投影，`related` 是一跳的实体共享，不做多跳遍历。
+- **图是不是查询面**。Zep / Graphiti、Cognee 把图当一等公民；这里的 Graphiti 是可选附加层（旧 Neo4j 投影已退役），`related` 是一跳的实体共享，不做多跳遍历。
 - **管不管上下文窗口**。Letta 的核心价值是把上下文当 RAM 调度；这个服务看不到客户端的窗口，只提供 `brief` 和 `core`。
-- **有没有公开基准**。Mem0 有 LOCOMO，Zep 有 LongMemEval。这里只有 `tests/eval_set.py` 里的固定小语料，质量主张只能对内比较，不对外比。
+- **有没有公开基准**。Mem0 有 LOCOMO，Zep 有 LongMemEval。这里只有 `tests/eval_set.py` 里的固定小语料和只对内使用的现网召回标尺（`scripts/eval-recall.py`），质量主张只能对内比较，不对外比。
 
 定位上这是单实例、少项目的个人记忆服务，不是多租户 SaaS 记忆层。多租户隔离、托管、SDK 生态不在范围内。

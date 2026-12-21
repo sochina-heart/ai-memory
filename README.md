@@ -21,6 +21,7 @@
 - **审核与持续整理**：`staging` 默认不进检索，审核页可采纳 / 拒绝，待审超时归档；「可合并」处理存量近重，可运行「AI 预审」让当前对话模型逐对给出合并 / 忽略 / 需人工建议与理由（也可在定时任务里按间隔自动预审），确认后才合并；后台 distill / evolve / 日终 summary / 核心补写，嵌入锁外算、写锁内落库、图库锁外投影。
 - **运维与备份**：仪表盘管理运行时开关、配置档案、审核队列、检索缺口、图视图、活动趋势、备份与定时任务（含服务健康检查、负反馈回归和存量近重的独立频率与立即运行）；每日本地归档，可选 FTP / S3 / WebDAV，`memory_export` / `memory_import` 换集合或换模型。
 - **召回测评**：在定时任务里按间隔重跑现网题面，`recall@5` / `top1` 只作前后对比的回归标尺；每次造题和跑分都归档题面与报告到 `data/questions/`、`data/reports/`，执行情况看「执行记录」，结果从 `/dashboard/eval-recall` 接口读。题面由记忆正文反推，只留服务器 `data/`，不进仓库。
+- **评测与后台观测**：仪表盘「智能诊断」提供答案评测、缺口聚类、冲突建议、注入标记、重排评测、注入评测、改写评测和简报压缩；召回、答案级、查询改写、简报压缩评测完成后会与上一份报告或基线对比，超阈值写入健康报告并触发告警；后台 LLM 调用按任务统一记录结果、耗时、可用 token 和回退。
 
 完整工具表和字段约定见 [docs/guides/usage.md](docs/guides/usage.md)。
 
@@ -132,6 +133,7 @@ uv pip install 'maturin>=1.8,<2'
 .venv/bin/maturin develop --release --manifest-path native/ai_memory_document/Cargo.toml
 .venv/bin/maturin develop --release --manifest-path native/ai_memory_gm/Cargo.toml
 uv run ruff check && uv run ruff format --check
+uvx semgrep scan --config .semgrep/rules.yml --error --metrics=off app cli scripts guard_service.py
 uv run pytest
 ```
 

@@ -47,6 +47,12 @@ multi-tenant SaaS.
   question file and report under `data/`; execution logs are in the task's "execution records"
   and the results are available from `/dashboard/eval-recall`. Questions are reverse-generated
   from stored memories and never enter the repo.
+- **Evaluation and background observability**: the smart diagnostics page offers answer eval,
+  gap clustering, conflict suggestions, injection marks, rerank eval, injection eval, rewrite
+  eval and brief compression. Recall, answer, rewrite and brief-compression runs are compared
+  against the previous report or a saved baseline; regressions are written to the health report
+  and sent through the existing alert webhook. Background LLM calls record outcome, latency,
+  reported tokens and fallbacks per task.
 
 See [docs/guides/usage.md](docs/guides/usage.md) for the full tool list and field conventions.
 
@@ -208,6 +214,7 @@ uv pip install 'maturin>=1.8,<2'
 .venv/bin/maturin develop --release --manifest-path native/ai_memory_document/Cargo.toml
 .venv/bin/maturin develop --release --manifest-path native/ai_memory_gm/Cargo.toml
 uv run ruff check && uv run ruff format --check
+uvx semgrep scan --config .semgrep/rules.yml --error --metrics=off app cli scripts guard_service.py
 uv run pytest
 ```
 
