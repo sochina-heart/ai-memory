@@ -197,6 +197,47 @@ class _FakeClient:
         return {"ok": True}, 1.0
 
 
+def test_collect_core_fetches_project_layer_concurrently(monkeypatch):
+    import threading
+
+    threads = []
+
+    class _CoreClient:
+        def __init__(self, cfg=None):
+            self.cfg = cfg or {"timeout": 8}
+            self.timeout = 0
+
+        def call(self, name, args):
+            assert name == "memory_core_get"
+            threads.append(threading.get_ident())
+            if args.get("project"):
+                return {
+                    "ok": True,
+                    "slots": {
+                        "where": {"memory": "project-where"},
+                        "task": {"memory": "project-task"},
+                    },
+                }, 1.0
+            return {
+                "ok": True,
+                "slots": {
+                    "who": {"memory": "global-who"},
+                    "where": {"memory": "global-where"},
+                },
+            }, 1.0
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cli, "Client", _CoreClient)
+    slots = cli._collect_core(_CoreClient({"timeout": 8}), "proj")
+
+    assert slots["who"]["memory"] == "global-who"
+    assert slots["where"]["memory"] == "global-where"
+    assert slots["task"]["memory"] == "project-task"
+    assert len(threads) == 2 and threads[0] != threads[1]
+
+
 def _decision_payload():
     return {"prompt": "以后都用中文回答，记住这个约定", "cwd": "/tmp/proj"}
 

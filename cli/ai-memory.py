@@ -1202,17 +1202,49 @@ def _flush_outbox_standalone(client: str, deadline: float) -> None:
 _CORE_LABELS = {"who": "身份", "where": "环境", "task": "当前任务"}
 
 
+def _core_payload(cli: Client, scope: str | None) -> object:
+    args = {"project": scope} if scope else {}
+    data, _ = cli.call("memory_core_get", args)
+    return data
+
+
 def _collect_core(cli: Client, project: str | None) -> dict:
     """取 global 与项目两层的 core 槽，global 优先占位。
 
     who 属于全局身份，where/task 往往是项目级的；同一个槽两层都有时保留
     global 那份，避免项目里的临时任务盖掉跨机器的红线。
+    SessionStart 要等两次 RPC，串行会把 hook 拖到超时边缘；项目层单独开
+    连接并发查，结果仍按 global 优先合并。
     """
+    if project:
+        extra = Client(cli.cfg)
+        extra.timeout = cli.timeout
+        box: dict = {}
+
+        def fetch_project() -> None:
+            try:
+                box["data"] = _core_payload(extra, project)
+            except BaseException as exc:  # noqa: BLE001 —— 交回调用线程按原路径抛
+                box["error"] = exc
+            finally:
+                extra.close()
+
+        worker = threading.Thread(
+            target=fetch_project, name="ai-memory-core-project", daemon=True
+        )
+        worker.start()
+        try:
+            payloads = [_core_payload(cli, None)]
+        finally:
+            worker.join()
+        if "error" in box:
+            raise box["error"]
+        payloads.append(box.get("data"))
+    else:
+        payloads = [_core_payload(cli, None)]
+
     merged: dict = {}
-    scopes: list = [None] + ([project] if project else [])
-    for scope in scopes:
-        args = {"project": scope} if scope else {}
-        data, _ = cli.call("memory_core_get", args)
+    for data in payloads:
         if not isinstance(data, dict) or not data.get("ok", True):
             continue
         slots = data.get("slots")
