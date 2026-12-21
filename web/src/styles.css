@@ -5293,3 +5293,237 @@ p.empty {
   }
 }
 
+
+/* ---------- 智能诊断 ---------- */
+
+/* 八个 tab 在窄屏会挤出容器，允许换行而不是横向裁掉。 */
+.diag-page .tabs {
+  flex-wrap: wrap;
+}
+
+.diag-panel {
+  display: grid;
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.diag-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.diag-head h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.diag-head-text p {
+  max-width: 62ch;
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.diag-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.diag-select {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.diag-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+/* 指标带：auto-fit 让 4–6 个指标均匀铺开，1px 间隙用底色画分隔线，换行也不留缺口。 */
+.diag-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 1px;
+  margin-bottom: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.diag-metrics article,
+.diag-metrics article:nth-child(n) {
+  padding: 14px 16px 16px;
+  border: 0;
+  background: var(--surface);
+}
+
+.diag-metrics strong {
+  margin-top: 6px;
+  font-size: clamp(18px, 2vw, 25px);
+  font-weight: 650;
+  line-height: 1.15;
+}
+
+.diag-card {
+  padding: 16px 18px 18px;
+}
+
+/* 表格限高后在容器内滚动，表头吸顶；隔行用最浅底色，长正文顶部对齐。 */
+.diag-table {
+  max-height: 62vh;
+  overflow: auto;
+}
+
+.diag-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-2);
+}
+
+.diag-table tbody tr:nth-child(even) {
+  background: var(--surface-2);
+}
+
+.diag-table tbody tr:hover {
+  background: var(--surface-3);
+}
+
+.diag-table td {
+  vertical-align: top;
+}
+
+.diag-table td code {
+  overflow-wrap: anywhere;
+}
+
+.diag-empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 30px 16px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.diag-empty strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.diag-empty span {
+  max-width: 52ch;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.diag-cluster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diag-cluster {
+  display: grid;
+  gap: 8px;
+  padding: 14px 15px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.diag-cluster-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.diag-cluster-head strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.diag-cluster-queries {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.diag-cluster-suggestion {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.diag-cluster-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.diag-filters {
+  margin: 0;
+}
+
+.diag-report-list {
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .diag-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .diag-head-actions {
+    width: 100%;
+  }
+
+  .diag-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .diag-card {
+    padding: 14px;
+  }
+}
+
+.diag-metrics strong,
+.diag-table td {
+  overflow-wrap: anywhere;
+}
+
+/* 分页条在卡片内部：收掉外层边框，只留一条上分隔线，避免双层卡片。 */
+.diag-card .pager {
+  margin-top: 12px;
+  padding: 10px 0 0;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
