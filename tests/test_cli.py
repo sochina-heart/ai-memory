@@ -808,3 +808,257 @@ def test_maybe_remember_transport_error_never_touches_outbox(hook_dirs, monkeypa
 
     assert [name for name, _ in fake.calls] == ["memory_add"]
     assert not hook_dirs.outbox.exists()
+
+
+# --- doctor 自检 ------------------------------------------------------------
+
+
+def test_doctor_interpreter_fails_below_313(monkeypatch):
+    from collections import namedtuple
+
+    version = namedtuple("version_info", "major minor micro")
+    monkeypatch.setattr(cli.sys, "version_info", version(3, 12, 1))
+
+    row = cli._doctor_interpreter()
+
+    assert row["status"] == "fail"
+    assert "3.12.1" in row["detail"]
+    assert "3.13" in row["detail"]
+
+
+def test_doctor_launcher_resolves_or_fails(tmp_path, monkeypatch):
+    launcher = tmp_path / "ai-memory"
+    launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "_ai_memory_launcher", lambda: str(launcher))
+
+    assert cli._doctor_launcher()["status"] == "ok"
+    assert str(launcher) in cli._doctor_launcher()["detail"]
+
+    monkeypatch.setattr(cli, "_ai_memory_launcher", lambda: "ai-memory-missing-binary")
+    assert cli._doctor_launcher()["status"] == "fail"
+
+
+def test_doctor_config_missing_file_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CONFIG_PATH", tmp_path / "missing.json")
+
+    row = cli._doctor_config({})
+
+    assert row["status"] == "fail"
+    assert "缺少" in row["detail"]
+
+
+def test_doctor_config_warns_without_token_or_trust(tmp_path, monkeypatch):
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text("{}", encoding="utf-8")
+    ca = tmp_path / "ca.crt"
+    ca.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(cli, "CONFIG_PATH", cfg_path)
+
+    weak = cli._doctor_config({"url": "https://x", "token": "", "ca": str(ca)})
+    pinned = cli._doctor_config({"url": "https://x", "token": "t", "pin_sha256": "ABC"})
+    trusted = cli._doctor_config({"url": "https://x", "token": "t", "ca": str(ca)})
+    bare = cli._doctor_config({"url": "https://x", "token": "t", "ca": str(tmp_path / "nope")})
+
+    assert weak["status"] == "warn"
+    assert pinned["status"] == "ok"
+    assert trusted["status"] == "ok"
+    assert bare["status"] == "warn"
+    assert "CA/pin" in bare["detail"]
+
+
+def test_doctor_service_reports_transport_failure(monkeypatch):
+    def boom(_cfg, _tool, _args):
+        raise cli.TransportError("boom " + "x" * 400)
+
+    monkeypatch.setattr(cli, "_call", boom)
+
+    row = cli._doctor_service({})
+
+    assert row["status"] == "fail"
+    assert row["detail"].startswith("不可用：boom")
+    assert len(row["detail"]) < 260
+
+
+def test_doctor_service_reports_healthy_payload(monkeypatch):
+    monkeypatch.setattr(
+        cli,
+        "_call",
+        lambda _cfg, _tool, _args: ({"service": "ai-memory", "collection": "c1"}, 0.0),
+    )
+
+    row = cli._doctor_service({})
+
+    assert row["status"] == "ok"
+    assert "ai-memory" in row["detail"] and "c1" in row["detail"]
+
+
+def _doctor_hook_client(tmp_path, monkeypatch, events=("SessionStart", "Stop")):
+    cfg = tmp_path / "settings.json"
+    monkeypatch.setattr(cli, "HOME", tmp_path)
+    monkeypatch.setattr(cli, "HOOK_BASE", tmp_path / "hookbase")
+    monkeypatch.setattr(
+        cli,
+        "CLIENTS",
+        {"claude": {"label": "Claude Code", "config": lambda: cfg, "events": events}},
+    )
+    return cfg
+
+
+def _write_wrapper(name: str = "claude") -> None:
+    wrapper = cli._wrapper_path(name)
+    wrapper.parent.mkdir(parents=True, exist_ok=True)
+    wrapper.write_text("#!/bin/sh\n", encoding="utf-8")
+
+
+def _write_hooks(cfg, events):
+    cfg.write_text(
+        json.dumps(
+            {
+                "hooks": {
+                    event: [
+                        {
+                            "hooks": [
+                                {"type": "command", "command": str(cli._wrapper_path("claude"))}
+                            ]
+                        }
+                    ]
+                    for event in events
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_doctor_hooks_skips_clients_that_are_not_installed(tmp_path, monkeypatch):
+    cfg = tmp_path / "ghost" / "settings.json"
+    monkeypatch.setattr(cli, "HOME", tmp_path)
+    monkeypatch.setattr(cli, "HOOK_BASE", tmp_path / "hookbase")
+    monkeypatch.setattr(
+        cli,
+        "CLIENTS",
+        {"ghost": {"label": "Ghost", "config": lambda: cfg, "events": ("SessionStart",)}},
+    )
+
+    assert cli._doctor_hooks() == []
+
+
+def test_doctor_hooks_warns_when_not_registered(tmp_path, monkeypatch):
+    cfg = _doctor_hook_client(tmp_path, monkeypatch)
+    cfg.write_text("{}", encoding="utf-8")
+
+    rows = cli._doctor_hooks()
+
+    assert rows[0]["status"] == "warn"
+    assert "未注册" in rows[0]["detail"]
+
+
+def test_doctor_hooks_fails_when_wrapper_is_missing(tmp_path, monkeypatch):
+    cfg = _doctor_hook_client(tmp_path, monkeypatch)
+    _write_hooks(cfg, ("SessionStart", "Stop"))
+
+    rows = cli._doctor_hooks()
+
+    assert rows[0]["status"] == "fail"
+    assert "包装脚本缺失" in rows[0]["detail"]
+
+
+def test_doctor_hooks_warns_on_missing_events(tmp_path, monkeypatch):
+    cfg = _doctor_hook_client(tmp_path, monkeypatch)
+    _write_hooks(cfg, ("SessionStart",))
+    _write_wrapper()
+
+    rows = cli._doctor_hooks()
+
+    assert rows[0]["status"] == "warn"
+    assert "Stop" in rows[0]["detail"]
+
+
+def test_doctor_hooks_reports_registered_client_ok(tmp_path, monkeypatch):
+    cfg = _doctor_hook_client(tmp_path, monkeypatch)
+    _write_hooks(cfg, ("SessionStart", "Stop"))
+    _write_wrapper()
+
+    rows = cli._doctor_hooks()
+
+    assert rows[0]["status"] == "ok"
+    assert "2/2" in rows[0]["detail"]
+
+
+def test_doctor_hooks_reports_installed_but_unregistered_clients(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "HOME", tmp_path)
+    monkeypatch.setattr(cli, "CLIENTS", {})
+    (tmp_path / ".qoder").mkdir()
+
+    rows = cli._doctor_hooks()
+
+    assert [row["name"] for row in rows] == ["hooks:qoder"]
+    assert rows[0]["status"] == "warn"
+
+
+def test_cmd_doctor_json_shape_and_blocking_exit(capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(
+        cli, "_doctor_interpreter", lambda: cli._doctor_row("interpreter", "ok", "v")
+    )
+    monkeypatch.setattr(cli, "_doctor_launcher", lambda: cli._doctor_row("launcher", "ok", "p"))
+    monkeypatch.setattr(cli, "_doctor_config", lambda _cfg: cli._doctor_row("config", "ok", "c"))
+    monkeypatch.setattr(cli, "_doctor_service", lambda _cfg: cli._doctor_row("service", "ok", "s"))
+    monkeypatch.setattr(cli, "_doctor_hooks", lambda: [])
+
+    assert cli.cmd_doctor(as_json=True) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert {"ok", "checks", "elapsed_ms"} <= set(payload)
+    assert all({"name", "status", "detail"} <= set(row) for row in payload["checks"])
+
+    monkeypatch.setattr(
+        cli, "_doctor_service", lambda _cfg: cli._doctor_row("service", "fail", "x")
+    )
+    assert cli.cmd_doctor(as_json=True) == 1
+
+
+def test_cmd_doctor_skips_service_when_config_fails(capsys, monkeypatch):
+    service_called: list[bool] = []
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(
+        cli, "_doctor_interpreter", lambda: cli._doctor_row("interpreter", "ok", "v")
+    )
+    monkeypatch.setattr(cli, "_doctor_launcher", lambda: cli._doctor_row("launcher", "ok", "p"))
+    monkeypatch.setattr(cli, "_doctor_config", lambda _cfg: cli._doctor_row("config", "fail", "缺"))
+    monkeypatch.setattr(
+        cli,
+        "_doctor_service",
+        lambda _cfg: service_called.append(True) or cli._doctor_row("service", "ok", "s"),
+    )
+    monkeypatch.setattr(cli, "_doctor_hooks", lambda: [])
+
+    assert cli.cmd_doctor(as_json=True) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert service_called == []
+    assert [row["name"] for row in payload["checks"]] == ["interpreter", "launcher", "config"]
+
+
+def test_doctor_render_counts_warnings_without_blocking():
+    text = cli.render_doctor(
+        {
+            "ok": True,
+            "checks": [
+                cli._doctor_row("interpreter", "ok", "v"),
+                cli._doctor_row("hooks:qoder", "warn", "未接入"),
+                cli._doctor_row("hooks:cursor", "warn", "未接入"),
+            ],
+        }
+    )
+
+    assert "无阻塞问题（2 条警告）" in text
+    assert "[ok  ]" in text and "[warn]" in text
+
+
+def test_doctor_render_points_at_blocking_failures():
+    text = cli.render_doctor(
+        {"ok": False, "checks": [cli._doctor_row("config", "fail", "缺少配置")]}
+    )
+
+    assert "[FAIL]" in text
+    assert "存在需要处理的问题" in text
