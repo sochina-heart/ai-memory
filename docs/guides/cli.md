@@ -75,10 +75,11 @@ cli/
 
 ```bash
 ai-memory health
+ai-memory doctor                              # 本机自检：解释器 / 配置 / 服务 / 各客户端 hook
 ai-memory brief   [--project P] [--limit 6] [--offset 0]
-ai-memory search  "关键词" [--project P] [--limit 8] [--as-of YYYY-MM-DD] [--category …] [--mode …]
-ai-memory add     "原文" [--project P] [--category gotcha] [--secret-ref …] [--supersedes ID] [--valid-from …]
-ai-memory update  <id> "新原文" [--secret-ref …]
+ai-memory search  "关键词" [--project P] [--limit 8] [--as-of YYYY-MM-DD] [--category …] [--tag …] [--mode …]
+ai-memory add     "原文" [--project P] [--category gotcha] [--tag …] [--secret-ref …] [--supersedes ID] [--valid-from …]
+ai-memory update  <id> "新原文" [--secret-ref …] [--tag … | --clear-tags]
 ai-memory get     <id>
 ai-memory pin     get [who|where|task] | set <slot> "正文"（空串=清空）
 ai-memory call    <任意工具> [--args '{…}']   # 没封装的后门，@file 读 JSON
@@ -90,8 +91,7 @@ ai-memory install-hooks [clients…] [--dry-run] [--config PATH] [--events A,B]
                                           # 把注册表里的事件装到本机所有客户端，幂等
 ```
 
-任何子命令加 `--json` 出原始结构。退出码：`0` 成功、`2` 服务端拒绝或参数错、`3` 连不上 /
-TLS 失败 / 鉴权失败。
+任何子命令加 `--json` 出原始结构。退出码：`0` 成功、`1` `doctor` 发现阻塞问题、`2` 服务端拒绝或参数错、`3` 连不上 / TLS 失败 / 鉴权失败。
 
 ## hook 入口（`ai-memory hook <client>`）
 
