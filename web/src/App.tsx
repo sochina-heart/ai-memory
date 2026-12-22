@@ -282,40 +282,44 @@ function Shell() {
           }}
           onNavigate={() => setOpen(false)}
         />
-        <p className="nav-foot">{token ? '令牌只在这次浏览器会话里。' : '还没有填写令牌。'}</p>
+        <div className="nav-foot">
+          <LoginControl />
+          <p>{token ? '令牌只在这次浏览器会话里。' : '还没有填写令牌。'}</p>
+        </div>
       </nav>
       <main className="main">
-        <div className="topbar">
-          {collapsed ? (
+        {narrow || collapsed ? (
+          <div className="topbar">
+            {collapsed ? (
+              <button
+                type="button"
+                className="nav-reveal"
+                title="显示菜单"
+                aria-label="显示菜单"
+                onClick={() => setHidden(false)}
+              >
+                <svg width="14" height="14" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path
+                    d="M4.75 2.75 8 6l-3.25 3.25"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                显示菜单
+              </button>
+            ) : null}
             <button
               type="button"
-              className="nav-reveal"
-              title="显示菜单"
-              aria-label="显示菜单"
-              onClick={() => setHidden(false)}
+              className="ghost menu-toggle"
+              aria-expanded={open}
+              onClick={() => setOpen((value) => !value)}
             >
-              <svg width="14" height="14" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path
-                  d="M4.75 2.75 8 6l-3.25 3.25"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              显示菜单
+              菜单
             </button>
-          ) : null}
-          <button
-            type="button"
-            className="ghost menu-toggle"
-            aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
-          >
-            菜单
-          </button>
-          <LoginControl />
-        </div>
+          </div>
+        ) : null}
         <h1 className="sr-only">{current?.label ?? 'ai-memory'}</h1>
         {route === 'overview' ? <OverviewPage /> : null}
         {route === 'activity' ? <ActivityPage /> : null}

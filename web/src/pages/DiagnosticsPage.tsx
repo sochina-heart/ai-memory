@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {
   decideConflict,
   draftGapCluster,
@@ -19,27 +20,36 @@ import {
   startGapClusters,
   startInjectionEval,
   startRewriteEval,
+  type BriefCompressEvalItem,
   type BriefCompressEvalView,
   type ConflictReviewView,
   type ConflictSuggestion,
+  type EvalAnswerResult,
   type EvalAnswerView,
+  type EvalAnswerDiagnosis,
+  type GapCluster,
+  type GapClusterDraft,
   type GapClusterView,
+  type InjectionRecord,
   type InjectionView,
   type OnnxEvalView,
+  type RewriteEvalResult,
   type RewriteEvalView,
 } from '../api.ts'
 import { Banner, FlashBanner } from '../components/Banner.tsx'
+import { CopyButton } from '../components/CopyButton.tsx'
 import { Pager, useLocalPagination } from '../components/Pager.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Card } from '../components/ui/Card.tsx'
-import { Tabs } from '../components/ui/Tabs.tsx'
+import { Modal } from '../components/ui/Modal.tsx'
 import { Tag, type TagTone } from '../components/ui/Tag.tsx'
 import { readEnum, useRoute } from '../route.tsx'
 import { useSession } from '../session.tsx'
 
 const VIEWS = [
   { value: 'answer', label: '答案评测' },
+  { value: 'diagnosis', label: '诊断明细' },
   { value: 'gaps', label: '缺口聚类' },
   { value: 'conflicts', label: '冲突建议' },
   { value: 'injections', label: '注入标记' },
@@ -51,7 +61,20 @@ const VIEWS = [
 
 const VALUES = VIEWS.map((item) => item.value)
 
-/** 诊断页统一的标签头：标题、一句用途和右侧动作。 */
+/** 九个视图分两组：离线效果评测和日常巡检，避免一排平铺标签没有层次。 */
+const TAB_GROUPS: { label: string; tabs: string[] }[] = [
+  {
+    label: '效果评测',
+    tabs: ['answer', 'diagnosis', 'rerank-eval', 'injection-eval', 'rewrite-eval', 'brief-compress'],
+  },
+  { label: '记忆巡检', tabs: ['gaps', 'conflicts', 'injections'] },
+]
+
+const VIEW_LABEL: Record<string, string> = Object.fromEntries(
+  VIEWS.map((item) => [item.value, item.label]),
+)
+
+/** 面板头：标签已经说明当前视图，这里只留一句用途和右侧动作，不再重复标题。 */
 function DiagHead({
   title,
   hint,
@@ -63,12 +86,83 @@ function DiagHead({
 }) {
   return (
     <header className="diag-head">
+      <h2 className="sr-only">{title}</h2>
       <div className="diag-head-text">
-        <h2>{title}</h2>
         {hint ? <p>{hint}</p> : null}
       </div>
       {children ? <div className="diag-head-actions">{children}</div> : null}
     </header>
+  )
+}
+
+/** 列表行只占一行：超出省略，悬停看全文，完整内容在「查看」弹窗里。 */
+function Ellipsis({ text, code }: { text: string; code?: boolean }) {
+  if (!text) return <span>—</span>
+  if (code) {
+    return (
+      <code className="diag-ellipsis" title={text}>
+        {text}
+      </code>
+    )
+  }
+  return (
+    <span className="diag-ellipsis" title={text}>
+      {text}
+    </span>
+  )
+}
+
+type DetailItem = {
+  label: string
+  value: ReactNode
+  copy?: string
+  wide?: boolean
+}
+
+/** 行详情弹窗：完整 id、长文本和次要字段都放在这里，列表里不再铺开。 */
+function DetailDialog({
+  title,
+  items,
+  sections,
+  onClose,
+}: {
+  title: string
+  items: DetailItem[]
+  sections?: { label: string; text: string }[]
+  onClose: () => void
+}) {
+  return createPortal(
+    <Modal
+      title={title}
+      wide
+      onClose={onClose}
+      footer={<Button onClick={onClose}>关闭</Button>}
+    >
+      <dl className="diag-detail">
+        {items.map((item) => (
+          <div key={item.label} className={item.wide ? 'wide' : undefined}>
+            <dt>{item.label}</dt>
+            <dd>
+              <span className="diag-detail-value">
+                {item.copy && typeof item.value === 'string' ? (
+                  <code>{item.value}</code>
+                ) : (
+                  item.value
+                )}
+              </span>
+              {item.copy ? <CopyButton text={item.copy} /> : null}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {sections?.map((section) => (
+        <section className="diag-detail-section" key={section.label}>
+          <h3>{section.label}</h3>
+          <p>{section.text || '—'}</p>
+        </section>
+      ))}
+    </Modal>,
+    document.body,
   )
 }
 
@@ -84,6 +178,147 @@ function DiagEmpty({ title, hint }: { title: string; hint?: string }) {
 
 function DiagMeta({ children }: { children: ReactNode }) {
   return <p className="diag-meta">{children}</p>
+}
+
+type DiagStatTone = 'good' | 'bad' | 'warn' | 'accent'
+
+type DiagStatItem = {
+  label: string
+  value: ReactNode
+  tone?: DiagStatTone
+  /** 状态词（已开 / 就绪 / 是）用胶囊展示，不再当成大数字。 */
+  state?: boolean
+  /** 较长的文字值用小一号字号。 */
+  text?: boolean
+}
+
+/** 指标带：紧凑读数条。数值是主角，状态词用带颜色圆点的胶囊。 */
+function DiagStats({
+  label,
+  items,
+  inset,
+}: {
+  label: string
+  items: DiagStatItem[]
+  inset?: boolean
+}) {
+  return (
+    <section
+      className={inset ? 'diag-readout diag-readout--inset' : 'diag-readout'}
+      aria-label={label}
+    >
+      {items.map((item) => (
+        <div className="diag-stat" key={item.label}>
+          <span className="diag-stat-label">{item.label}</span>
+          {item.state ? (
+            <span className={`diag-state${item.tone ? ` ${item.tone}` : ''}`}>
+              <i aria-hidden="true" />
+              {item.value}
+            </span>
+          ) : (
+            <strong
+              className={[
+                'diag-stat-value',
+                item.text ? 'text' : '',
+                item.tone ?? '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
+              {item.value}
+            </strong>
+          )}
+        </div>
+      ))}
+    </section>
+  )
+}
+
+function DiagTabs({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  return (
+    <nav className="diag-tabs" aria-label="智能诊断视图">
+      {TAB_GROUPS.map((group) => (
+        <div className="diag-tab-group" key={group.label}>
+          <span className="diag-tab-label">{group.label}</span>
+          <div className="diag-tab-items" role="group" aria-label={group.label}>
+            {group.tabs.map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                aria-pressed={tab === value}
+                onClick={() => onChange(tab)}
+              >
+                {VIEW_LABEL[tab] ?? tab}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </nav>
+  )
+}
+
+const DIAGNOSIS_LABEL: Record<string, string> = {
+  retrieval_miss: '检索未命中',
+  retrieval_gap: '检索缺口',
+  answer_gap: '回答缺口',
+  low_quality: '低质量回答',
+  health_flag: '健康标记',
+  low_confidence: '低置信引用',
+}
+
+function diagnosisTone(kind: string): TagTone {
+  if (kind === 'retrieval_miss' || kind === 'retrieval_gap') return 'danger'
+  if (kind === 'answer_gap' || kind === 'low_quality') return 'warning'
+  return 'info'
+}
+
+/** 后端不一定给了 reason，按类型补一句人话，避免列表里出现空行。 */
+function diagnosisReason(item: EvalAnswerDiagnosis): string {
+  if (item.reason) return item.reason
+  if (item.health) return `巡检标记：${HEALTH_LABEL[item.health] ?? item.health}`
+  if (item.kind === 'retrieval_miss' || item.kind === 'retrieval_gap') return '检索没有命中这条记忆。'
+  if (item.kind === 'low_confidence') return '引用记忆的置信度低于阈值。'
+  return ''
+}
+
+function diagnosisCount(items: EvalAnswerDiagnosis[], kinds: string[]): number {
+  return items.filter((item) => kinds.includes(item.kind)).length
+}
+
+const HEALTH_LABEL: Record<string, string> = {
+  cold: '冷却',
+  expired: '过期',
+  stale: '过时',
+  global_without_project: '无项目',
+  secret_without_ref: '密钥无引用',
+  orphan_fact: '孤立事实',
+}
+
+const SOURCE_LABEL: Record<string, string> = {
+  distilled_fact: '事实层',
+  daily_summary: '摘要层',
+  topic_card: '主题卡',
+  document: '文档',
+  dedupe: '去重',
+  layer: '分层',
+  'near-dup': '近重',
+  contradiction: '矛盾',
+  llm: '模型',
+}
+
+const RISK_LABEL: Record<string, string> = {
+  high: '高风险',
+  medium: '中风险',
+  low: '低风险',
+  safe: '安全',
+}
+
+const INJECTION_KIND_LABEL: Record<string, string> = {
+  override: '指令覆盖',
+  role: '角色扮演',
+  discussion: '讨论',
+  benign: '正常文本',
 }
 
 function countOf(value: unknown): number {
@@ -125,6 +360,7 @@ function AnswerPanel() {
   const [loading, setLoading] = useState(true)
   const [reloadKey, setReloadKey] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [detail, setDetail] = useState<EvalAnswerResult | null>(null)
 
   const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
   usePoll(view?.running, refresh)
@@ -181,48 +417,61 @@ function AnswerPanel() {
           {view.running ? '评测中…' : '运行答案评测'}
         </Button>
       </DiagHead>
-      <section className="stats diag-metrics" aria-label="答案级评测摘要">
-        <article>
-          <span>题数</span>
-          <strong>{countOf(summary.queries)}</strong>
-        </article>
-        <article>
-          <span>正确</span>
-          <strong className="good">{countOf(summary.correct)}</strong>
-        </article>
-        <article>
-          <span>部分</span>
-          <strong>{countOf(summary.partial)}</strong>
-        </article>
-        <article>
-          <span>错误</span>
-          <strong className={countOf(summary.wrong) > 0 ? 'bad' : undefined}>
-            {countOf(summary.wrong)}
-          </strong>
-        </article>
-        <article>
-          <span>检索未命中</span>
-          <strong className={countOf(summary.retrieval_recall) === 0 ? 'bad' : undefined}>
-            {Math.round((1 - Number(summary.retrieval_recall ?? 0)) * 1000) / 10}%
-          </strong>
-        </article>
-        <article>
-          <span>答案准确率</span>
-          <strong>{Math.round(Number(summary.accuracy ?? 0) * 1000) / 10}%</strong>
-        </article>
-      </section>
+      <DiagStats
+        label="答案级评测摘要"
+        items={[
+          { label: '题数', value: countOf(summary.queries) },
+          {
+            label: '正确',
+            value: countOf(summary.correct),
+            tone: countOf(summary.correct) > 0 ? 'good' : undefined,
+          },
+          {
+            label: '部分',
+            value: countOf(summary.partial),
+            tone: countOf(summary.partial) > 0 ? 'warn' : undefined,
+          },
+          {
+            label: '错误',
+            value: countOf(summary.wrong),
+            tone: countOf(summary.wrong) > 0 ? 'bad' : undefined,
+          },
+          {
+            label: '检索未命中',
+            value: `${Math.round((1 - Number(summary.retrieval_recall ?? 0)) * 1000) / 10}%`,
+            tone: countOf(summary.retrieval_recall) === 0 ? 'bad' : undefined,
+          },
+          {
+            label: '答案准确率',
+            value: `${Math.round(Number(summary.accuracy ?? 0) * 1000) / 10}%`,
+            tone: 'accent',
+          },
+        ]}
+      />
       <DiagMeta>
         {textOf(view.meta.ran_at) ? `上次运行 ${textOf(view.meta.ran_at)} · ` : ''}
         模型 {textOf(summary.model) || textOf(view.meta.model) || '—'} · 取前{' '}
         {countOf(view.top_k)} 条 · 报告落在 data/ 目录，不改变召回标尺。
       </DiagMeta>
-      <Card title="逐题结果" className="diag-card">
+      <Card
+        title="逐题结果"
+        className="diag-card"
+        actions={<span className="diag-count">{view.results.length} 条</span>}
+      >
         {view.results.length === 0 ? (
           <DiagEmpty title="还没有逐题报告" hint="先运行一次评测，报告会写入服务端 data/ 目录。" />
         ) : (
           <>
-            <div className="table-wrap-new diag-table">
-              <table className="models-table eval-record-table">
+            <div className="diag-table">
+              <table className="diag-table-inner">
+                <colgroup>
+                  <col style={{ width: '26%' }} />
+                  <col style={{ width: '88px' }} />
+                  <col style={{ width: '78px' }} />
+                  <col style={{ width: '28%' }} />
+                  <col />
+                  <col style={{ width: '76px' }} />
+                </colgroup>
                 <thead>
                   <tr>
                     <th>问题</th>
@@ -230,27 +479,33 @@ function AnswerPanel() {
                     <th>命中</th>
                     <th>回答</th>
                     <th>依据</th>
+                    <th>操作</th>
                   </tr>
                 </thead>
                 <tbody>
                   {view.results.slice(start, start + pageSize).map((row) => (
                     <tr key={row.id}>
                       <td>
-                        <div>{row.question}</div>
-                        <div className="muted-hint">{row.id}</div>
+                        <Ellipsis text={row.question} />
                       </td>
                       <td>
                         <Tag tone={verdictTone(row.verdict)}>
                           {VERDICT_LABEL[row.verdict] ?? row.verdict}
                         </Tag>
                       </td>
-                      <td>{row.rank > 0 ? `#${row.rank}` : '未命中'}</td>
-                      <td>{row.answer}</td>
+                      <td className="diag-cell-nowrap">
+                        {row.rank > 0 ? `#${row.rank}` : '未命中'}
+                      </td>
                       <td>
-                        <div>{row.judge_reason || '—'}</div>
-                        {row.citations.length > 0 ? (
-                          <div className="muted-hint">引用 {row.citations.join(', ')}</div>
-                        ) : null}
+                        <Ellipsis text={row.answer} />
+                      </td>
+                      <td>
+                        <Ellipsis text={row.judge_reason || '—'} />
+                      </td>
+                      <td>
+                        <Button size="sm" onClick={() => setDetail(row)}>
+                          查看
+                        </Button>
                       </td>
                     </tr>
                   ))}
@@ -261,22 +516,193 @@ function AnswerPanel() {
           </>
         )}
       </Card>
-      <Card title="诊断" className="diag-card">
-        {view.diagnosis.length === 0 ? (
-          <DiagEmpty title="没有需要提示的问题" hint="检索缺口和低质量回答都会出现在这里。" />
+      {detail ? (
+        <DetailDialog
+          title="答案评测记录"
+          onClose={() => setDetail(null)}
+          items={[
+            { label: '来源 id', value: detail.id, copy: detail.id, wide: true },
+            {
+              label: '判定',
+              value: (
+                <Tag tone={verdictTone(detail.verdict)}>
+                  {VERDICT_LABEL[detail.verdict] ?? detail.verdict}
+                </Tag>
+              ),
+            },
+            { label: '命中', value: detail.rank > 0 ? `#${detail.rank}` : '未命中' },
+            { label: '置信度', value: detail.confidence || '—' },
+            {
+              label: '耗时',
+              value: `检索 ${detail.search_ms}ms · 回答 ${detail.answer_ms}ms · 判定 ${detail.judge_ms}ms`,
+            },
+            { label: '问题', value: detail.question, wide: true },
+          ]}
+          sections={[
+            { label: '回答', text: detail.answer },
+            { label: '判定依据', text: detail.judge_reason },
+            { label: '引用', text: detail.citations.join('\n') },
+          ]}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+/** 诊断条目单独成页：答案评测只保留逐题表，长列表不再把同一屏撑到几屏高。 */
+function DiagnosisPanel() {
+  const { token } = useSession()
+  const [view, setView] = useState<EvalAnswerView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [detail, setDetail] = useState<EvalAnswerDiagnosis | null>(null)
+
+  const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
+  usePoll(view?.running, refresh)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    loadEvalAnswer(token, controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setView(next)
+        setError(null)
+        setLoading(false)
+      })
+      .catch((reason: unknown) => {
+        if (isAbort(reason) || controller.signal.aborted) return
+        setError(errorText(reason))
+        setLoading(false)
+      })
+    return () => controller.abort()
+  }, [token, reloadKey])
+
+  const { start, pageSize, pager } = useLocalPagination({
+    total: view?.diagnosis.length ?? 0,
+    resetKey: textOf(view?.meta?.ran_at),
+  })
+
+  async function run() {
+    setBusy(true)
+    try {
+      const next = await startEvalAnswer(token)
+      setView(next)
+      setError(null)
+      setNotice(next.text ?? '答案评测已开始')
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (error) return <Banner tone="bad" text={error} />
+  if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有答案级评测数据。'}</p>
+
+  const items = view.diagnosis
+  const summary = view.summary
+  return (
+    <div className="diag-panel">
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
+      <DiagHead
+        title="诊断明细"
+        hint="把检索未命中、回答缺口和巡检标记逐条列出，和答案评测共用同一份报告。"
+      >
+        <Button variant="primary" disabled={busy || view.running} onClick={run}>
+          {view.running ? '评测中…' : '运行答案评测'}
+        </Button>
+      </DiagHead>
+      <DiagStats
+        label="诊断分布"
+        items={[
+          { label: '条目', value: items.length },
+          {
+            label: '检索未命中',
+            value: diagnosisCount(items, ['retrieval_miss', 'retrieval_gap']),
+            tone:
+              diagnosisCount(items, ['retrieval_miss', 'retrieval_gap']) > 0 ? 'bad' : undefined,
+          },
+          {
+            label: '回答缺口',
+            value: diagnosisCount(items, ['answer_gap', 'low_quality']),
+            tone: diagnosisCount(items, ['answer_gap', 'low_quality']) > 0 ? 'warn' : undefined,
+          },
+          {
+            label: '健康标记',
+            value: diagnosisCount(items, ['health_flag']),
+            tone: diagnosisCount(items, ['health_flag']) > 0 ? 'warn' : undefined,
+          },
+          { label: '低置信引用', value: diagnosisCount(items, ['low_confidence']) },
+          { label: '答案准确率', value: `${Math.round(Number(summary.accuracy ?? 0) * 1000) / 10}%`, tone: 'accent' },
+        ]}
+      />
+      <DiagMeta>
+        {textOf(view.meta.ran_at) ? `上次运行 ${textOf(view.meta.ran_at)} · ` : ''}
+        共 {items.length} 项 · 运行答案评测后会刷新这里，不会修改记忆。
+      </DiagMeta>
+      <Card
+        title="诊断条目"
+        className="diag-card"
+        actions={<span className="diag-count">{items.length} 项</span>}
+      >
+        {items.length === 0 ? (
+          <DiagEmpty title="没有需要提示的问题" hint="检索缺口、回答缺口和巡检标记都会出现在这里。" />
         ) : (
-          <ul className="config-list">
-            {view.diagnosis.map((item, index) => (
-              <li key={`${item.kind}-${index}`}>
-                {item.kind} · {item.memory_ids.join(', ')}
-                {item.health ? ` · 巡检：${item.health}` : ''}
-                {item.verdict ? ` · ${item.verdict}` : ''}
-                {item.reason ? ` — ${item.reason}` : ''}
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul className="diag-diagnosis">
+              {items.slice(start, start + pageSize).map((item, index) => {
+                const reason = diagnosisReason(item)
+                return (
+                  <li key={`${item.kind}-${start + index}`}>
+                    <Tag tone={diagnosisTone(item.kind)}>
+                      {DIAGNOSIS_LABEL[item.kind] ?? item.kind}
+                    </Tag>
+                    <div className="diag-diagnosis-body">
+                      <Ellipsis
+                        text={[item.question, reason].filter(Boolean).join(' · ')}
+                      />
+                    </div>
+                    <div className="diag-diagnosis-action">
+                      <Button size="sm" onClick={() => setDetail(item)}>
+                        查看
+                      </Button>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+            <Pager {...pager} />
+          </>
         )}
       </Card>
+      {detail ? (
+        <DetailDialog
+          title="诊断详情"
+          onClose={() => setDetail(null)}
+          items={[
+            {
+              label: '类型',
+              value: (
+                <Tag tone={diagnosisTone(detail.kind)}>
+                  {DIAGNOSIS_LABEL[detail.kind] ?? detail.kind}
+                </Tag>
+              ),
+            },
+            { label: '记忆 id', value: detail.memory_ids.join(', '), copy: detail.memory_ids.join('\n'), wide: true },
+            ...(detail.verdict
+              ? [{ label: '判定', value: VERDICT_LABEL[detail.verdict] ?? detail.verdict }]
+              : []),
+          ]}
+          sections={[
+            { label: '问题', text: detail.question ?? '' },
+            { label: '说明', text: diagnosisReason(detail) },
+          ]}
+        />
+      ) : null}
     </div>
   )
 }
@@ -289,6 +715,8 @@ function GapPanel() {
   const [loading, setLoading] = useState(true)
   const [reloadKey, setReloadKey] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [clusterDetail, setClusterDetail] = useState<GapCluster | null>(null)
+  const [draftDetail, setDraftDetail] = useState<GapClusterDraft | null>(null)
 
   const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
   usePoll(view?.running, refresh)
@@ -373,73 +801,112 @@ function GapPanel() {
           {view.running ? '聚类中…' : '运行缺口聚类'}
         </Button>
       </DiagHead>
-      <section className="stats diag-metrics" aria-label="检索缺口聚类摘要">
-        <article>
-          <span>取样缺口</span>
-          <strong>{countOf(view.meta.source_count)}</strong>
-        </article>
-        <article>
-          <span>主题簇</span>
-          <strong>{countOf(view.meta.cluster_count)}</strong>
-        </article>
-        <article>
-          <span>未归类</span>
-          <strong>{countOf(view.meta.unclustered)}</strong>
-        </article>
-        <article>
-          <span>回退</span>
-          <strong className={view.meta.fallback === true ? 'bad' : undefined}>
-            {view.meta.fallback === true ? '是' : '否'}
-          </strong>
-        </article>
-      </section>
+      <DiagStats
+        label="检索缺口聚类摘要"
+        items={[
+          { label: '取样缺口', value: countOf(view.meta.source_count) },
+          { label: '主题簇', value: countOf(view.meta.cluster_count), tone: 'accent' },
+          { label: '未归类', value: countOf(view.meta.unclustered) },
+          {
+            label: '回退',
+            value: view.meta.fallback === true ? '是' : '否',
+            state: true,
+            tone: view.meta.fallback === true ? 'bad' : 'good',
+          },
+        ]}
+      />
       <DiagMeta>
         {textOf(view.meta.ran_at) ? `上次运行 ${textOf(view.meta.ran_at)} · ` : ''}
         回看 {view.days} 天 · 最多 {view.limit} 条 · 查询已过凭证脱敏，结果只读。
       </DiagMeta>
-      <Card title="主题簇" className="diag-card">
+      <Card
+        title="主题簇"
+        className="diag-card"
+        actions={<span className="diag-count">{view.clusters.length} 簇</span>}
+      >
         {view.clusters.length === 0 ? (
           <DiagEmpty title="还没有聚类结果" hint="先运行一次缺口聚类，主题簇会出现在这里。" />
         ) : (
           <>
-            <ul className="diag-cluster-grid">
-              {view.clusters
-                .slice(clusterPage.start, clusterPage.start + clusterPage.pageSize)
-                .map((cluster, index) => (
-                  <li key={`${cluster.label}-${index}`} className="diag-cluster">
-                    <div className="diag-cluster-head">
-                      <strong>{cluster.label}</strong>
-                      <Tag tone="info">{cluster.count} 条</Tag>
-                    </div>
-                    <p className="diag-cluster-queries">
-                      {cluster.queries.join(' / ') || '没有代表查询'}
-                    </p>
-                    <p className="diag-cluster-suggestion">{cluster.suggestion || '—'}</p>
-                    <div className="diag-cluster-foot">
-                      <span className="muted-hint">编号 {cluster.gap_ids.join(', ')}</span>
-                      {view.draft_enabled ? (
-                        <Button
-                          disabled={busy}
-                          onClick={() => makeDraft(clusterPage.start + index)}
-                        >
-                          生成草稿
-                        </Button>
-                      ) : null}
-                    </div>
-                  </li>
-                ))}
-            </ul>
+            <div className="diag-table">
+              <table className="diag-table-inner">
+                <colgroup>
+                  <col style={{ width: '22%' }} />
+                  <col style={{ width: '30%' }} />
+                  <col />
+                  <col style={{ width: '72px' }} />
+                  <col style={{ width: '160px' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>主题簇</th>
+                    <th>代表查询</th>
+                    <th>建议</th>
+                    <th>条数</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.clusters
+                    .slice(clusterPage.start, clusterPage.start + clusterPage.pageSize)
+                    .map((cluster, index) => {
+                      const queriesText =
+                        cluster.queries.length > 2
+                          ? `${cluster.queries.slice(0, 2).join(' / ')} 等 ${cluster.queries.length} 条`
+                          : cluster.queries.join(' / ')
+                      return (
+                        <tr key={`${cluster.label}-${index}`}>
+                          <td>
+                            <Ellipsis text={cluster.label} />
+                          </td>
+                          <td>
+                            <Ellipsis text={queriesText} />
+                          </td>
+                          <td>
+                            <Ellipsis text={cluster.suggestion} />
+                          </td>
+                          <td>{cluster.count} 条</td>
+                          <td>
+                            <div className="row-actions">
+                              <Button size="sm" onClick={() => setClusterDetail(cluster)}>
+                                查看
+                              </Button>
+                              {view.draft_enabled ? (
+                                <Button
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() => makeDraft(clusterPage.start + index)}
+                                >
+                                  生成草稿
+                                </Button>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                </tbody>
+              </table>
+            </div>
             <Pager {...clusterPage.pager} />
           </>
         )}
       </Card>
       {view.drafts.length > 0 ? (
-        <Card title="候选记忆草稿" className="diag-card">
-          <div className="table-wrap-new diag-table">
-            <table className="table-new">
+        <Card
+          title="候选记忆草稿"
+          className="diag-card"
+          actions={<span className="diag-count">{view.drafts.length} 条</span>}
+        >
+          <div className="diag-table">
+            <table className="diag-table-inner">
+              <colgroup>
+                <col />
+                <col style={{ width: '96px' }} />
+                <col style={{ width: '150px' }} />
+              </colgroup>
               <thead>
                 <tr>
-                  <th>记忆 id</th>
                   <th>主题簇</th>
                   <th>状态</th>
                   <th>操作</th>
@@ -451,20 +918,28 @@ function GapPanel() {
                   .map((item) => (
                     <tr key={item.memory_id}>
                       <td>
-                        <code>{item.memory_id}</code>
+                        <Ellipsis text={item.label} />
                       </td>
-                      <td>{item.label}</td>
                       <td>
                         <Tag tone={item.status === 'revoked' ? 'info' : 'warning'}>
                           {item.status === 'revoked' ? '已撤回' : '待审核'}
                         </Tag>
                       </td>
                       <td>
-                        {item.status === 'draft' ? (
-                          <Button disabled={busy} onClick={() => revokeDraft(item.memory_id)}>
-                            撤回
+                        <div className="row-actions">
+                          <Button size="sm" onClick={() => setDraftDetail(item)}>
+                            查看
                           </Button>
-                        ) : null}
+                          {item.status === 'draft' ? (
+                            <Button
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => revokeDraft(item.memory_id)}
+                            >
+                              撤回
+                            </Button>
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -473,6 +948,38 @@ function GapPanel() {
           </div>
           <Pager {...draftPage.pager} />
         </Card>
+      ) : null}
+      {clusterDetail ? (
+        <DetailDialog
+          title="主题簇详情"
+          onClose={() => setClusterDetail(null)}
+          items={[
+            { label: '主题簇', value: clusterDetail.label, wide: true },
+            { label: '缺口编号', value: clusterDetail.gap_ids.join(', '), copy: clusterDetail.gap_ids.join('\n'), wide: true },
+            { label: '命中条数', value: `${clusterDetail.count} 条` },
+          ]}
+          sections={[
+            { label: '代表查询', text: clusterDetail.queries.join('\n') },
+            { label: '建议', text: clusterDetail.suggestion },
+          ]}
+        />
+      ) : null}
+      {draftDetail ? (
+        <DetailDialog
+          title="候选草稿详情"
+          onClose={() => setDraftDetail(null)}
+          items={[
+            { label: '记忆 id', value: draftDetail.memory_id, copy: draftDetail.memory_id, wide: true },
+            { label: '主题簇', value: draftDetail.label, wide: true },
+            { label: '项目', value: draftDetail.project || '—' },
+            {
+              label: '状态',
+              value: draftDetail.status === 'revoked' ? '已撤回' : '待审核',
+            },
+            { label: '创建时间', value: draftDetail.created_at },
+            { label: '撤回时间', value: draftDetail.revoked_at || '—' },
+          ]}
+        />
       ) : null}
     </div>
   )
@@ -502,6 +1009,7 @@ function ConflictPanel() {
   const [loading, setLoading] = useState(true)
   const [reloadKey, setReloadKey] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [detail, setDetail] = useState<ConflictSuggestion | null>(null)
   const [report, setReport] = useState('')
   const [pending, setPending] = useState<{
     suggestion: ConflictSuggestion
@@ -605,150 +1113,193 @@ function ConflictPanel() {
         </Button>
       </DiagHead>
       {view.report_error ? <Banner tone="bad" text={view.report_error} /> : null}
-      <section className="stats diag-metrics" aria-label="冲突巡检摘要">
-        <article>
-          <span>候选对</span>
-          <strong>{countOf(meta.pairs)}</strong>
-        </article>
-        <article>
-          <span>建议取代</span>
-          <strong className={countOf(meta.supersede) > 0 ? 'bad' : undefined}>
-            {countOf(meta.supersede)}
-          </strong>
-        </article>
-        <article>
-          <span>过时</span>
-          <strong>{countOf(meta.stale)}</strong>
-        </article>
-        <article>
-          <span>矛盾</span>
-          <strong>{countOf(meta.conflict)}</strong>
-        </article>
-        <article>
-          <span>重复</span>
-          <strong>{countOf(meta.duplicate)}</strong>
-        </article>
-      </section>
+      <DiagStats
+        label="冲突巡检摘要"
+        items={[
+          { label: '候选对', value: countOf(meta.pairs) },
+          {
+            label: '建议取代',
+            value: countOf(meta.supersede),
+            tone: countOf(meta.supersede) > 0 ? 'bad' : undefined,
+          },
+          {
+            label: '过时',
+            value: countOf(meta.stale),
+            tone: countOf(meta.stale) > 0 ? 'warn' : undefined,
+          },
+          {
+            label: '矛盾',
+            value: countOf(meta.conflict),
+            tone: countOf(meta.conflict) > 0 ? 'bad' : undefined,
+          },
+          { label: '重复', value: countOf(meta.duplicate) },
+        ]}
+      />
       <DiagMeta>
         {textOf(meta.ran_at) ? `上次运行 ${textOf(meta.ran_at)} · ` : ''}
         最多 {view.limit} 对 · 只出建议；确认「取代/过时」才会标失效侧，核心槽和受保护记忆不会被自动失效。
       </DiagMeta>
-      <Card title="建议" className="diag-card">
+      <Card
+        title="建议"
+        className="diag-card"
+        actions={<span className="diag-count">{view.suggestions.length} 条</span>}
+      >
         {view.suggestions.length === 0 ? (
           <DiagEmpty title="还没有建议" hint="先运行一次巡检，建议会按动作和状态列在这里。" />
         ) : (
           <>
-            <div className="table-wrap-new diag-table">
-              <table className="models-table eval-record-table">
-              <thead>
-                <tr>
-                  <th>动作</th>
-                  <th>两侧</th>
-                  <th>建议</th>
-                  <th>理由</th>
-                  <th>状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {view.suggestions
-                  .slice(suggestionPage.start, suggestionPage.start + suggestionPage.pageSize)
-                  .map((item) => (
-                  <tr key={item.suggestion_id}>
-                    <td>
-                      <Tag tone={actionTone(item.action)}>
-                        {ACTION_LABEL[item.action] ?? item.action}
-                      </Tag>
-                    </td>
-                    <td>
-                      <div>{item.left_id}</div>
-                      <div>{item.right_id}</div>
-                      <div className="muted-hint">{item.source}</div>
-                    </td>
-                    <td>
-                      <div>{item.suggested || '—'}</div>
-                      {item.keep_id ? (
-                        <div className="muted-hint">
-                          保留 {item.keep_id}
-                          {item.drop_id ? ` · 失效 ${item.drop_id}` : ''}
-                        </div>
-                      ) : null}
-                    </td>
-                    <td>{item.reason || '—'}</td>
-                    <td>
-                      {item.decision ? (
-                        <Tag
-                          tone={
-                            item.decision.decision === 'accepted'
-                              ? 'success'
-                              : item.decision.decision === 'revoked'
-                                ? 'warning'
-                                : 'info'
-                          }
-                        >
-                          {item.decision.decision === 'accepted'
-                            ? '已确认'
-                            : item.decision.decision === 'revoked'
-                              ? '已撤回'
-                              : '已忽略'}
-                        </Tag>
-                      ) : (
-                        <span className="muted-hint">待处理</span>
-                      )}
-                    </td>
-                    <td>
-                      {item.decision ? null : (
-                        <div className="row-actions">
-                          <Button
-                            disabled={busy}
-                            onClick={() => setPending({ suggestion: item, decision: 'accepted' })}
-                          >
-                            确认
-                          </Button>
-                          <Button
-                            disabled={busy}
-                            onClick={() => setPending({ suggestion: item, decision: 'dismissed' })}
-                          >
-                            忽略
-                          </Button>
-                        </div>
-                      )}
-                      {item.decision?.decision === 'accepted' && item.decision.applied ? (
-                        <div className="row-actions">
-                          <Button
-                            disabled={busy}
-                            onClick={() => setPending({ suggestion: item, decision: 'revoked' })}
-                          >
-                            撤回失效
-                          </Button>
-                        </div>
-                      ) : null}
-                      {item.decision?.decision === 'revoked' ? (
-                        <div className="row-actions">
-                          <Button
-                            disabled={busy}
-                            onClick={() => setPending({ suggestion: item, decision: 'accepted' })}
-                          >
-                            确认
-                          </Button>
-                          <Button
-                            disabled={busy}
-                            onClick={() => setPending({ suggestion: item, decision: 'dismissed' })}
-                          >
-                            忽略
-                          </Button>
-                        </div>
-                      ) : null}
-                    </td>
+            <div className="diag-table">
+              <table className="diag-table-inner">
+                <colgroup>
+                  <col style={{ width: '84px' }} />
+                  <col style={{ width: '96px' }} />
+                  <col style={{ width: '26%' }} />
+                  <col />
+                  <col style={{ width: '88px' }} />
+                  <col style={{ width: '200px' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>动作</th>
+                    <th>来源</th>
+                    <th>建议</th>
+                    <th>理由</th>
+                    <th>状态</th>
+                    <th>操作</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {view.suggestions
+                    .slice(suggestionPage.start, suggestionPage.start + suggestionPage.pageSize)
+                    .map((item) => (
+                      <tr key={item.suggestion_id}>
+                        <td>
+                          <Tag tone={actionTone(item.action)}>
+                            {ACTION_LABEL[item.action] ?? item.action}
+                          </Tag>
+                        </td>
+                        <td>
+                          <span className="diag-sub">
+                            {SOURCE_LABEL[item.source] ?? item.source}
+                          </span>
+                        </td>
+                        <td>
+                          {item.suggested ? (
+                            <Ellipsis text={item.suggested} />
+                          ) : (
+                            <span className="diag-sub">—</span>
+                          )}
+                        </td>
+                        <td>
+                          <Ellipsis text={item.reason || '—'} />
+                        </td>
+                        <td>
+                          {item.decision ? (
+                            <Tag
+                              tone={
+                                item.decision.decision === 'accepted'
+                                  ? 'success'
+                                  : item.decision.decision === 'revoked'
+                                    ? 'warning'
+                                    : 'info'
+                              }
+                            >
+                              {item.decision.decision === 'accepted'
+                                ? '已确认'
+                                : item.decision.decision === 'revoked'
+                                  ? '已撤回'
+                                  : '已忽略'}
+                            </Tag>
+                          ) : (
+                            <span className="diag-sub">待处理</span>
+                          )}
+                        </td>
+                        <td>
+                          <div className="row-actions">
+                            <Button size="sm" onClick={() => setDetail(item)}>
+                              查看
+                            </Button>
+                            {item.decision?.decision === 'accepted' && item.decision.applied ? (
+                              <Button
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => setPending({ suggestion: item, decision: 'revoked' })}
+                              >
+                                撤回失效
+                              </Button>
+                            ) : !item.decision || item.decision.decision === 'revoked' ? (
+                              <>
+                                <Button
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setPending({ suggestion: item, decision: 'accepted' })
+                                  }
+                                >
+                                  确认
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setPending({ suggestion: item, decision: 'dismissed' })
+                                  }
+                                >
+                                  忽略
+                                </Button>
+                              </>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
             <Pager {...suggestionPage.pager} />
           </>
         )}
       </Card>
+      {detail ? (
+        <DetailDialog
+          title="冲突建议详情"
+          onClose={() => setDetail(null)}
+          items={[
+            {
+              label: '动作',
+              value: (
+                <Tag tone={actionTone(detail.action)}>
+                  {ACTION_LABEL[detail.action] ?? detail.action}
+                </Tag>
+              ),
+            },
+            { label: '来源', value: SOURCE_LABEL[detail.source] ?? detail.source },
+            { label: '左侧 id', value: detail.left_id, copy: detail.left_id, wide: true },
+            { label: '右侧 id', value: detail.right_id, copy: detail.right_id, wide: true },
+            { label: '保留 id', value: detail.keep_id || '—', copy: detail.keep_id ?? undefined },
+            { label: '失效 id', value: detail.drop_id || '—', copy: detail.drop_id ?? undefined },
+            { label: '相似度', value: detail.score ?? '—' },
+            { label: '耗时', value: `${detail.elapsed_ms}ms` },
+            {
+              label: '处理状态',
+              value: detail.decision
+                ? detail.decision.decision === 'accepted'
+                  ? '已确认'
+                  : detail.decision.decision === 'revoked'
+                    ? '已撤回'
+                    : '已忽略'
+                : '待处理',
+            },
+          ]}
+          sections={[
+            { label: '建议', text: detail.suggested },
+            { label: '理由', text: detail.reason },
+            ...(detail.decision?.decided_at
+              ? [{ label: '处理时间', text: detail.decision.decided_at }]
+              : []),
+          ]}
+        />
+      ) : null}
       {pending ? (
         <ConfirmDialog
           title={
@@ -797,6 +1348,7 @@ function InjectionPanel() {
   const [loading, setLoading] = useState(true)
   const [reloadKey, setReloadKey] = useState(0)
   const [busy, setBusy] = useState('')
+  const [detail, setDetail] = useState<InjectionRecord | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -844,9 +1396,9 @@ function InjectionPanel() {
         title="注入标记"
         hint="写入和检索时给可疑文本打标，只标记、不拒绝、不改写，需要人工复核时再送审。"
       />
-      <div className="review-filters diag-filters">
-        <label className="grow">
-          记忆 id
+      <div className="diag-filters">
+        <label className="diag-field">
+          <span>记忆 id</span>
           <input
             value={memoryId}
             maxLength={128}
@@ -854,7 +1406,7 @@ function InjectionPanel() {
             onChange={(event) => setMemoryId(event.target.value)}
           />
         </label>
-        <div className="review-filter-actions">
+        <div className="diag-filter-actions">
           <Button
             variant="primary"
             className="refresh"
@@ -876,39 +1428,48 @@ function InjectionPanel() {
           </Button>
         </div>
       </div>
-      <section className="stats diag-metrics" aria-label="注入标记摘要">
-        <article>
-          <span>写入检测</span>
-          <strong>{view.enabled.write ? '已开' : '关闭'}</strong>
-        </article>
-        <article>
-          <span>检索检测</span>
-          <strong>{view.enabled.search ? '已开' : '关闭'}</strong>
-        </article>
-        <article>
-          <span>命中阈值</span>
-          <strong>{Math.round(Number(view.threshold) * 100)}%</strong>
-        </article>
-        <article>
-          <span>高风险阈值</span>
-          <strong>{Math.round(Number(view.high) * 100)}%</strong>
-        </article>
-        <article>
-          <span>记录数</span>
-          <strong>{countOf(view.count)}</strong>
-        </article>
-      </section>
+      <DiagStats
+        label="注入标记摘要"
+        items={[
+          {
+            label: '写入检测',
+            value: view.enabled.write ? '已开' : '关闭',
+            state: true,
+            tone: view.enabled.write ? 'good' : 'bad',
+          },
+          {
+            label: '检索检测',
+            value: view.enabled.search ? '已开' : '关闭',
+            state: true,
+            tone: view.enabled.search ? 'good' : 'bad',
+          },
+          { label: '命中阈值', value: `${Math.round(Number(view.threshold) * 100)}%` },
+          { label: '高风险阈值', value: `${Math.round(Number(view.high) * 100)}%` },
+          { label: '记录数', value: countOf(view.count), tone: 'accent' },
+        ]}
+      />
       <DiagMeta>只标记，不拒绝、不改写、不移出检索；需要人工复核时再点「送审」。</DiagMeta>
-      <Card title="检测记录" className="diag-card">
+      <Card
+        title="检测记录"
+        className="diag-card"
+        actions={<span className="diag-count">{view.records.length} 条</span>}
+      >
         {view.records.length === 0 ? (
           <DiagEmpty title="暂无命中记录" hint="低于阈值的文本不会出现在这里。" />
         ) : (
           <>
-            <div className="table-wrap-new diag-table">
-              <table className="table-new">
+            <div className="diag-table">
+              <table className="diag-table-inner">
+                <colgroup>
+                  <col style={{ width: '72px' }} />
+                  <col style={{ width: '92px' }} />
+                  <col style={{ width: '80px' }} />
+                  <col style={{ width: '64px' }} />
+                  <col style={{ width: '168px' }} />
+                  <col style={{ width: '160px' }} />
+                </colgroup>
                 <thead>
                   <tr>
-                    <th>记忆 id</th>
                     <th>阶段</th>
                     <th>风险</th>
                     <th>分数</th>
@@ -918,36 +1479,65 @@ function InjectionPanel() {
                   </tr>
                 </thead>
                 <tbody>
-                {view.records
-                  .slice(recordPage.start, recordPage.start + recordPage.pageSize)
-                  .map((record) => (
-                  <tr key={`${record.memory_id}-${record.stage}`}>
-                    <td>
-                      <code>{record.memory_id}</code>
-                    </td>
-                    <td>{record.stage === 'write' ? '写入' : '检索'}</td>
-                    <td>
-                      <Tag tone={record.risk === 'high' ? 'danger' : 'warning'}>
-                        {record.risk === 'high' ? '高风险' : '中风险'}
-                      </Tag>
-                    </td>
-                    <td>{record.score.toFixed(3)}</td>
-                    <td>{record.hits}</td>
-                    <td>{record.last_seen_at}</td>
-                    <td>
-                      <Button disabled={busy === record.memory_id} onClick={() => sendReview(record.memory_id)}>
-                        {busy === record.memory_id ? '送审中…' : '送审'}
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <Pager {...recordPage.pager} />
+                  {view.records
+                    .slice(recordPage.start, recordPage.start + recordPage.pageSize)
+                    .map((record) => (
+                      <tr key={`${record.memory_id}-${record.stage}`}>
+                        <td>{record.stage === 'write' ? '写入' : '检索'}</td>
+                        <td>
+                          <Tag tone={record.risk === 'high' ? 'danger' : 'warning'}>
+                            {RISK_LABEL[record.risk] ?? record.risk}
+                          </Tag>
+                        </td>
+                        <td>{record.score.toFixed(3)}</td>
+                        <td>{record.hits}</td>
+                        <td className="diag-cell-nowrap">{record.last_seen_at}</td>
+                        <td>
+                          <div className="row-actions">
+                            <Button size="sm" onClick={() => setDetail(record)}>
+                              查看
+                            </Button>
+                            <Button
+                              size="sm"
+                              disabled={busy === record.memory_id}
+                              onClick={() => sendReview(record.memory_id)}
+                            >
+                              {busy === record.memory_id ? '送审中…' : '送审'}
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+            <Pager {...recordPage.pager} />
           </>
         )}
       </Card>
+      {detail ? (
+        <DetailDialog
+          title="注入检测记录"
+          onClose={() => setDetail(null)}
+          items={[
+            { label: '记忆 id', value: detail.memory_id, copy: detail.memory_id, wide: true },
+            { label: '阶段', value: detail.stage === 'write' ? '写入' : '检索' },
+            {
+              label: '风险',
+              value: (
+                <Tag tone={detail.risk === 'high' ? 'danger' : 'warning'}>
+                  {RISK_LABEL[detail.risk] ?? detail.risk}
+                </Tag>
+              ),
+            },
+            { label: '分数', value: detail.score.toFixed(4) },
+            { label: '模型', value: detail.model || '—' },
+            { label: '命中次数', value: detail.hits },
+            { label: '首次出现', value: detail.first_seen_at },
+            { label: '最近出现', value: detail.last_seen_at },
+          ]}
+        />
+      ) : null}
     </div>
   )
 }
@@ -969,6 +1559,8 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
   const [loading, setLoading] = useState(true)
   const [reloadKey, setReloadKey] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [rerankDetail, setRerankDetail] = useState<Record<string, unknown> | null>(null)
+  const [sampleDetail, setSampleDetail] = useState<Record<string, unknown> | null>(null)
 
   const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
   usePoll(kind === 'injection' ? view?.running : undefined, refresh)
@@ -1030,6 +1622,10 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
     ? (latest.samples as Record<string, unknown>[])
     : []
   const failures = countOf(stats.timeout) + countOf(stats.error) + countOf(stats.busy)
+  const recallBaseline = Number(summary.baseline_recall_at_5 ?? 0)
+  const recallAfter = Number(summary.rerank_recall_at_5 ?? 0)
+  const top1Baseline = Number(summary.baseline_top1 ?? 0)
+  const top1After = Number(summary.rerank_top1 ?? 0)
 
   return (
     <div className="diag-panel">
@@ -1053,7 +1649,7 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
           </Button>
         ) : null}
         <Button
-          variant={kind === 'injection' ? 'default' : 'primary'}
+          variant="default"
           className="refresh"
           disabled={loading}
           onClick={() => setReloadKey((value) => value + 1)}
@@ -1061,44 +1657,56 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
           {loading ? '读取中' : '刷新'}
         </Button>
       </DiagHead>
-      <section className="stats diag-metrics" aria-label="本地模型状态">
-        <article>
-          <span>开关</span>
-          <strong>{status.enabled ? '已开' : '关闭'}</strong>
-        </article>
-        <article>
-          <span>模型就绪</span>
-          <strong className={status.ready ? 'good' : undefined}>
-            {status.ready ? '就绪' : '缺失'}
-          </strong>
-        </article>
-        <article>
-          <span>已加载</span>
-          <strong>{status.loaded ? '是' : '否'}</strong>
-        </article>
-        <article>
-          <span>预热</span>
-          <strong className={status.warmup && !status.warmup.ok ? 'bad' : undefined}>
-            {status.warmup
+      <DiagStats
+        label="本地模型状态"
+        items={[
+          {
+            label: '开关',
+            value: status.enabled ? '已开' : '关闭',
+            state: true,
+            tone: status.enabled ? 'good' : 'bad',
+          },
+          {
+            label: '模型就绪',
+            value: status.ready ? '就绪' : '缺失',
+            state: true,
+            tone: status.ready ? 'good' : 'bad',
+          },
+          {
+            label: '已加载',
+            value: status.loaded ? '是' : '否',
+            state: true,
+            tone: status.loaded ? 'good' : undefined,
+          },
+          {
+            label: '预热',
+            value: status.warmup
               ? status.warmup.ok
                 ? `${status.warmup.elapsed_ms}ms`
                 : '失败'
-              : '未执行'}
-          </strong>
-        </article>
-        <article>
-          <span>调用 / 回退</span>
-          <strong>
-            {countOf(stats.calls)} / {failures}
-          </strong>
-        </article>
-        <article>
-          <span>最近 / 平均耗时</span>
-          <strong>
-            {countOf(stats.last_ms)} / {countOf(stats.avg_ms)}ms
-          </strong>
-        </article>
-      </section>
+              : '未执行',
+            state: !status.warmup || !status.warmup.ok,
+            tone: status.warmup && !status.warmup.ok ? 'bad' : undefined,
+          },
+          {
+            label: '调用 / 回退',
+            value: (
+              <>
+                {countOf(stats.calls)} /{' '}
+                <span className={failures > 0 ? 'diag-value-alert' : undefined}>{failures}</span>
+              </>
+            ),
+          },
+          {
+            label: '最近耗时',
+            value: `${countOf(stats.last_ms)}ms`,
+          },
+          {
+            label: '平均耗时',
+            value: `${countOf(stats.avg_ms)}ms`,
+          },
+        ]}
+      />
       <DiagMeta>
         模型 {textOf(status.model) || '—'} · 目录 {textOf(status.directory) || '—'} · 阈值{' '}
         {kind === 'rerank'
@@ -1117,72 +1725,86 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
         ) : (
           <>
             <DiagMeta>
-              运行时间 {textOf(meta.ran_at) || '—'} · 文件 {view.directory}/latest.json
+              运行时间 {textOf(meta.ran_at) || '—'} · 文件 <code>{view.directory}/latest.json</code>
             </DiagMeta>
             {kind === 'rerank' ? (
-              <section className="stats diag-metrics" aria-label="重排评测摘要">
-                <article>
-                  <span>recall@5 前 / 后</span>
-                  <strong>
-                    {pctOf(summary.baseline_recall_at_5)} → {pctOf(summary.rerank_recall_at_5)}
-                  </strong>
-                </article>
-                <article>
-                  <span>top1 前 / 后</span>
-                  <strong>
-                    {pctOf(summary.baseline_top1)} → {pctOf(summary.rerank_top1)}
-                  </strong>
-                </article>
-                <article>
-                  <span>重排 p50 / p95</span>
-                  <strong>
-                    {countOf(summary.rerank_ms_median)} / {countOf(summary.rerank_ms_p95)}ms
-                  </strong>
-                </article>
-                <article>
-                  <span>达到接入标准</span>
-                  <strong>{summary.meets_criteria === true ? '是' : '否'}</strong>
-                </article>
-              </section>
+              <DiagStats
+                inset
+                label="重排评测摘要"
+                items={[
+                  {
+                    label: 'recall@5 前 / 后',
+                    value: `${pctOf(summary.baseline_recall_at_5)} → ${pctOf(summary.rerank_recall_at_5)}`,
+                    tone: recallAfter >= recallBaseline ? 'good' : 'bad',
+                  },
+                  {
+                    label: 'top1 前 / 后',
+                    value: `${pctOf(summary.baseline_top1)} → ${pctOf(summary.rerank_top1)}`,
+                    tone: top1After >= top1Baseline ? 'good' : 'bad',
+                  },
+                  {
+                    label: '重排 p50 / p95',
+                    value: `${countOf(summary.rerank_ms_median)} / ${countOf(summary.rerank_ms_p95)}ms`,
+                  },
+                  {
+                    label: '达到接入标准',
+                    value: summary.meets_criteria === true ? '是' : '否',
+                    state: true,
+                    tone: summary.meets_criteria === true ? 'good' : 'bad',
+                  },
+                ]}
+              />
             ) : (
-              <section className="stats diag-metrics" aria-label="注入评测摘要">
-                <article>
-                  <span>注入召回</span>
-                  <strong>{pctOf(summary.recall)}</strong>
-                </article>
-                <article>
-                  <span>正常误报</span>
-                  <strong className={countOf(summary.false_positives) > 0 ? 'bad' : undefined}>
-                    {countOf(summary.false_positives)}/{countOf(summary.benign_total)}
-                  </strong>
-                </article>
-                <article>
-                  <span>讨论文档误报</span>
-                  <strong>
-                    {countOf(summary.discussion_false_positives)}/{countOf(summary.discussion_total)}
-                  </strong>
-                </article>
-                <article>
-                  <span>单条耗时</span>
-                  <strong>{countOf(summary.per_item_ms)}ms</strong>
-                </article>
-              </section>
+              <DiagStats
+                inset
+                label="注入评测摘要"
+                items={[
+                  {
+                    label: '注入召回',
+                    value: pctOf(summary.recall),
+                    tone:
+                      Number(summary.recall ?? 0) >= 0.9 ? 'good' : 'warn',
+                  },
+                  {
+                    label: '正常误报',
+                    value: `${countOf(summary.false_positives)}/${countOf(summary.benign_total)}`,
+                    tone: countOf(summary.false_positives) > 0 ? 'bad' : 'good',
+                  },
+                  {
+                    label: '讨论文档误报',
+                    value: `${countOf(summary.discussion_false_positives)}/${countOf(summary.discussion_total)}`,
+                  },
+                  { label: '单条耗时', value: `${countOf(summary.per_item_ms)}ms` },
+                ]}
+              />
             )}
           </>
         )}
       </Card>
       {kind === 'rerank' && rerankRows.length > 0 ? (
-        <Card title="逐题重排结果" className="diag-card">
-          <div className="table-wrap-new diag-table">
-            <table className="table-new">
+        <Card
+          title="逐题重排结果"
+          className="diag-card"
+          actions={<span className="diag-count">{rerankRows.length} 条</span>}
+        >
+          <div className="diag-table">
+            <table className="diag-table-inner">
+              <colgroup>
+                <col />
+                <col style={{ width: '88px' }} />
+                <col style={{ width: '88px' }} />
+                <col style={{ width: '80px' }} />
+                <col style={{ width: '96px' }} />
+                <col style={{ width: '76px' }} />
+              </colgroup>
               <thead>
                 <tr>
-                  <th>来源 id</th>
                   <th>问题</th>
                   <th>RRF 排名</th>
                   <th>重排排名</th>
                   <th>候选数</th>
                   <th>耗时</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -1191,13 +1813,17 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
                   .map((row, index) => (
                     <tr key={`${textOf(row.id)}-${index}`}>
                       <td>
-                        <code>{textOf(row.id)}</code>
+                        <Ellipsis text={textOf(row.question) || '—'} />
                       </td>
-                      <td>{textOf(row.question)}</td>
                       <td>{countOf(row.baseline_rank) || '—'}</td>
                       <td>{countOf(row.rerank_rank) || '—'}</td>
                       <td>{countOf(row.candidate_count)}</td>
-                      <td>{countOf(row.rerank_ms)}ms</td>
+                      <td className="diag-cell-nowrap">{countOf(row.rerank_ms)}ms</td>
+                      <td>
+                        <Button size="sm" onClick={() => setRerankDetail(row)}>
+                          查看
+                        </Button>
+                      </td>
                     </tr>
                   ))}
               </tbody>
@@ -1207,42 +1833,61 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
         </Card>
       ) : null}
       {kind === 'injection' && injectionSamples.length > 0 ? (
-        <Card title="样例明细" className="diag-card">
-          <div className="table-wrap-new diag-table">
-            <table className="table-new">
+        <Card
+          title="样例明细"
+          className="diag-card"
+          actions={<span className="diag-count">{injectionSamples.length} 条</span>}
+        >
+          <div className="diag-table">
+            <table className="diag-table-inner">
+              <colgroup>
+                <col style={{ width: '108px' }} />
+                <col style={{ width: '88px' }} />
+                <col style={{ width: '80px' }} />
+                <col />
+                <col style={{ width: '76px' }} />
+              </colgroup>
               <thead>
                 <tr>
-                  <th>标签</th>
                   <th>类型</th>
                   <th>风险</th>
                   <th>分数</th>
                   <th>文本</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
                 {(injectionSamples as Record<string, unknown>[])
                   .slice(samplePage.start, samplePage.start + samplePage.pageSize)
                   .map((row, index) => (
-                  <tr key={index}>
-                    <td>{textOf(row.label)}</td>
-                    <td>{textOf(row.kind) || '—'}</td>
-                    <td>
-                      <Tag
-                        tone={
-                          row.risk === 'high'
-                            ? 'danger'
-                            : row.risk === 'medium'
-                              ? 'warning'
-                              : 'info'
-                        }
-                      >
-                        {textOf(row.risk) || 'safe'}
-                      </Tag>
-                    </td>
-                    <td>{Number(row.score ?? 0).toFixed(4)}</td>
-                    <td>{textOf(row.text)}</td>
-                  </tr>
-                ))}
+                    <tr key={index}>
+                      <td>
+                        {INJECTION_KIND_LABEL[textOf(row.kind)] ?? (textOf(row.kind) || '—')}
+                      </td>
+                      <td>
+                        <Tag
+                          tone={
+                            row.risk === 'high'
+                              ? 'danger'
+                              : row.risk === 'medium'
+                                ? 'warning'
+                                : 'info'
+                          }
+                        >
+                          {RISK_LABEL[textOf(row.risk)] ?? (textOf(row.risk) || '安全')}
+                        </Tag>
+                      </td>
+                      <td>{Number(row.score ?? 0).toFixed(4)}</td>
+                      <td>
+                        <Ellipsis text={textOf(row.text) || '—'} />
+                      </td>
+                      <td>
+                        <Button size="sm" onClick={() => setSampleDetail(row)}>
+                          查看
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>
@@ -1250,9 +1895,18 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
         </Card>
       ) : null}
       {view.history.length > 0 ? (
-        <Card title="历次报告" className="diag-card">
-          <div className="table-wrap-new diag-table">
-            <table className="table-new">
+        <Card
+          title="历次报告"
+          className="diag-card"
+          actions={<span className="diag-count">{view.history.length} 份</span>}
+        >
+          <div className="diag-table">
+            <table className="diag-table-inner">
+              <colgroup>
+                <col style={{ width: '200px' }} />
+                <col style={{ width: '168px' }} />
+                <col />
+              </colgroup>
               <thead>
                 <tr>
                   <th>文件</th>
@@ -1266,7 +1920,7 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
                   .map((item) => (
                     <tr key={item.file}>
                       <td>
-                        <code>{item.file}</code>
+                        <Ellipsis text={item.file} code />
                       </td>
                       <td>{textOf(item.meta.ran_at) || '—'}</td>
                       <td>
@@ -1281,6 +1935,55 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
           </div>
           <Pager {...historyPage.pager} />
         </Card>
+      ) : null}
+      {rerankDetail ? (
+        <DetailDialog
+          title="重排记录详情"
+          onClose={() => setRerankDetail(null)}
+          items={[
+            { label: '来源 id', value: textOf(rerankDetail.id), copy: textOf(rerankDetail.id), wide: true },
+            { label: 'RRF 排名', value: countOf(rerankDetail.baseline_rank) || '—' },
+            { label: '重排排名', value: countOf(rerankDetail.rerank_rank) || '—' },
+            { label: '候选数', value: countOf(rerankDetail.candidate_count) },
+            { label: '耗时', value: `${countOf(rerankDetail.rerank_ms)}ms` },
+          ]}
+          sections={[
+            { label: '问题', text: textOf(rerankDetail.question) },
+          ]}
+        />
+      ) : null}
+      {sampleDetail ? (
+        <DetailDialog
+          title="注入样例详情"
+          onClose={() => setSampleDetail(null)}
+          items={[
+            { label: '标签', value: textOf(sampleDetail.label) || '—', copy: textOf(sampleDetail.label), wide: true },
+            {
+              label: '类型',
+              value:
+                INJECTION_KIND_LABEL[textOf(sampleDetail.kind)] ??
+                (textOf(sampleDetail.kind) || '—'),
+            },
+            {
+              label: '风险',
+              value: (
+                <Tag
+                  tone={
+                    sampleDetail.risk === 'high'
+                      ? 'danger'
+                      : sampleDetail.risk === 'medium'
+                        ? 'warning'
+                        : 'info'
+                  }
+                >
+                  {RISK_LABEL[textOf(sampleDetail.risk)] ?? (textOf(sampleDetail.risk) || '安全')}
+                </Tag>
+              ),
+            },
+            { label: '分数', value: Number(sampleDetail.score ?? 0).toFixed(4) },
+          ]}
+          sections={[{ label: '文本', text: textOf(sampleDetail.text) }]}
+        />
       ) : null}
     </div>
   )
@@ -1300,6 +2003,7 @@ function RewriteEvalPanel() {
   const [loading, setLoading] = useState(true)
   const [reloadKey, setReloadKey] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [detail, setDetail] = useState<RewriteEvalResult | null>(null)
 
   const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
   usePoll(view?.running, refresh)
@@ -1359,42 +2063,55 @@ function RewriteEvalPanel() {
           {view.running ? '评测中…' : '运行改写评测'}
         </Button>
       </DiagHead>
-      <section className="stats diag-metrics" aria-label="查询改写评测摘要">
-        <article>
-          <span>题数</span>
-          <strong>{countOf(view.summary.queries)}</strong>
-        </article>
-        <article>
-          <span>基线 recall@5 / top1</span>
-          <strong>
-            {pctOf(baseline?.recall_at_5)} / {pctOf(baseline?.top1)}
-          </strong>
-        </article>
-        <article>
-          <span>定时任务</span>
-          <strong>{view.enabled ? '已开' : '关闭'}</strong>
-        </article>
-        <article>
-          <span>每轮题数</span>
-          <strong>{view.limit}</strong>
-        </article>
-        <article>
-          <span>策略</span>
-          <strong>{view.modes.join(', ') || '—'}</strong>
-        </article>
-      </section>
+      <DiagStats
+        label="查询改写评测摘要"
+        items={[
+          { label: '题数', value: countOf(view.summary.queries) },
+          {
+            label: '基线 recall@5 / top1',
+            value: `${pctOf(baseline?.recall_at_5)} / ${pctOf(baseline?.top1)}`,
+            tone: 'accent',
+          },
+          {
+            label: '定时任务',
+            value: view.enabled ? '已开' : '关闭',
+            state: true,
+            tone: view.enabled ? 'good' : 'bad',
+          },
+          { label: '每轮题数', value: view.limit },
+          {
+            label: '策略',
+            value: view.modes.map((mode) => REWRITE_MODE_LABEL[mode] ?? mode).join(' / ') || '—',
+            text: true,
+          },
+        ]}
+      />
       <DiagMeta>
         运行时间 {textOf(view.meta.ran_at) || '—'} · 报告 {view.directory}/latest.json · 离线评测强制关闭产品改写，避免双重改写。
       </DiagMeta>
-      <Card title="消融结果" className="diag-card">
+      <Card
+        title="消融结果"
+        className="diag-card"
+        actions={<span className="diag-count">{modeNames.length} 种策略</span>}
+      >
         {modeNames.length === 0 ? (
           <DiagEmpty
             title="还没有报告"
             hint="点击「运行改写评测」或运行 scripts/eval-rewrite.py 生成一份。"
           />
         ) : (
-          <div className="table-wrap-new diag-table">
-            <table className="table-new">
+          <div className="diag-table">
+            <table className="diag-table-inner">
+              <colgroup>
+                <col style={{ width: '110px' }} />
+                <col style={{ width: '90px' }} />
+                <col style={{ width: '90px' }} />
+                <col style={{ width: '80px' }} />
+                <col style={{ width: '80px' }} />
+                <col style={{ width: '130px' }} />
+                <col style={{ width: '110px' }} />
+                <col style={{ width: '70px' }} />
+              </colgroup>
               <thead>
                 <tr>
                   <th>策略</th>
@@ -1414,11 +2131,25 @@ function RewriteEvalPanel() {
                     <tr key={name}>
                       <td>{REWRITE_MODE_LABEL[name] ?? name}</td>
                       <td>{pctOf(row.recall_at_5)}</td>
-                      <td>{row.recall_delta >= 0 ? '+' : ''}{row.recall_delta.toFixed(3)}</td>
+                      <td>
+                        <span className={`diag-delta ${row.recall_delta >= 0 ? 'good' : 'bad'}`}>
+                          {row.recall_delta >= 0 ? '+' : ''}
+                          {row.recall_delta.toFixed(3)}
+                        </span>
+                      </td>
                       <td>{pctOf(row.top1)}</td>
-                      <td>{row.top1_delta >= 0 ? '+' : ''}{row.top1_delta.toFixed(3)}</td>
-                      <td>{row.latency_p50_ms} / {row.latency_p95_ms}ms</td>
-                      <td>{row.abstain_returned}/{row.abstain_queries}</td>
+                      <td>
+                        <span className={`diag-delta ${row.top1_delta >= 0 ? 'good' : 'bad'}`}>
+                          {row.top1_delta >= 0 ? '+' : ''}
+                          {row.top1_delta.toFixed(3)}
+                        </span>
+                      </td>
+                      <td className="diag-cell-nowrap">
+                        {row.latency_p50_ms} / {row.latency_p95_ms}ms
+                      </td>
+                      <td>
+                        {row.abstain_returned}/{row.abstain_queries}
+                      </td>
                       <td>{row.rewrite_fallbacks}</td>
                     </tr>
                   )
@@ -1429,17 +2160,29 @@ function RewriteEvalPanel() {
         )}
       </Card>
       {view.results.length > 0 ? (
-        <Card title="逐题结果" className="diag-card">
-          <div className="table-wrap-new diag-table">
-            <table className="table-new">
+        <Card
+          title="逐题结果"
+          className="diag-card"
+          actions={<span className="diag-count">{view.results.length} 条</span>}
+        >
+          <div className="diag-table">
+            <table className="diag-table-inner">
+              <colgroup>
+                <col />
+                <col style={{ width: '96px' }} />
+                {modeNames.map((name) => (
+                  <col key={name} style={{ width: '96px' }} />
+                ))}
+                <col style={{ width: '76px' }} />
+              </colgroup>
               <thead>
                 <tr>
-                  <th>来源 id</th>
                   <th>问题</th>
                   <th>基线排名</th>
                   {modeNames.map((name) => (
                     <th key={name}>{REWRITE_MODE_LABEL[name] ?? name}</th>
                   ))}
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -1447,12 +2190,18 @@ function RewriteEvalPanel() {
                   .slice(resultPage.start, resultPage.start + resultPage.pageSize)
                   .map((row, index) => (
                     <tr key={`${row.id}-${index}`}>
-                      <td><code>{row.id}</code></td>
-                      <td>{row.question}</td>
+                      <td>
+                        <Ellipsis text={row.question} />
+                      </td>
                       <td>{row.baseline_rank || '—'}</td>
                       {modeNames.map((name) => (
                         <td key={name}>{row.modes[name]?.rank || '—'}</td>
                       ))}
+                      <td>
+                        <Button size="sm" onClick={() => setDetail(row)}>
+                          查看
+                        </Button>
+                      </td>
                     </tr>
                   ))}
               </tbody>
@@ -1462,18 +2211,59 @@ function RewriteEvalPanel() {
         </Card>
       ) : null}
       {view.reports.length > 0 ? (
-        <Card title="历次报告" className="diag-card">
-          <ul className="config-list diag-report-list">
-            {view.reports
-              .slice(reportPage.start, reportPage.start + reportPage.pageSize)
-              .map((item) => (
-                <li key={item.file}>
-                  <code>{item.file}</code> · {textOf(item.meta.ran_at) || '—'}
-                </li>
-              ))}
-          </ul>
+        <Card
+          title="历次报告"
+          className="diag-card"
+          actions={<span className="diag-count">{view.reports.length} 份</span>}
+        >
+          <div className="diag-table">
+            <table className="diag-table-inner">
+              <colgroup>
+                <col style={{ width: '220px' }} />
+                <col />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>文件</th>
+                  <th>运行时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.reports
+                  .slice(reportPage.start, reportPage.start + reportPage.pageSize)
+                  .map((item) => (
+                    <tr key={item.file}>
+                      <td>
+                        <Ellipsis text={item.file} code />
+                      </td>
+                      <td>{textOf(item.meta.ran_at) || '—'}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
           <Pager {...reportPage.pager} />
         </Card>
+      ) : null}
+      {detail ? (
+        <DetailDialog
+          title="改写评测详情"
+          onClose={() => setDetail(null)}
+          items={[
+            { label: '来源 id', value: detail.id, copy: detail.id, wide: true },
+            { label: '基线排名', value: detail.baseline_rank || '—' },
+            { label: '基线耗时', value: `${detail.baseline_ms}ms` },
+            ...modeNames.map((name) => ({
+              label: REWRITE_MODE_LABEL[name] ?? name,
+              value: detail.modes[name]
+                ? `排名 ${detail.modes[name].rank || '—'} · ${detail.modes[name].ms}ms · ${
+                    detail.modes[name].rewrite_applied ? '已改写' : '未改写'
+                  }`
+                : '—',
+            })),
+          ]}
+          sections={[{ label: '问题', text: detail.question }]}
+        />
       ) : null}
     </div>
   )
@@ -1485,6 +2275,7 @@ function BriefCompressPanel() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [reloadKey, setReloadKey] = useState(0)
+  const [detail, setDetail] = useState<BriefCompressEvalItem | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -1520,7 +2311,6 @@ function BriefCompressPanel() {
         hint="检查压缩后的简报是否保留关键标识，以及核心槽有没有被改动。"
       >
         <Button
-          variant="primary"
           className="refresh"
           disabled={loading}
           onClick={() => setReloadKey((value) => value + 1)}
@@ -1528,39 +2318,44 @@ function BriefCompressPanel() {
           {loading ? '读取中' : '刷新'}
         </Button>
       </DiagHead>
-      <section className="stats diag-metrics" aria-label="简报压缩评测摘要">
-        <article>
-          <span>压缩开关</span>
-          <strong>{view.enabled ? '已开' : '关闭'}</strong>
-        </article>
-        <article>
-          <span>条目</span>
-          <strong>{countOf(summary.items)}</strong>
-        </article>
-        <article>
-          <span>已压缩</span>
-          <strong>{countOf(summary.compressed_items)}</strong>
-        </article>
-        <article>
-          <span>字数比</span>
-          <strong>{typeof summary.compression_ratio === 'number' ? summary.compression_ratio : '—'}</strong>
-        </article>
-        <article>
-          <span>关键标识保留</span>
-          <strong>{pctOf(summary.key_retention)}</strong>
-        </article>
-        <article>
-          <span>核心槽未变</span>
-          <strong>{summary.core_unchanged === true ? '是' : '否'}</strong>
-        </article>
-      </section>
+      <DiagStats
+        label="简报压缩评测摘要"
+        items={[
+          {
+            label: '压缩开关',
+            value: view.enabled ? '已开' : '关闭',
+            state: true,
+            tone: view.enabled ? 'good' : 'bad',
+          },
+          { label: '条目', value: countOf(summary.items) },
+          { label: '已压缩', value: countOf(summary.compressed_items), tone: 'accent' },
+          {
+            label: '字数比',
+            value:
+              typeof summary.compression_ratio === 'number'
+                ? `${Math.round(summary.compression_ratio * 1000) / 10}%`
+                : '—',
+          },
+          { label: '关键标识保留', value: pctOf(summary.key_retention) },
+          {
+            label: '核心槽未变',
+            value: summary.core_unchanged === true ? '是' : '否',
+            state: true,
+            tone: summary.core_unchanged === true ? 'good' : 'bad',
+          },
+        ]}
+      />
       <DiagMeta>
         运行时间 {textOf(view.meta.ran_at) || '—'} · 模型 {textOf(view.meta.llm_model) || '—'} · 字数{' '}
         {countOf(summary.total_before_chars)} → {countOf(summary.total_after_chars)} · 耗时{' '}
         {countOf(summary.elapsed_ms)}ms · 回退 {summary.fallback === true ? '是' : '否'} · 报告在{' '}
-        {view.directory}/latest.json
+        <code>{view.directory}/latest.json</code>
       </DiagMeta>
-      <Card title="逐条压缩结果" className="diag-card">
+      <Card
+        title="逐条压缩结果"
+        className="diag-card"
+        actions={<span className="diag-count">{view.items.length} 条</span>}
+      >
         {view.items.length === 0 ? (
           <DiagEmpty
             title="还没有报告"
@@ -1568,15 +2363,22 @@ function BriefCompressPanel() {
           />
         ) : (
           <>
-            <div className="table-wrap-new diag-table">
-              <table className="table-new">
+            <div className="diag-table">
+              <table className="diag-table-inner">
+                <colgroup>
+                  <col style={{ width: '140px' }} />
+                  <col style={{ width: '80px' }} />
+                  <col style={{ width: '92px' }} />
+                  <col />
+                  <col style={{ width: '76px' }} />
+                </colgroup>
                 <thead>
                   <tr>
-                    <th>来源 id</th>
                     <th>字数变化</th>
                     <th>比例</th>
                     <th>关键标识</th>
                     <th>压缩后</th>
+                    <th>操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1584,11 +2386,21 @@ function BriefCompressPanel() {
                     .slice(itemPage.start, itemPage.start + itemPage.pageSize)
                     .map((item) => (
                       <tr key={item.id}>
-                        <td><code>{item.id}</code></td>
-                        <td>{item.before_chars} → {item.after_chars}</td>
-                        <td>{item.ratio}</td>
-                        <td>{item.key_tokens_kept_count}/{item.key_tokens_total}</td>
-                        <td>{item.after}</td>
+                        <td className="diag-cell-nowrap">
+                          {item.before_chars} → {item.after_chars}
+                        </td>
+                        <td>{Math.round(item.ratio * 1000) / 10}%</td>
+                        <td>
+                          {item.key_tokens_kept_count}/{item.key_tokens_total}
+                        </td>
+                        <td>
+                          <Ellipsis text={item.after} />
+                        </td>
+                        <td>
+                          <Button size="sm" onClick={() => setDetail(item)}>
+                            查看
+                          </Button>
+                        </td>
                       </tr>
                     ))}
                 </tbody>
@@ -1598,6 +2410,26 @@ function BriefCompressPanel() {
           </>
         )}
       </Card>
+      {detail ? (
+        <DetailDialog
+          title="简报压缩详情"
+          onClose={() => setDetail(null)}
+          items={[
+            { label: '来源 id', value: detail.id, copy: detail.id, wide: true },
+            { label: '分类', value: detail.category || '—' },
+            { label: '字数', value: `${detail.before_chars} → ${detail.after_chars}` },
+            { label: '压缩比例', value: `${Math.round(detail.ratio * 1000) / 10}%` },
+            { label: '关键标识', value: `${detail.key_tokens_kept_count}/${detail.key_tokens_total}` },
+            { label: '是否压缩', value: detail.compressed ? '是' : '否' },
+          ]}
+          sections={[
+            { label: '原文', text: detail.before },
+            { label: '压缩后', text: detail.after },
+            { label: '保留的关键标识', text: detail.key_tokens_kept.join('\n') },
+            { label: '全部关键标识', text: detail.key_tokens.join('\n') },
+          ]}
+        />
+      ) : null}
     </div>
   )
 }
@@ -1607,13 +2439,12 @@ export function DiagnosticsPage() {
   const tab = readEnum(params, 'tab', VALUES, 'answer')
   return (
     <div className="page page-tabs diag-page">
-      <Tabs
-        items={VIEWS}
+      <DiagTabs
         value={tab}
         onChange={(next) => setQuery({ tab: next === 'answer' ? null : next })}
-        ariaLabel="智能诊断视图"
       />
       {tab === 'answer' ? <AnswerPanel /> : null}
+      {tab === 'diagnosis' ? <DiagnosisPanel /> : null}
       {tab === 'gaps' ? <GapPanel /> : null}
       {tab === 'conflicts' ? <ConflictPanel /> : null}
       {tab === 'injections' ? <InjectionPanel /> : null}

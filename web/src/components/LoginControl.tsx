@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { useSession } from '../session.tsx'
 import { Button } from './ui/Button.tsx'
 import { Modal } from './ui/Modal.tsx'
@@ -45,41 +46,44 @@ export function LoginControl() {
         {token ? <span className="login-dot" aria-hidden="true" /> : null}
         {token ? '已登录' : '登录'}
       </button>
-      {open ? (
-        <Modal
-          title="登录"
-          onClose={closeDialog}
-          initialFocusRef={inputRef}
-          footer={
-            <>
-              {token ? (
-                <Button className="login-logout" onClick={logout}>
-                  退出登录
-                </Button>
-              ) : null}
-              <Button onClick={closeDialog}>取消</Button>
-              <Button variant="primary" type="submit" form={formId}>
-                使用
-              </Button>
-            </>
-          }
-        >
-          <form id={formId} className="login-form stack" onSubmit={submit}>
-            <label htmlFor={inputId}>访问令牌</label>
-            <input
-              ref={inputRef}
-              id={inputId}
-              type="password"
-              autoComplete="current-password"
-              spellCheck={false}
-              placeholder="与 AI_MEMORY_ACCESS_TOKEN 相同"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-            <p>令牌只保存在这次浏览器会话里。</p>
-          </form>
-        </Modal>
-      ) : null}
+      {open
+        ? createPortal(
+            <Modal
+              title="登录"
+              onClose={closeDialog}
+              initialFocusRef={inputRef}
+              footer={
+                <>
+                  {token ? (
+                    <Button className="login-logout" onClick={logout}>
+                      退出登录
+                    </Button>
+                  ) : null}
+                  <Button onClick={closeDialog}>取消</Button>
+                  <Button variant="primary" type="submit" form={formId}>
+                    使用
+                  </Button>
+                </>
+              }
+            >
+              <form id={formId} className="login-form stack" onSubmit={submit}>
+                <label htmlFor={inputId}>访问令牌</label>
+                <input
+                  ref={inputRef}
+                  id={inputId}
+                  type="password"
+                  autoComplete="current-password"
+                  spellCheck={false}
+                  placeholder="与 AI_MEMORY_ACCESS_TOKEN 相同"
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                />
+                <p>令牌只保存在这次浏览器会话里。</p>
+              </form>
+            </Modal>,
+            document.body,
+          )
+        : null}
     </>
   )
 }
