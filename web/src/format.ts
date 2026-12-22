@@ -39,18 +39,28 @@ export function formatTime(value: string): string {
   }).format(parsed)
 }
 
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+function parseDate(value: string): Date | null {
+  const raw = value.trim()
+  if (!raw || /^\d{4}-\d{2}-\d{2}$/.test(raw)) return null
+  // 兼容后端两种写法：`2026-12-22 00:07:43` 和 ISO 的 `2026-12-22T00:07:43+08:00`。
+  const parsed = new Date(raw.includes('T') ? raw : raw.replace(' ', 'T'))
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+/** 全站统一时间：`YYYY-MM-DD HH:mm`，有秒的输入也只展示到分钟。 */
 export function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—'
-  const parsed = new Date(value)
-  if (Number.isNaN(parsed.getTime())) return value
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(parsed)
+  const raw = value.trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw
+  const parsed = parseDate(raw)
+  if (!parsed) return raw.replace('T', ' ')
+  return `${parsed.getFullYear()}-${pad2(parsed.getMonth() + 1)}-${pad2(parsed.getDate())} ${pad2(
+    parsed.getHours(),
+  )}:${pad2(parsed.getMinutes())}`
 }
 
 export function formatStamp(value: string | null | undefined): string {

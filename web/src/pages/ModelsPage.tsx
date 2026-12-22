@@ -426,8 +426,10 @@ export function ModelsPage() {
                 <TypeBadge tone={row.kind.kind as ModelKindKey}>
                   {KIND_META[row.kind.kind as ModelKindKey]?.short ?? row.kind.kind.toUpperCase()}
                 </TypeBadge>,
-                <span className="mono">{row.profile.name}</span>,
-                row.profile.public.model ?? '',
+                <span className="mono" title={row.profile.name}>{row.profile.name}</span>,
+                <span title={String(row.profile.public.model ?? '') || undefined}>
+                  {row.profile.public.model ?? ''}
+                </span>,
                 <HoverText className="mono url-cell" text={String(row.profile.public.base_url ?? '')}>
                   {String(row.profile.public.base_url ?? '')}
                 </HoverText>,
@@ -469,6 +471,7 @@ export function ModelsPage() {
           emptyText="还没有任何配置，点右上角「新增」开始吧"
           filtered={search.trim() !== '' || typeFilter !== ''}
           resetKey={`${search}|${typeFilter}`}
+          tableClassName="models-config-table"
         />
       ) : null}
 

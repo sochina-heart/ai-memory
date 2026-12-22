@@ -65,7 +65,7 @@ export function HealthCards({ health }: { health: HealthView }) {
           <dt>目标</dt>
           <dd>{valueOf(health.backup)}</dd>
           <dt>每日时刻</dt>
-          <dd>{health.backup_at || '未设置'}</dd>
+          <dd>{health.backup_at ? formatStamp(health.backup_at) : '未设置'}</dd>
           <dt>上次成功</dt>
           <dd>{health.backup_last_ok ? formatStamp(health.backup_last_ok) : '尚未成功'}</dd>
         </dl>

@@ -5,6 +5,7 @@ import { Button } from '../components/ui/Button.tsx'
 import { Select } from '../components/ui/Select.tsx'
 import { Tag } from '../components/ui/Tag.tsx'
 import { useConfig } from '../use-config.ts'
+import { formatDateTime } from '../format.ts'
 
 export function CryptoPage() {
   const { token, view, error, setError, notice, setNotice, busy, run } = useConfig()
@@ -90,16 +91,14 @@ export function CryptoPage() {
                 <div>
                   <span>上次轮换</span>
                   <b>
-                    {crypto.rotated_at
-                      ? crypto.rotated_at.slice(0, 16).replace('T', ' ')
-                      : '—'}
+                    {formatDateTime(crypto.rotated_at)}
                   </b>
                 </div>
                 <div>
                   <span>下次轮换</span>
                   <b>
                     {crypto.next_rotate_at
-                      ? crypto.next_rotate_at.slice(0, 16).replace('T', ' ')
+                      ? formatDateTime(crypto.next_rotate_at)
                       : '不会自动轮换'}
                   </b>
                 </div>

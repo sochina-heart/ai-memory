@@ -37,6 +37,7 @@ import {
   type RewriteEvalView,
 } from '../api.ts'
 import { Banner, FlashBanner } from '../components/Banner.tsx'
+import { formatDateTime } from '../format.ts'
 import { CopyButton } from '../components/CopyButton.tsx'
 import { Pager, useLocalPagination } from '../components/Pager.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
@@ -449,7 +450,7 @@ function AnswerPanel() {
         ]}
       />
       <DiagMeta>
-        {textOf(view.meta.ran_at) ? `上次运行 ${textOf(view.meta.ran_at)} · ` : ''}
+        {textOf(view.meta.ran_at) ? `上次运行 ${formatDateTime(textOf(view.meta.ran_at))} · ` : ''}
         模型 {textOf(summary.model) || textOf(view.meta.model) || '—'} · 取前{' '}
         {countOf(view.top_k)} 条 · 报告落在 data/ 目录，不改变召回标尺。
       </DiagMeta>
@@ -641,7 +642,7 @@ function DiagnosisPanel() {
         ]}
       />
       <DiagMeta>
-        {textOf(view.meta.ran_at) ? `上次运行 ${textOf(view.meta.ran_at)} · ` : ''}
+        {textOf(view.meta.ran_at) ? `上次运行 ${formatDateTime(textOf(view.meta.ran_at))} · ` : ''}
         共 {items.length} 项 · 运行答案评测后会刷新这里，不会修改记忆。
       </DiagMeta>
       <Card
@@ -816,7 +817,7 @@ function GapPanel() {
         ]}
       />
       <DiagMeta>
-        {textOf(view.meta.ran_at) ? `上次运行 ${textOf(view.meta.ran_at)} · ` : ''}
+        {textOf(view.meta.ran_at) ? `上次运行 ${formatDateTime(textOf(view.meta.ran_at))} · ` : ''}
         回看 {view.days} 天 · 最多 {view.limit} 条 · 查询已过凭证脱敏，结果只读。
       </DiagMeta>
       <Card
@@ -976,8 +977,8 @@ function GapPanel() {
               label: '状态',
               value: draftDetail.status === 'revoked' ? '已撤回' : '待审核',
             },
-            { label: '创建时间', value: draftDetail.created_at },
-            { label: '撤回时间', value: draftDetail.revoked_at || '—' },
+            { label: '创建时间', value: formatDateTime(draftDetail.created_at) },
+            { label: '撤回时间', value: formatDateTime(draftDetail.revoked_at) },
           ]}
         />
       ) : null}
@@ -1102,7 +1103,8 @@ function ConflictPanel() {
             <select value={report} onChange={(event) => setReport(event.target.value)}>
               {view.reports.map((item) => (
                 <option key={item.name} value={item.latest ? '' : item.name}>
-                  {item.latest ? '最新' : item.name} · {item.ran_at || '—'} · {item.suggestions} 条
+                  {item.latest ? '最新' : '历史'} · {formatDateTime(item.ran_at)} ·{' '}
+                  {item.suggestions} 条
                 </option>
               ))}
             </select>
@@ -1136,7 +1138,7 @@ function ConflictPanel() {
         ]}
       />
       <DiagMeta>
-        {textOf(meta.ran_at) ? `上次运行 ${textOf(meta.ran_at)} · ` : ''}
+        {textOf(meta.ran_at) ? `上次运行 ${formatDateTime(textOf(meta.ran_at))} · ` : ''}
         最多 {view.limit} 对 · 只出建议；确认「取代/过时」才会标失效侧，核心槽和受保护记忆不会被自动失效。
       </DiagMeta>
       <Card
@@ -1295,7 +1297,7 @@ function ConflictPanel() {
             { label: '建议', text: detail.suggested },
             { label: '理由', text: detail.reason },
             ...(detail.decision?.decided_at
-              ? [{ label: '处理时间', text: detail.decision.decided_at }]
+              ? [{ label: '处理时间', text: formatDateTime(detail.decision.decided_at) }]
               : []),
           ]}
         />
@@ -1491,7 +1493,7 @@ function InjectionPanel() {
                         </td>
                         <td>{record.score.toFixed(3)}</td>
                         <td>{record.hits}</td>
-                        <td className="diag-cell-nowrap">{record.last_seen_at}</td>
+                        <td className="diag-cell-nowrap">{formatDateTime(record.last_seen_at)}</td>
                         <td>
                           <div className="row-actions">
                             <Button size="sm" onClick={() => setDetail(record)}>
@@ -1533,8 +1535,8 @@ function InjectionPanel() {
             { label: '分数', value: detail.score.toFixed(4) },
             { label: '模型', value: detail.model || '—' },
             { label: '命中次数', value: detail.hits },
-            { label: '首次出现', value: detail.first_seen_at },
-            { label: '最近出现', value: detail.last_seen_at },
+            { label: '首次出现', value: formatDateTime(detail.first_seen_at) },
+            { label: '最近出现', value: formatDateTime(detail.last_seen_at) },
           ]}
         />
       ) : null}
@@ -1725,7 +1727,7 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
         ) : (
           <>
             <DiagMeta>
-              运行时间 {textOf(meta.ran_at) || '—'} · 文件 <code>{view.directory}/latest.json</code>
+              运行时间 {formatDateTime(textOf(meta.ran_at)) || '—'} · 文件 <code>{view.directory}/latest.json</code>
             </DiagMeta>
             {kind === 'rerank' ? (
               <DiagStats
@@ -1903,13 +1905,11 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
           <div className="diag-table">
             <table className="diag-table-inner">
               <colgroup>
-                <col style={{ width: '200px' }} />
-                <col style={{ width: '168px' }} />
+                <col style={{ width: '180px' }} />
                 <col />
               </colgroup>
               <thead>
                 <tr>
-                  <th>文件</th>
                   <th>运行时间</th>
                   <th>摘要</th>
                 </tr>
@@ -1919,10 +1919,7 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
                   .slice(historyPage.start, historyPage.start + historyPage.pageSize)
                   .map((item) => (
                     <tr key={item.file}>
-                      <td>
-                        <Ellipsis text={item.file} code />
-                      </td>
-                      <td>{textOf(item.meta.ran_at) || '—'}</td>
+                      <td>{formatDateTime(textOf(item.meta.ran_at))}</td>
                       <td>
                         {kind === 'rerank'
                           ? `recall@5 ${pctOf(item.summary.rerank_recall_at_5)} · top1 ${pctOf(item.summary.rerank_top1)}`
@@ -2087,7 +2084,7 @@ function RewriteEvalPanel() {
         ]}
       />
       <DiagMeta>
-        运行时间 {textOf(view.meta.ran_at) || '—'} · 报告 {view.directory}/latest.json · 离线评测强制关闭产品改写，避免双重改写。
+        运行时间 {formatDateTime(textOf(view.meta.ran_at)) || '—'} · 报告 {view.directory}/latest.json · 离线评测强制关闭产品改写，避免双重改写。
       </DiagMeta>
       <Card
         title="消融结果"
@@ -2219,12 +2216,10 @@ function RewriteEvalPanel() {
           <div className="diag-table">
             <table className="diag-table-inner">
               <colgroup>
-                <col style={{ width: '220px' }} />
                 <col />
               </colgroup>
               <thead>
                 <tr>
-                  <th>文件</th>
                   <th>运行时间</th>
                 </tr>
               </thead>
@@ -2233,10 +2228,7 @@ function RewriteEvalPanel() {
                   .slice(reportPage.start, reportPage.start + reportPage.pageSize)
                   .map((item) => (
                     <tr key={item.file}>
-                      <td>
-                        <Ellipsis text={item.file} code />
-                      </td>
-                      <td>{textOf(item.meta.ran_at) || '—'}</td>
+                      <td>{formatDateTime(textOf(item.meta.ran_at))}</td>
                     </tr>
                   ))}
               </tbody>
@@ -2346,7 +2338,7 @@ function BriefCompressPanel() {
         ]}
       />
       <DiagMeta>
-        运行时间 {textOf(view.meta.ran_at) || '—'} · 模型 {textOf(view.meta.llm_model) || '—'} · 字数{' '}
+        运行时间 {formatDateTime(textOf(view.meta.ran_at)) || '—'} · 模型 {textOf(view.meta.llm_model) || '—'} · 字数{' '}
         {countOf(summary.total_before_chars)} → {countOf(summary.total_after_chars)} · 耗时{' '}
         {countOf(summary.elapsed_ms)}ms · 回退 {summary.fallback === true ? '是' : '否'} · 报告在{' '}
         <code>{view.directory}/latest.json</code>

@@ -668,7 +668,7 @@ function KindSection({
                   {text}
                 </span>
               ) : (
-                text
+                <span title={text || undefined}>{text}</span>
               )
             }),
             ...(showDefault

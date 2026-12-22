@@ -26,6 +26,7 @@ export function ConfigTable({
   filtered = false,
   pageSize = PAGE_SIZE_DEFAULT,
   resetKey = '',
+  tableClassName = '',
 }: {
   columns: ConfigColumn[]
   rows: ConfigRow[]
@@ -37,6 +38,8 @@ export function ConfigTable({
   pageSize?: number
   /** 搜索/筛选变化时传入新的 key，表格会自动回到第一页。 */
   resetKey?: string
+  /** 页面级表格样式钩子，例如模型表需要单独分配列宽。 */
+  tableClassName?: string
 }) {
   const { start, pageSize: size, pager } = useLocalPagination({
     total: rows.length,
@@ -52,7 +55,7 @@ export function ConfigTable({
   return (
     <>
       <div className="table-wrap-new">
-        <table className="models-table config-rows-table">
+        <table className={['models-table', 'config-rows-table', tableClassName].filter(Boolean).join(' ')}>
           <thead>
             <tr>
               {columns.map((column) => (
@@ -117,7 +120,7 @@ export function DefaultCell({
   if (selected) return <DefaultBadge />
   if (!onSetDefault) return null
   return (
-    <Button variant="warning" size="sm" disabled={locked} onClick={onSetDefault}>
+    <Button variant="default" size="sm" disabled={locked} onClick={onSetDefault}>
       设为默认
     </Button>
   )
