@@ -99,14 +99,16 @@ memory_brief（开场）
 
 浏览器通过同源 `/activity`、`/dashboard` 读写，不直接调 `/mcp`。React 19 + TypeScript + Vite，构建产物由后端在 `8765` 同端口托管，入口 `/`；没有 `web/dist` 时 MCP 和 API 照常，只是没有页面。
 
-侧边栏四组共 10 个入口：
+导航分四组共 10 个入口，支持三种布局：**左侧**（分组侧栏）、**顶部**（模块栏，悬停或点击模块展开页面下拉）、**左侧 + 顶部**（顶部模块 + 左侧当前分组的页面）。左下角或顶栏右侧的布局按钮可切换，选择保存在 `localStorage`；窄屏统一收成抽屉。
 
 - **运行监控**：全局概览、请求记录（按日期 / 工具 / 结果筛选，分页看失败原因）。
-- **记忆与检索**：记忆管理（列表 / 核心记忆三槽 / 记忆健康）、审核（待审队列 / 可合并（含 AI 预审）/ 已归档 / 技能草稿）、检索与图谱（智能检索 / 知识图谱 / 演化时间线）、智能诊断（答案评测 / 缺口聚类 / 冲突建议 / 注入标记 / 重排评测 / 注入评测 / 改写评测 / 简报压缩）。
+- **记忆与检索**：记忆管理（列表 / 核心记忆三槽 / 记忆健康）、审核（待审队列 / 可合并（含 AI 预审）/ 已归档 / 技能草稿）、检索与图谱（智能检索 / 知识图谱 / 演化时间线）、智能诊断（答案评测 / 诊断明细 / 缺口聚类 / 冲突建议 / 注入标记 / 重排评测 / 注入评测 / 改写评测 / 简报压缩）。
 - **历史与维护**：数据维护（备份与恢复 / 项目维护的迁移和清空 / 保留策略）。
 - **服务配置**：模型与存储（模型、向量、Graphiti、对象存储、缓存、队列）、文档解析（配置 / 记录）、系统设置（加密、字典、定时任务、应用配置）。
 
-右上角「登录」填 `AI_MEMORY_ACCESS_TOKEN`，令牌只存 `sessionStorage`，不进 URL、不写 `.env`。私密记忆默认不列出，删除、迁移等写操作要二次确认。请求记录只从开启活动日志后的新调用开始，不补旧日志。
+「登录」在左侧栏底部（顶部布局时在顶栏右侧），填入 `AI_MEMORY_ACCESS_TOKEN`；令牌只存 `sessionStorage`，不进 URL、不写 `.env`。私密记忆默认不列出，删除、迁移等写操作要二次确认。请求记录只从开启活动日志后的新调用开始，不补旧日志。
+
+列表默认单行展示，超长内容省略，行右侧「查看」打开完整详情；时间统一为 `YYYY-MM-DD HH:mm`。页面使用深色导航壳 + 浅色工作区，表格、按钮和筛选控件的尺寸与状态在全站统一。
 
 开发（先让服务监听本机 `8765`；Vite 把 `/activity`、`/dashboard` 代理到 `VITE_API_PROXY`，默认 `http://127.0.0.1:8765`）：
 
@@ -116,11 +118,11 @@ cp .env.example .env
 npm ci && npm run dev      # 另有 lint / build / preview
 ```
 
-服务端默认放行 `http://localhost:5173` 和 `http://127.0.0.1:5173`。生产构建 `cd web && npm run build` 产出 `web/dist`（`VITE_API_BASE` 留空走同源），容器构建会自动执行；独立域名直连时把 `VITE_API_BASE` 设为服务源重新构建，并把页面来源加入 `AI_MEMORY_ACTIVITY_ORIGINS`，HTTPS 证书需被浏览器信任。
+服务端默认放行 `http://localhost:5173` 和 `http://127.0.0.1:5173`。生产构建 `cd web && npm run build` 产出 `web/dist`（`VITE_API_BASE` 留空走同源），容器构建会自动执行；独立域名直连时把 `VITE_API_BASE` 设为服务源重新构建，并把页面来源加入 `AI_MEMORY_ACTIVITY_ORIGINS`，HTTPS 证书需被浏览器信任。临时让本地页面连远程后端时，把 `VITE_API_PROXY` 指到远程的 HTTPS 源（如 `VITE_API_PROXY=https://host:8443 npm run dev`）。
 
 ## 部署
 
-systemd 单元、TLS、证书、缓存与队列后端、备份、迁移和排障见 [docs/operations/operations.md](docs/operations/operations.md)。版本发布用 `scripts/release.py`，只在 `master` 上打 tag。
+systemd 单元、TLS、证书、缓存与队列后端、备份、迁移和排障见 [docs/operations/operations.md](docs/operations/operations.md)。版本发布用 `scripts/release.py`，只在 `master` 上打 tag；前端单独发布用 `scripts/deploy-frontend.sh`，目标主机、端口和页面目录可用 `DEPLOY_HOST`、`DEPLOY_PORT`、`WEB_ROOT` 覆盖。
 
 生产默认用 Garnet 做嵌入缓存、NATS 做异步整理队列、Graphiti 单独跑图库；缺这些服务时缓存和队列退回进程内存，图能力关闭，Qdrant 读写照常。部署前备份 `app/`、`data/` 和配置；只同步代码与配置，不要上传 `docs/`、`tests/` 或虚拟环境。目标机器要用它自己的 Python 3.14 再编一次 `ai_memory_retrieval`、`ai_memory_document` 和 `ai_memory_gm`。扩展在虚拟环境里，不会跟着 `app/` 过去。只拷 `app/` 时，目标环境还要已安装 `defusedxml`（`uv sync --frozen` 会装），备份用它解析远端 XML。Qdrant 主机名校验默认开启；设 `AI_MEMORY_QDRANT_TLS_VERIFY_HOSTNAME=false` 后，同 CA 签发的其他名字也会被接受，启动日志会打 warning。
 

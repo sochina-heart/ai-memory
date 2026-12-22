@@ -154,23 +154,32 @@ through `/mcp`. It is React 19 + TypeScript + Vite, and the built assets are ser
 on the same port `8765` at `/`. Without `web/dist`, MCP and the APIs still work — only the pages
 are missing.
 
-The sidebar has ten entries in four groups:
+Navigation has ten entries in four groups and three layouts: **left** (grouped sidebar), **top**
+(module bar; hover or click a module to open its pages in a vertical menu), and **left + top**
+(top modules plus the current group's pages in the sidebar). Switch layouts from the control in the
+sidebar footer or the top bar; the choice is stored in `localStorage`. Narrow screens always use a
+drawer.
 
 - **Operations**: overview, request records (filter by date / tool / result, paginated failure details).
 - **Memory and retrieval**: memory management (list / three core slots / memory health), review
   (pending queue / merge candidates with AI pre-review / archived / skill drafts), retrieval and
   graph (smart search / knowledge graph / evolution timeline), smart diagnostics (answer eval /
-  gap clustering / conflict review / injection marks / rerank eval / injection eval / rewrite
-  eval / brief compression).
+  diagnosis detail / gap clustering / conflict review / injection marks / rerank eval / injection
+  eval / rewrite eval / brief compression).
 - **History and maintenance**: data maintenance (backup and restore / project migration and purge / retention).
 - **Service configuration**: models and storage (models, vectors, Graphiti, object storage, cache,
   queues), document parsing (config / records), system settings (encryption, dictionaries,
   scheduled tasks, app config).
 
-Use the **Sign in** button in the top-right with `AI_MEMORY_ACCESS_TOKEN`. The token is stored only
-in `sessionStorage`, never in a URL or in `.env`. Private memories are not listed by default, and
-write operations such as delete and migrate require confirmation. Request records only start from
-new calls made after activity logging is enabled; old logs are not backfilled.
+Use the **Sign in** button at the bottom of the sidebar (top-right in the top layout) with
+`AI_MEMORY_ACCESS_TOKEN`. The token is stored only in `sessionStorage`, never in a URL or in `.env`.
+Private memories are not listed by default, and write operations such as delete and migrate require
+confirmation. Request records only start from new calls made after activity logging is enabled; old
+logs are not backfilled.
+
+List rows are single-line with an ellipsis and a **View** action that opens the full record;
+timestamps use `YYYY-MM-DD HH:mm`. Navigation uses a dark chrome over a light workspace, with
+consistent control heights and states across pages.
 
 For development (first run the service on local port `8765`; Vite proxies `/activity` and
 `/dashboard` to `VITE_API_PROXY`, default `http://127.0.0.1:8765`):
@@ -186,12 +195,16 @@ build with `cd web && npm run build` writes `web/dist` (leave `VITE_API_BASE` em
 container builds do this automatically. For a standalone domain connecting directly, set
 `VITE_API_BASE` to the service origin and rebuild, add the page origin to
 `AI_MEMORY_ACTIVITY_ORIGINS`, and make sure the HTTPS certificate is trusted by the browser.
+To point the local dev page at a remote backend, set `VITE_API_PROXY` to its HTTPS origin
+(e.g. `VITE_API_PROXY=https://host:8443 npm run dev`).
 
 ## Deployment
 
 The systemd unit, TLS, certificates, cache and queue backends, backups, migration and
 troubleshooting are in [docs/operations/operations.md](docs/operations/operations.md).
-Releases use `scripts/release.py` and are tagged from `master` only.
+Releases use `scripts/release.py` and are tagged from `master` only. Publish the frontend
+separately with `scripts/deploy-frontend.sh`; `DEPLOY_HOST`, `DEPLOY_PORT` and `WEB_ROOT`
+override its defaults.
 
 In production Garnet is the default embedding cache, NATS the async consolidation queue, and
 Graphiti a separate graph store. When these are absent, the cache and queue fall back to
