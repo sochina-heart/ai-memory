@@ -7,6 +7,7 @@
 # 环境变量（均有默认值，可覆盖）：
 #   DEPLOY_HOST DEPLOY_PORT DEPLOY_USER SSH_KEY
 #   WEB_ROOT WEB_URL    8443 的目录与访问地址
+#   SSH_CONFIG          可选，传给 ssh/scp 的 -F（如 /dev/null 绕过异常的系统 ssh_config）
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -28,6 +29,10 @@ SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
 
 SSH_OPTS=(-p "$DEPLOY_PORT" -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new)
 SCP_OPTS=(-P "$DEPLOY_PORT" -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new)
+if [ -n "${SSH_CONFIG:-}" ]; then
+    SSH_OPTS+=(-F "$SSH_CONFIG")
+    SCP_OPTS+=(-F "$SSH_CONFIG")
+fi
 TARGET="${DEPLOY_USER}@${DEPLOY_HOST}"
 
 SKIP_BUILD=0

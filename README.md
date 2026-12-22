@@ -108,7 +108,7 @@ memory_brief（开场）
 
 「登录」在左侧栏底部（顶部布局时在顶栏右侧），填入 `AI_MEMORY_ACCESS_TOKEN`；令牌只存 `sessionStorage`，不进 URL、不写 `.env`。私密记忆默认不列出，删除、迁移等写操作要二次确认。请求记录只从开启活动日志后的新调用开始，不补旧日志。
 
-列表默认单行展示，超长内容省略，行右侧「查看」打开完整详情；时间统一为 `YYYY-MM-DD HH:mm`。页面使用深色导航壳 + 浅色工作区，表格、按钮和筛选控件的尺寸与状态在全站统一。
+列表默认单行展示，超长内容省略，行右侧「查看」打开完整详情；时间统一为 `YYYY-MM-DD HH:mm`。导航支持主题切换：深空极光（默认）、苹果清透、海洋蓝调、翡翠轻商务、护眼豆沙绿、GitHub 浅色、暗夜霓虹共 7 套，导航壳 / 工作区 / 光晕统一走 CSS 变量，选择写入 `localStorage` 的 `ai-memory.theme`；入口在导航栏的主题选择器（顶栏布局在顶栏右侧，侧栏布局在侧栏底部）。表格、按钮和筛选控件的尺寸与状态在全站统一。
 
 开发（先让服务监听本机 `8765`；Vite 把 `/activity`、`/dashboard` 代理到 `VITE_API_PROXY`，默认 `http://127.0.0.1:8765`）：
 
@@ -122,7 +122,7 @@ npm ci && npm run dev      # 另有 lint / build / preview
 
 ## 部署
 
-systemd 单元、TLS、证书、缓存与队列后端、备份、迁移和排障见 [docs/operations/operations.md](docs/operations/operations.md)。版本发布用 `scripts/release.py`，只在 `master` 上打 tag；前端单独发布用 `scripts/deploy-frontend.sh`，目标主机、端口和页面目录可用 `DEPLOY_HOST`、`DEPLOY_PORT`、`WEB_ROOT` 覆盖。
+systemd 单元、TLS、证书、缓存与队列后端、备份、迁移和排障见 [docs/operations/operations.md](docs/operations/operations.md)。版本发布用 `scripts/release.py`，只在 `master` 上打 tag；前端单独发布用 `scripts/deploy-frontend.sh`，目标主机、端口和页面目录可用 `DEPLOY_HOST`、`DEPLOY_PORT`、`WEB_ROOT` 覆盖，本机系统 ssh_config 异常时可用 `SSH_CONFIG=/dev/null` 绕过。
 
 生产默认用 Garnet 做嵌入缓存、NATS 做异步整理队列、Graphiti 单独跑图库；缺这些服务时缓存和队列退回进程内存，图能力关闭，Qdrant 读写照常。部署前备份 `app/`、`data/` 和配置；只同步代码与配置，不要上传 `docs/`、`tests/` 或虚拟环境。目标机器要用它自己的 Python 3.14 再编一次 `ai_memory_retrieval`、`ai_memory_document` 和 `ai_memory_gm`。扩展在虚拟环境里，不会跟着 `app/` 过去。只拷 `app/` 时，目标环境还要已安装 `defusedxml`（`uv sync --frozen` 会装），备份用它解析远端 XML。Qdrant 主机名校验默认开启；设 `AI_MEMORY_QDRANT_TLS_VERIFY_HOSTNAME=false` 后，同 CA 签发的其他名字也会被接受，启动日志会打 warning。
 

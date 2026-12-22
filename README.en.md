@@ -178,8 +178,11 @@ confirmation. Request records only start from new calls made after activity logg
 logs are not backfilled.
 
 List rows are single-line with an ellipsis and a **View** action that opens the full record;
-timestamps use `YYYY-MM-DD HH:mm`. Navigation uses a dark chrome over a light workspace, with
-consistent control heights and states across pages.
+timestamps use `YYYY-MM-DD HH:mm`. Navigation offers 7 themes (Aurora / default, Apple, Ocean,
+Emerald, Eyecare, GitHub Light, Neon) via a picker in the nav bar (top-right in top layout, bottom
+of the sidebar in sidebar layout); the chrome, workspace and glow all use CSS variables and the
+choice is persisted in `localStorage` as `ai-memory.theme`. Control heights and states are
+consistent across pages.
 
 For development (first run the service on local port `8765`; Vite proxies `/activity` and
 `/dashboard` to `VITE_API_PROXY`, default `http://127.0.0.1:8765`):
@@ -204,7 +207,7 @@ The systemd unit, TLS, certificates, cache and queue backends, backups, migratio
 troubleshooting are in [docs/operations/operations.md](docs/operations/operations.md).
 Releases use `scripts/release.py` and are tagged from `master` only. Publish the frontend
 separately with `scripts/deploy-frontend.sh`; `DEPLOY_HOST`, `DEPLOY_PORT` and `WEB_ROOT`
-override its defaults.
+override its defaults, and `SSH_CONFIG=/dev/null` bypasses a broken system ssh_config.
 
 In production Garnet is the default embedding cache, NATS the async consolidation queue, and
 Graphiti a separate graph store. When these are absent, the cache and queue fall back to

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BrandMark } from './components/BrandMark.tsx'
 import { LoginControl } from './components/LoginControl.tsx'
 import { ActivityPage } from './pages/ActivityPage.tsx'
@@ -17,10 +17,22 @@ import { DictionaryProvider } from './dictionaries.tsx'
 
 type RouteEntry = (typeof ROUTES)[number]
 type NavLayout = 'left' | 'top' | 'both'
+type ThemeKey = 'aurora' | 'apple' | 'ocean' | 'emerald' | 'eyecare' | 'github' | 'neon'
+
+const THEMES: { key: ThemeKey; label: string; colors: [string, string, string] }[] = [
+  { key: 'aurora', label: '深空极光', colors: ['#0a0d1c', '#6a5cff', '#22d3ee'] },
+  { key: 'apple', label: '苹果清透', colors: ['#f5f5f7', '#0071e3', '#1d1d1f'] },
+  { key: 'ocean', label: '海洋蓝调', colors: ['#071a2b', '#0284c7', '#22d3ee'] },
+  { key: 'emerald', label: '翡翠轻商务', colors: ['#f3faf6', '#0f9d6a', '#10b981'] },
+  { key: 'eyecare', label: '护眼豆沙绿', colors: ['#dcebd6', '#3f7d4e', '#eef6ea'] },
+  { key: 'github', label: 'GitHub 浅色', colors: ['#f6f8fa', '#0969da', '#1f2328'] },
+  { key: 'neon', label: '暗夜霓虹', colors: ['#0b0e1a', '#22d3ee', '#a78bfa'] },
+]
 
 const NAV_LAYOUT_KEY = 'ai-memory.nav-layout'
 const NAV_GROUPS_KEY = 'ai-memory.nav-groups'
 const NAV_HIDDEN_KEY = 'ai-memory.nav-hidden'
+const NAV_THEME_KEY = 'ai-memory.theme'
 
 const NAV_GROUPS = Array.from(new Set(ROUTES.map((item) => item.group))).map((name) => ({
   name,
@@ -100,6 +112,23 @@ function readNavHidden(): boolean {
 function writeNavHidden(value: boolean) {
   try {
     localStorage.setItem(NAV_HIDDEN_KEY, value ? '1' : '0')
+  } catch {
+    // 隐私模式下只保留当前会话的状态。
+  }
+}
+
+function readTheme(): ThemeKey {
+  try {
+    const value = localStorage.getItem(NAV_THEME_KEY)
+    return THEMES.some((item) => item.key === value) ? (value as ThemeKey) : 'aurora'
+  } catch {
+    return 'aurora'
+  }
+}
+
+function writeTheme(value: ThemeKey) {
+  try {
+    localStorage.setItem(NAV_THEME_KEY, value)
   } catch {
     // 隐私模式下只保留当前会话的状态。
   }
@@ -520,11 +549,86 @@ function SearchMenu({
   )
 }
 
+function ThemePicker({
+  value,
+  onChange,
+  placement = 'up',
+}: {
+  value: ThemeKey
+  onChange: (next: ThemeKey) => void
+  placement?: 'up' | 'down'
+}) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const current = THEMES.find((item) => item.key === value) ?? THEMES[0]
+
+  useEffect(() => {
+    if (!open) return
+    function onDown(event: MouseEvent) {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false)
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  return (
+    <div className="theme-picker" ref={wrapRef}>
+      <button
+        type="button"
+        className="theme-trigger"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="切换主题"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="theme-dots" aria-hidden="true">
+          {current.colors.map((color) => (
+            <i key={color} style={{ background: color }} />
+          ))}
+        </span>
+        <span className="theme-label">{current.label}</span>
+      </button>
+      {open ? (
+        <div className={`theme-menu theme-menu--${placement}`} role="menu" aria-label="主题">
+          {THEMES.map((theme) => (
+            <button
+              key={theme.key}
+              type="button"
+              role="menuitemradio"
+              aria-checked={theme.key === value}
+              className="theme-option"
+              onClick={() => {
+                onChange(theme.key)
+                setOpen(false)
+              }}
+            >
+              <span className="theme-dots" aria-hidden="true">
+                {theme.colors.map((color) => (
+                  <i key={color} style={{ background: color }} />
+                ))}
+              </span>
+              {theme.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function Shell() {
   const { route, params } = useRoute()
   const { token } = useSession()
   const narrow = useNarrow()
   const [layout, setLayout] = useState<NavLayout>(readLayout)
+  const [theme, setTheme] = useState<ThemeKey>(readTheme)
   const [sideHidden, setSideHidden] = useState(readNavHidden)
   const [open, setOpen] = useState(false)
   const [openGroups, setOpenGroups] = useState(readOpenGroups)
@@ -544,6 +648,15 @@ function Shell() {
     const label = ROUTES.find((item) => item.id === route)?.label ?? 'ai-memory'
     document.title = `${label} · ai-memory`
   }, [route])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+  }, [theme])
+
+  function changeTheme(next: ThemeKey) {
+    setTheme(next)
+    writeTheme(next)
+  }
 
   const current = ROUTES.find((item) => item.id === route)
   const activeGroup = routeGroup(route)
@@ -663,6 +776,7 @@ function Shell() {
                   </div>
                   <LoginControl />
                   <LayoutSwitch value={layout} onChange={changeLayout} />
+                  <ThemePicker value={theme} onChange={changeTheme} placement="down" />
                 </>
               ) : null}
             </div>
@@ -749,6 +863,7 @@ function Shell() {
             <LoginControl />
             <p>{token ? '令牌只在这次浏览器会话里。' : '还没有填写令牌。'}</p>
             <LayoutSwitch value={layout} onChange={changeLayout} />
+            <ThemePicker value={theme} onChange={changeTheme} placement="up" />
           </div>
         </nav>
       ) : null}
