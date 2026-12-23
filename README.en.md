@@ -48,8 +48,8 @@ multi-tenant SaaS.
   and the results are available from `/dashboard/eval-recall`. Questions are reverse-generated
   from stored memories and never enter the repo.
 - **Evaluation and background observability**: the smart diagnostics page offers answer eval,
-  gap clustering, conflict suggestions, injection marks, rerank eval, injection eval, rewrite
-  eval and brief compression. Recall, answer, rewrite and brief-compression runs are compared
+  gap clustering, conflict suggestions, tag suggestions, injection marks, rerank eval, injection
+  eval, rewrite eval and brief compression. Recall, answer, rewrite and brief-compression runs are compared
   against the previous report or a saved baseline; regressions are written to the health report
   and sent through the existing alert webhook. Background LLM calls record outcome, latency,
   reported tokens and fallbacks per task.
@@ -128,8 +128,9 @@ python cli/ai-memory.py brief
 python cli/ai-memory.py add "Project decided to use git remote for scope" --project github.com/org/repo
 ```
 
-Without a CA file the CLI requires the leaf-certificate `pin_sha256` (or `AI_MEMORY_PIN`).
-An empty pin refuses the connection.
+With a CA file the CLI uses strict chain verification (including SAN hostname checks) and can
+also check `pin_sha256` as a second layer. Without a CA file the CLI requires the leaf-certificate
+`pin_sha256` (or `AI_MEMORY_PIN`); an empty pin refuses the connection.
 
 Clients that mount MCP directly should point at `/mcp` with `Authorization: Bearer <token>`;
 restart the client completely after any tool-signature change.
@@ -164,12 +165,12 @@ drawer.
 - **Memory and retrieval**: memory management (list / three core slots / memory health), review
   (pending queue / merge candidates with AI pre-review / archived / skill drafts), retrieval and
   graph (smart search / knowledge graph / evolution timeline), smart diagnostics (answer eval /
-  diagnosis detail / gap clustering / conflict review / injection marks / rerank eval / injection
-  eval / rewrite eval / brief compression).
+  diagnosis detail / gap clustering / conflict review / tag suggestions / injection marks / rerank
+  eval / injection eval / rewrite eval / brief compression).
 - **History and maintenance**: data maintenance (backup and restore / project migration and purge / retention).
 - **Service configuration**: models and storage (models, vectors, Graphiti, object storage, cache,
   queues), document parsing (config / records), system settings (encryption, dictionaries,
-  scheduled tasks, app config).
+  scheduled tasks, app config, config prefix map).
 
 Use the **Sign in** button at the bottom of the sidebar (top-right in the top layout) with
 `AI_MEMORY_ACCESS_TOKEN`. The token is stored only in `sessionStorage`, never in a URL or in `.env`.

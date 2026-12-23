@@ -11,7 +11,7 @@
 
 这张表不是上面 O1 协议的 LongMemEval 行，两者不能互相比。题面由现网记忆反向生成，所以数字偏高，只当回归标尺：改检索前后各跑一次，看有没有掉。脚本 `scripts/eval-recall.py`，题面固定落盘，换题即新实验。
 
-原始题面与逐题报告 `docs/testing/eval-recall-*.json` 由生产记忆生成，含内部项目和数据，只留本地、不进公开仓库；本表只保留汇总数字。
+原始题面与逐题报告由 `scripts/eval-recall.py` 落在本机 `data/`（默认 `data/eval-questions.json` 与 `data/eval-recall-report.json`），含内部项目和数据，只留本地、不进公开仓库；本表只保留汇总数字。
 
 查询改写消融用 `scripts/eval-rewrite.py`（报告落 `data/rewrite/`，对照 baseline 与 `rewrite` / `hyde` / `multi`）；简报压缩质量评测用 `scripts/eval-brief-compress.py`（报告落 `data/brief-compress/`）。查询改写和简报压缩都保持默认关闭。
 

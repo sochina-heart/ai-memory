@@ -207,6 +207,21 @@ DEDUPE_AUTO_MERGE = _env_bool("AI_MEMORY_DEDUPE_AUTO_MERGE", False)
 # only writes suggestions and never merges or hides a memory.
 DEDUPE_REVIEW = _env_bool("AI_MEMORY_DEDUPE_REVIEW", False)
 DEDUPE_REVIEW_INTERVAL = 86400
+# Scheduled tag/category suggestions for untagged memories. Off by default; it
+# only writes advisory suggestions and never changes a memory by itself.
+TAG_SUGGEST = _env_bool("AI_MEMORY_TAG_SUGGEST", False)
+TAG_SUGGEST_INTERVAL = 86400
+TAG_SUGGEST_LIMIT = 30
+# Scheduled entity alias suggestions. Off by default; it only writes advisory
+# suggestions and never edits or merges a graph entity on its own.
+ENTITY_ALIGN = _env_bool("AI_MEMORY_ENTITY_ALIGN", False)
+ENTITY_ALIGN_INTERVAL = 86400
+ENTITY_ALIGN_LIMIT = 20
+# Scheduled scanning for personal information that should be marked private.
+# Off by default; it only queues a review row and never edits a memory.
+PII_SUGGEST = _env_bool("AI_MEMORY_PII_SUGGEST", False)
+PII_SUGGEST_INTERVAL = 86400
+PII_SUGGEST_LIMIT = 30
 # 1 keeps pure relevance. Lower values push near-copy hits down the search list.
 MMR_LAMBDA = _env_float("AI_MEMORY_MMR_LAMBDA", 0.7)
 BM25_CJK_UNIGRAM = _env_bool("AI_MEMORY_BM25_CJK_UNIGRAM", False)
@@ -355,6 +370,9 @@ def reload_operator_switches() -> None:
     global SMALL_LLM_DIR, SMALL_LLM_CHAT_FORMAT
     global DEDUPE_SCAN, DEDUPE_SCAN_INTERVAL, DEDUPE_AUTO_MERGE
     global DEDUPE_REVIEW, DEDUPE_REVIEW_INTERVAL
+    global TAG_SUGGEST, TAG_SUGGEST_INTERVAL, TAG_SUGGEST_LIMIT
+    global ENTITY_ALIGN, ENTITY_ALIGN_INTERVAL, ENTITY_ALIGN_LIMIT
+    global PII_REDACT, PII_SUGGEST, PII_SUGGEST_INTERVAL, PII_SUGGEST_LIMIT
     global LOG_LEVEL, WRITE_LOCK_TIMEOUT, WRITE_LOCK_WARN_S
     global HYBRID_RRF_K, HYBRID_W_DENSE, HYBRID_W_BM25, HYBRID_W_ENTITY
     global MMR_LAMBDA, DENSE_MIN_SCORE, ABSTAIN_COSINE_MIN, MAX_QUERY_CHARS
@@ -516,6 +534,18 @@ def reload_operator_switches() -> None:
     DEDUPE_REVIEW_INTERVAL = _bounded_switch(
         "AI_MEMORY_DEDUPE_REVIEW_INTERVAL", 86400, 3600, 31622400
     )
+    TAG_SUGGEST = _env_bool("AI_MEMORY_TAG_SUGGEST", False)
+    TAG_SUGGEST_INTERVAL = _bounded_switch("AI_MEMORY_TAG_SUGGEST_INTERVAL", 86400, 3600, 31622400)
+    TAG_SUGGEST_LIMIT = _bounded_switch("AI_MEMORY_TAG_SUGGEST_LIMIT", 30, 1, 200)
+    ENTITY_ALIGN = _env_bool("AI_MEMORY_ENTITY_ALIGN", False)
+    ENTITY_ALIGN_INTERVAL = _bounded_switch(
+        "AI_MEMORY_ENTITY_ALIGN_INTERVAL", 86400, 3600, 31622400
+    )
+    ENTITY_ALIGN_LIMIT = _bounded_switch("AI_MEMORY_ENTITY_ALIGN_LIMIT", 20, 1, 100)
+    PII_REDACT = _env_bool("AI_MEMORY_PII_REDACT", False)
+    PII_SUGGEST = _env_bool("AI_MEMORY_PII_SUGGEST", False)
+    PII_SUGGEST_INTERVAL = _bounded_switch("AI_MEMORY_PII_SUGGEST_INTERVAL", 86400, 3600, 31622400)
+    PII_SUGGEST_LIMIT = _bounded_switch("AI_MEMORY_PII_SUGGEST_LIMIT", 30, 1, 200)
     summary_raw = _env("AI_MEMORY_SUMMARY_AT", "")
     SUMMARY_AT = policy.parse_clock(summary_raw, (0, 0))
     if summary_raw.strip() and policy.parse_clock(summary_raw, (-1, -1)) == (-1, -1):
@@ -699,7 +729,7 @@ def load_secret_guard() -> None:
 
 def screen_secret(text: str, tool: str) -> policy.ScreenResult:
     """Run the configured policy and write the comparison log. Never log the text."""
-    result = policy.screen(text, SECRET_POLICY, GUARD)
+    result = policy.screen(text, SECRET_POLICY, GUARD, pii=bool(PII_REDACT))
     policy.log_screen(tool, result)
     return result
 
@@ -986,6 +1016,16 @@ DEDUPE_SCAN_INTERVAL = _bounded_switch("AI_MEMORY_DEDUPE_SCAN_INTERVAL", 86400, 
 DEDUPE_AUTO_MERGE = _env_bool("AI_MEMORY_DEDUPE_AUTO_MERGE", False)
 DEDUPE_REVIEW = _env_bool("AI_MEMORY_DEDUPE_REVIEW", False)
 DEDUPE_REVIEW_INTERVAL = _bounded_switch("AI_MEMORY_DEDUPE_REVIEW_INTERVAL", 86400, 3600, 31622400)
+TAG_SUGGEST = _env_bool("AI_MEMORY_TAG_SUGGEST", False)
+TAG_SUGGEST_INTERVAL = _bounded_switch("AI_MEMORY_TAG_SUGGEST_INTERVAL", 86400, 3600, 31622400)
+TAG_SUGGEST_LIMIT = _bounded_switch("AI_MEMORY_TAG_SUGGEST_LIMIT", 30, 1, 200)
+ENTITY_ALIGN = _env_bool("AI_MEMORY_ENTITY_ALIGN", False)
+ENTITY_ALIGN_INTERVAL = _bounded_switch("AI_MEMORY_ENTITY_ALIGN_INTERVAL", 86400, 3600, 31622400)
+ENTITY_ALIGN_LIMIT = _bounded_switch("AI_MEMORY_ENTITY_ALIGN_LIMIT", 20, 1, 100)
+PII_REDACT = _env_bool("AI_MEMORY_PII_REDACT", False)
+PII_SUGGEST = _env_bool("AI_MEMORY_PII_SUGGEST", False)
+PII_SUGGEST_INTERVAL = _bounded_switch("AI_MEMORY_PII_SUGGEST_INTERVAL", 86400, 3600, 31622400)
+PII_SUGGEST_LIMIT = _bounded_switch("AI_MEMORY_PII_SUGGEST_LIMIT", 30, 1, 200)
 VERSION_CHAIN_MAX = 32
 _COLD_SCROLL_OFFSET: Any = None
 # Backfill and evolve resume here so a quiet collection is not reread from the first id.

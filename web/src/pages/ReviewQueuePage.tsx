@@ -206,9 +206,11 @@ export function ReviewQueuePage() {
       else if (result.gone) setNotice('这条记忆已不在库里，已只把队列状态改成驳回。')
       else if (decision === 'accept')
         setNotice(
-          row?.enters_search === false
-            ? '已采纳，计入一次有用反馈。日终总结不进默认检索。'
-            : '已采纳。',
+          result.sensitivity === 'private'
+            ? '已采纳，已标记为 private 隐私记忆。'
+            : row?.enters_search === false
+              ? '已采纳，计入一次有用反馈。日终总结不进默认检索。'
+              : '已采纳。',
         )
       else setNotice('已驳回。记忆还在库里。')
       if (detailId === memoryId) setDetailId(null)

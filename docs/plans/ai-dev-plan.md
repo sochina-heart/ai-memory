@@ -1,6 +1,6 @@
 # AI 能力开发计划
 
-截至 2026-12-21。按可行性结论排期，一次只做一项。落地前确认默认开关、兼容性和评测方案。明确先不做的项在 [remaining.md](remaining.md)。未排期功能与后续方向在 [new-features.md](new-features.md)。
+截至 2026-12-23（2026-12-21 的排期结论之后新增第 6、7、8 项，均已开发并于 2026-12-23 21:51 部署到 NAS 正式环境，默认关闭）。按可行性结论排期，一次只做一项。落地前确认默认开关、兼容性和评测方案。明确先不做的项在 [remaining.md](remaining.md)。未排期功能与后续方向在 [new-features.md](new-features.md)。
 
 ## 前置
 
@@ -85,6 +85,36 @@
 - **默认**：默认关闭。开启后只标记，不拒绝、不改写、不把已有正常记忆移出检索。
 - **做法**：与 AstrLink Guard 分开，Guard 继续只做凭证脱敏。先准备注入样例集，量召回和误报。讨论注入本身的正常文档不得被默认拦截。
 - **验收**：样例集上的召回与误报有记录；开启标记后，正常检索结果和耗时目标不变；检测记录能按记忆 id 回看。
+
+## 已开发并部署（2026-12-23）
+
+### 6. 自动标签与类别纠正
+
+代码与用例已完成，2026-12-23 21:51 已部署到 NAS 正式环境（默认关闭）。后台任务扫描未打标签的可见记忆，调用当前对话模型给出 1 到 5 个标签建议和分类纠正，建议写入 `data/tag-suggest/`（`latest.json`、归档报告与累计未决列表 `suggestions.json`），决定记在 `decisions.json`；不写记忆正文、不改检索链路、不进写入同步路径。
+
+- **默认**：`AI_MEMORY_TAG_SUGGEST` 默认关闭，间隔 `AI_MEMORY_TAG_SUGGEST_INTERVAL`（默认 86400 秒，范围 3600–31622400），每轮上限 `AI_MEMORY_TAG_SUGGEST_LIMIT`（默认 30，范围 1–200）；可在「定时任务 → 标签与类别建议」修改。
+- **跳过**：私密、已失效、核心槽、日终摘要、文档块和已有标签的记忆；同一文本签名见过或已有决定的记忆不再重复调用模型，模型失败的不标记已见，下一轮重试。
+- **仪表盘**：「智能诊断 → 标签建议」读 `GET /dashboard/tag-suggest`（`?report=<归档文件名>` 看历史报告），「生成标签建议」走 `POST /dashboard/tag-suggest`（`action=run` 或 `save`）；采纳 / 忽略 / 撤回走 `POST /dashboard/tag-suggest/decide`。采纳在写锁内置 `tags` / `category` 并重挂图谱 category、失效 brief 缓存，键不存在时撤回会删掉该键而不是写回空值；采纳和撤回都写 `memory_audit`（`tag_suggest_accepted` / `tag_suggest_revoked` / `tag_suggest_dismissed`，tool 为 `tag_suggest`）。记忆正文变化、已失效或标签分类已被改动时拒绝采纳 / 撤回。
+- **用例**：`tests/test_tag_suggest.py`；`tests/test_schedules_api.py` 的任务清单同步新增 `tag_suggest`。
+
+### 7. 实体对齐建议
+
+代码与用例已完成，2026-12-23 21:51 已部署到 NAS 正式环境（默认关闭）。后台任务用固定只读 Cypher 读取 Graphiti 实体名与摘要，先用名称规则（包含、分词重叠、公共前缀、相似度 ≥0.75）筛出候选对，再调用当前对话模型判断是否同义 / 缩写 / 别名；建议累计写入 `data/entity-align/`（`suggestions.json`、`latest.json`、归档 `entity-align-*.json` 与 `decisions.json`），不自动合并实体、不改图，也不物理删除。
+
+- **默认**：`AI_MEMORY_ENTITY_ALIGN` 默认关闭，间隔 `AI_MEMORY_ENTITY_ALIGN_INTERVAL`（默认 86400 秒，范围 3600–31622400），每轮最多 `AI_MEMORY_ENTITY_ALIGN_LIMIT`（默认 20 对，范围 1–100）；可在「定时任务 → 实体对齐建议」修改。
+- **跳过**：已有别名的名字、已有决定的建议对、相同文本签名的已见对；模型返回 `ignore` 或无法确认时标记已见。模型失败或返回无法解析记入 `failures` 且不标记已见，下一轮重试；图库未配置或不可用时整轮失败并记执行日志。
+- **仪表盘**：图谱页「AI 对齐建议」读 `GET /dashboard/entity-align`（`?report=<归档文件名>` 看历史报告），「生成对齐建议」走 `POST /dashboard/entity-align`（`action=run` 或 `save`）；采纳 / 忽略 / 撤回走 `POST /dashboard/entity-align/decide`。采纳只调用 `entity_admin.save_alias` 写 `entity_alias`（别名已指向其他实体或已指向该规范名时拒绝），撤回恢复原别名（原来没有则删除该别名行）；采纳、忽略、撤回都写 `entity_audit`（`entity_admin.record_audit` / `list_audit`，`GET /dashboard/entities` 返回最近 30 条 `audits`），不调 `merge_entities`，图和检索结果不受影响。
+- **用例**：`tests/test_entity_align.py`；`tests/test_schedules_api.py` 的任务清单同步新增 `entity_align`。
+
+### 8. PII 脱敏与 `private` 建议
+
+代码与用例已完成，2026-12-23 21:51 已部署到 NAS 正式环境（默认关闭）。两条线互不自动改写已有正文：
+
+- **PII 脱敏**：`policy` 新增 `PII_RULES` / `pii_spans` / `contains_pii`（邮箱 `email`、手机号 `phone`、证件号 `id_card`），与凭证规则分开记 kind；运行时开关 `AI_MEMORY_PII_REDACT` 默认关闭，打开后 `policy.screen(..., pii=True)` 把 PII 并入同一趟脱敏，仍用 `[REDACTED:种类]` 与 `secret_ref` 指针约定，`reject` / `allow` / `regex` / `model` / `both` 语义不变。Guard 新增 `detect_pii`，本地模型带 `PII_MODEL_KINDS` 标签时一并识别；默认模型只出 `common_secret`，不因开关改变。配置在「运行时开关 → 记忆与检索 → PII 脱敏」，保存后热生效。
+- **隐私建议**：后台任务 `pii_suggest` 用正则扫描项目范围内未隐藏、非 private、非核心槽、非摘要/文档的可见记忆，命中后只往审核队列写一条 `tool=pii` 的待审行（`data/pii-suggest/` 留存报告，只记 memory id 与各类命中次数，不落正文和命中值）；默认关闭，`AI_MEMORY_PII_SUGGEST` / `AI_MEMORY_PII_SUGGEST_INTERVAL`（默认 86400 秒，范围 3600–31622400） / `AI_MEMORY_PII_SUGGEST_LIMIT`（默认 30，范围 1–200），可在「定时任务 → 隐私建议」修改，另有 `GET/POST /dashboard/pii-suggest`（`action=run|save`，`?report=` 看历史报告）。审核页来源筛选新增「隐私建议」：采纳由 `review_api._decide_pii` 在写锁内给该记忆写 `sensitivity=private`（缺少到期日时补默认 90 天）并记 `pii_private_accepted` 审计，没有项目范围或已失效的记忆被拒绝；驳回只改队列状态并记 `pii_private_rejected`；`tool=pii` 的行不进入审核门禁 `held_ids`，待审时不会把记忆移出检索。
+- **用例**：`tests/test_pii.py`；`tests/test_schedules_api.py` 的任务清单同步新增 `pii_suggest`。
+
+> 2026-12-23 的三项已排期项（第 6、7、8 项）至此全部开发并部署完成，当前没有待排期项。
 
 ## 后面再排
 

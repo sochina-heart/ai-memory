@@ -125,7 +125,7 @@ memory_add(
 
 `memory_add` 可带 provenance：`provenance_writer` / `provenance_method` / `provenance_confidence` / `provenance_ref`，并自动写入 `provenance_scope`（当前 global 或 project）。`provenance_writer` 分三档。内置低信誉是 `hook` 和 `untrusted`，写入带 `staging` 和 `staging_reason=low_trust`，brief 和默认检索看不见，直到更高信誉的来源原句再写一次，或 `memory_feedback(useful)`。命令、文档、核心槽、日终摘要不进这档。不传 writer 时按 `AI_MEMORY_TRUST_DEFAULT`（默认 `normal`），不因为没写来源就进 staging。置信度不足 0.6 的蒸馏事实仍走原来的 staging，这条再写不会把它放出来。历史导入的 writer 是 `import`，不在内置低信誉名单里；`memory_absorb` 只在这次写入时把它并进去，调用结束就恢复。启动时把 `import` 写进 `AI_MEMORY_TRUST_LOW` 效果相同。
 
-distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决定要不要在 `review_item` 里记一行待审（默认 `low_trust`，只收被 `staging` 拦下的和低信誉写入者的产物，下一段细说），不另存正文。核心槽、文档块、命令不进这张表。每行带 `enters_search`：日终摘要为 `false`，因为摘要层不进默认检索，采纳它只加一次 `useful`、不会让它出现在 `memory_search` 里（`category=summary` 除外）；其余来源为 `true`。审核页按这个字段标「不进检索」。Qdrant 里的写入规则不变。`GET /dashboard/review-queue` 只返回 id 和状态。`POST` 的 `decision=accept` 走一次 `useful`（清 `staging`，置信度至少 0.6）。`decision=reject` 走一次 `wrong`，不删点，不写 `invalid_at`。同一决定再提交一次不会重复计数。审核门禁在应用配置的运行时开关里，对应 `AI_MEMORY_REVIEW_GATE`，代码默认关，可在配置页的运行时开关中打开。页面保存后立即生效。打开之后，`pending` 和 `rejected` 退出 search、brief、list 和 BM25；`memory_get` 仍能读到。同一页的分桶学习重排、信任档和查询缺口阈值也是保存后立即生效。
+distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决定要不要在 `review_item` 里记一行待审（默认 `low_trust`，只收被 `staging` 拦下的和低信誉写入者的产物，下一段细说），不另存正文。核心槽、文档块、命令不进这张表。每行带 `enters_search`：日终摘要为 `false`，因为摘要层不进默认检索，采纳它只加一次 `useful`、不会让它出现在 `memory_search` 里（`category=summary` 除外）；其余来源为 `true`。审核页按这个字段标「不进检索」。Qdrant 里的写入规则不变。`GET /dashboard/review-queue` 只返回 id 和状态。`POST` 的 `decision=accept` 走一次 `useful`（清 `staging`，置信度至少 0.6）。`decision=reject` 走一次 `wrong`，不删点，不写 `invalid_at`。同一决定再提交一次不会重复计数。来源另有「隐私建议」（`tool=pii`）：定时任务「隐私建议」用正则扫描项目范围内未隐藏、非 private、非核心槽、非摘要/文档的记忆，命中邮箱 / 手机号 / 证件号后只往审核队列写一条 `pii` 待审行（不自动改记忆）；审核页采纳时在写锁内把该记忆标为 `sensitivity=private`（没有到期日时补默认 90 天）并记 `pii_private_accepted` 审计，没有项目范围或已失效的记忆被拒绝；驳回只关掉该行并记 `pii_private_rejected`；`pii` 待审行不受审核门禁影响，不会让记忆退出检索。写入/查询脱敏默认只覆盖凭证；打开「运行时开关 → 记忆与检索 → PII 脱敏」（`AI_MEMORY_PII_REDACT`，默认关，保存后热生效）后，邮箱 / 手机号 / 证件号也按同一套 `[REDACTED:种类]` 与 `secret_ref` 约定脱敏；Guard 本地模型带 PII 标签时也会一并识别。审核门禁在应用配置的运行时开关里，对应 `AI_MEMORY_REVIEW_GATE`，代码默认关，可在配置页的运行时开关中打开。页面保存后立即生效。打开之后，`pending` 和 `rejected` 退出 search、brief、list 和 BM25；`memory_get` 仍能读到。同一页的分桶学习重排、信任档和查询缺口阈值也是保存后立即生效。
 
 `memory_review_list` 列出审核行并附上最多 160 字的摘录。`memory_review_decide` 采纳或拒绝一条或一批：采纳走 `useful` 并清 staging，拒绝走 `wrong`，不删点。CLI 的 `ai-memory review` 调这两个工具；`ai-memory archive` 和 PreCompact hook 调 `memory_absorb`（`provenance_writer=hook`）。服务端不读取客户端的 token 预算。
 
@@ -134,6 +134,10 @@ distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决
 「定时任务 → 存量近重」默认开，间隔 `AI_MEMORY_DEDUPE_SCAN_INTERVAL`（默认 86400 秒，范围 3600–31622400）。进程启动后首轮先计时，弹窗可「立即运行」。立即运行在后台扫描，请求马上返回「扫描已开始」，扫完后写入一份执行日志；扫描期间状态列显示「扫描中」。每一轮扫完整库、写 `data/dedupe/` 报告，并把新对写入 `dedupe_candidate`；已合并或已驳回的对不会重新打开。默认不自动合并。打开 `AI_MEMORY_DEDUPE_AUTO_MERGE` 后，只隐藏同时满足这些条件的待审对：关系是 `contains`，建议保留明确，两侧都还可见，且两侧都不是核心槽或受保护记忆。普通近重、牵涉核心槽或受保护记忆的对继续留在「可合并」。
 
 「定时任务 → 近重 AI 预审」默认关，打开后按 `AI_MEMORY_DEDUPE_REVIEW_INTERVAL`（默认 86400 秒，范围 3600–31622400）在后台调用对话模型预审待审候选；有待审对才调用模型，没有时记录「无待审候选」。弹窗可「立即运行」，频率和开关也可在定时任务页修改；最近三次运行记录在定时任务弹窗里，审核页「预审记录」显示运行摘要、模型、耗时和报告路径。预审只写建议，不自动合并或隐藏记忆。
+
+「定时任务 → 标签与类别建议」默认关，打开后按 `AI_MEMORY_TAG_SUGGEST_INTERVAL`（默认 86400 秒，范围 3600–31622400）在后台为未打标签的记忆生成标签建议和分类纠正，每轮最多 `AI_MEMORY_TAG_SUGGEST_LIMIT`（默认 30，范围 1–200）条；只写建议，不改记忆。弹窗可「立即运行」，结果在「智能诊断 → 标签建议」查看和处理。
+
+「定时任务 → 实体对齐建议」默认关，打开后按 `AI_MEMORY_ENTITY_ALIGN_INTERVAL`（默认 86400 秒，范围 3600–31622400）读取 Graphiti 实体名并按名称相似度筛出候选对，再由对话模型判断是否同义 / 缩写 / 别名，每轮最多 `AI_MEMORY_ENTITY_ALIGN_LIMIT`（默认 20 对，范围 1–100）；只出建议，不改图、不合并实体。在图谱页「AI 对齐建议」里采纳 / 忽略 / 撤回。
 
 定时任务按优先级错峰：各间隔任务在配置间隔外叠加固定错峰（`app/schedule_plan.py`），定时任务页的 `cadence` 标「错峰 +N 分钟」，`next_at` 在分钟级冲突时按优先级顺延低优先级任务；日终总结和每日备份仍按固定钟点。
 
@@ -187,10 +191,11 @@ brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有�
 
 ## 智能诊断
 
-仪表盘「智能诊断」（`/diagnostics`）有八页：答案评测、缺口聚类、冲突建议、注入标记、重排评测、注入评测、改写评测、简报压缩。除人工确认/撤回和缺口聚类草稿外都不改记忆；各评测页只读或只在后台/手动触发，不改默认检索链路；「注入标记」页只读展示可选的本地 ONNX 检测记录。
+仪表盘「智能诊断」（`/diagnostics`）有九页：答案评测、缺口聚类、冲突建议、标签建议、注入标记、重排评测、注入评测、改写评测、简报压缩。除人工确认/撤回、标签建议采纳与缺口聚类草稿外都不改记忆；各评测页只读或只在后台/手动触发，不改默认检索链路；「注入标记」页只读展示可选的本地 ONNX 检测记录。
 
 - **答案评测**：读 `data/eval-questions.json` 的前 N 题，每题先走同一套 hybrid 检索，取前 K 条作为材料让对话模型作答，再让裁判模型对照来源记忆打 `correct` / `partial` / `wrong` / `missing`。报告写到 `data/eval-answer/answer-*.json` 和 `latest.json`，含作答、判定、理由、引用 id、检索排名和诊断项；`recall@5` / `top1` 的召回标尺不变。诊断项会把检索未命中的来源 id、答错的来源 id、低置信命中和记忆巡检（cold / expired / orphan_fact 等）标出来。开关、间隔、题数和前 K 条在「定时任务 → 答案级评测」改，默认 `AI_MEMORY_EVAL_ANSWER=false`。
 - **缺口聚类**：读取 `retrieval_gap` 里最近 `AI_MEMORY_GAP_CLUSTER_DAYS` 天、最多 `AI_MEMORY_GAP_CLUSTER_LIMIT` 条已脱敏查询，让对话模型按主题聚类，给出代表查询、来源缺口编号和建议补充的记忆方向。报告写到 `data/gap-clusters/clusters-*.json` 和 `latest.json`，可重复运行；模型失败时退回按归一化查询分组的规则结果，并标 `fallback`。默认只读，不写记忆。打开 `AI_MEMORY_GAP_CLUSTER_DRAFT`（默认关闭）后，页面每个主题簇可人工点「生成草稿」，把该簇建议作为 `source=gap_cluster` 的暂存候选记忆写入并送进审核队列（来源 `gap_cluster`），人工在审核队列采纳后才进入检索；不会自动生成或自动入库。草稿可点「撤回」删除暂存点并留下 `gap_cluster_draft` / `gap_cluster_revoke` 审计记录。
+- **标签建议**：后台任务扫描未打标签的可见记忆（跳过私密、已失效、核心槽、日终摘要、文档块和已有标签的条目），调用当前对话模型给出 1–5 个短标签建议和分类纠正（只在当前分类明显不对时建议改，标签统一小写、最多 32 字符、每轮每条约 6 个）；有效建议累计写入 `data/tag-suggest/suggestions.json`，每轮报告另存 `data/tag-suggest/tag-suggest-*.json` 与 `latest.json`，决定记 `data/tag-suggest/decisions.json`。页面可采纳 / 忽略 / 撤回：采纳在写锁内更新该记忆的 `tags` / `category`（并重挂图谱分类、失效 brief 缓存），撤回恢复原值（原键不存在时删除键），都写 `memory_audit`（动作 `tag_suggest_accepted` / `tag_suggest_dismissed` / `tag_suggest_revoked`，工具 `tag_suggest`）；记忆正文变化、已失效或标签分类已被改动时拒绝。模型失败只记失败列表，不标记已见，下一轮重试；无变化（含分类未变、无标签）记 `no_change` 并跳过该签名。接口 `GET /dashboard/tag-suggest`（`?report=<归档文件名>` 看历史报告）、`POST /dashboard/tag-suggest`（`action=run` 或 `save`）、`POST /dashboard/tag-suggest/decide`（`{"suggestion_id":"...","decision":"accepted|dismissed|revoked"}`）。
 - **冲突建议**：候选对来自「可合并」的待审近重，以及同 scope 内核心槽 / 日终摘要 / 蒸馏事实之间文本相近的跨层对。对话模型给出 `duplicate` / `conflict` / `stale` / `supersede` / `ignore` / `review` 和理由；`supersede` / `stale` 会附建议保留的表述。报告写到 `data/conflicts/conflict-*.json` 和 `latest.json`，结论只作建议；核心槽和受保护记忆不会被建议失效。页面可切换到历次归档报告并对其中的建议做决定（`decide` 会查找最新及归档报告），「确认」对 `supersede` / `stale` 才把失效侧标成 `superseded_by` + `invalid_at`（拿写锁、写 `memory_audit`），其余动作只记录确认 / 忽略；对已确认生效的失效可「撤回失效」（`decision=revoked`），恢复失效侧原有字段（原先没有的失效标记会删除）和保留侧原有 `supersedes`，把失效侧放回 BM25 缓存并记 `conflict_revoke` 审计。周期巡检结果也挂到记忆巡检报告的 `conflicts` 字段。
 
 三个任务的读写接口：`GET/POST /dashboard/eval-answer`、`GET/POST /dashboard/gap-clusters`、`GET/POST /dashboard/conflict-review`；冲突建议的人工决定走 `POST /dashboard/conflict-review/decide`，请求体 `{"suggestion_id":"...","decision":"accepted|dismissed|revoked"}`（`GET /dashboard/conflict-review?report=<归档文件名>` 可读历史报告）；缺口草稿走 `POST /dashboard/gap-clusters/draft`（`{"cluster_index":0}`）和 `POST /dashboard/gap-clusters/revoke`（`{"memory_id":"..."}`），也可用 `POST /dashboard/gap-clusters` 的 `action=draft|revoke`。召回、答案级、查询改写、简报压缩评测完成后会自动与上一份报告（或 `data/eval-guard/baselines.json` 中的基线）对比：召回、答案级、查询改写会比较双方报告的 `query_rewrite`、`query_rewrite_mode`、`onnx_rerank`、`rerank_provider`，任一侧缺失或开关不一致时跳过比较（`compared=false`、`skip_reason=config_missing|config_mismatch`）且不告警；阈值由 `AI_MEMORY_EVAL_GUARD_SCORE_DROP`、`AI_MEMORY_EVAL_GUARD_LATENCY_RATIO`、`AI_MEMORY_EVAL_GUARD_LATENCY_DELTA_MS`、`AI_MEMORY_EVAL_GUARD_ABSTAIN_DELTA` 控制；回落或延迟/弃答误返回超阈值时写入记忆巡检报告的 `eval_guard` 并触发 `eval_regression` 告警。定时任务页可改开关、间隔和每轮上限，并查看 `data/eval_answer/`、`data/gap_cluster/`、`data/conflict_review/` 里的执行记录。用例在 `tests/test_eval_answer.py`、`tests/test_gap_clusters.py`、`tests/test_gap_cluster_drafts.py`、`tests/test_conflict_review.py`、`tests/test_eval_regression.py`、`tests/test_rewrite_eval.py`、`tests/test_injection_eval.py`；统一 LLM 观测、安全扫描与重排候选池分别在 `tests/test_llm_observe.py`、`tests/test_semgrep_rules.py`、`tests/test_rerank_mmr_pool.py`。
@@ -207,7 +212,7 @@ brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有�
 
 `GET /dashboard/timeline` 按项目列出版本链，旧版本和已失效的行留在链上，私密记忆不出现。`as_of` 只改变每一版在那天是否 `active`，不改变链的成员。`entity` 是正文子串，大小写不敏感，链上任一版匹配就保留整条链。一次最多扫描 2000 条，超出时 `truncated` 为 true。仪表盘「演化时间线」用滑块写这个 `as_of`。
 
-图谱页可以维护实体别名、合并两个 Graphiti 实体、删除无主实体。别名存在共用的 SQLite 里，不改写后续写入的正文。合并在一次事务里把 `RELATES_TO` 和 `MENTIONS` 挪到保留的实体上，再删除源实体，并把涉及到的 `fact` 记进 `entity_merge`。无主实体是没有这两种关系的 `Entity`。已退役的投影图不参与。
+图谱页可以维护实体别名、合并两个 Graphiti 实体、删除无主实体。别名存在共用的 SQLite 里，不改写后续写入的正文。合并在一次事务里把 `RELATES_TO` 和 `MENTIONS` 挪到保留的实体上，再删除源实体，并把涉及到的 `fact` 记进 `entity_merge`。无主实体是没有这两种关系的 `Entity`。已退役的投影图不参与。页面还显示「AI 对齐建议」：后台任务用名称相似度筛出候选对后由当前对话模型判断是否同义 / 缩写 / 别名，建议累计写在 `data/entity-align/`（`suggestions.json`、`latest.json`、归档报告和 `decisions.json`）；采纳只写 `entity_alias`，不改图、不删实体，可撤回恢复原别名。采纳 / 忽略 / 撤回都记进 SQLite 的 `entity_audit`，页面「最近对齐操作」和 `GET /dashboard/entities` 的 `audits` 字段可见；接口 `GET/POST /dashboard/entity-align`（`action=run|save`，`?report=<归档文件名>` 看历史报告）与 `POST /dashboard/entity-align/decide`（`{"suggestion_id":"...","decision":"accepted|dismissed|revoked"}`）。
 
 ## 核心记忆
 
@@ -232,3 +237,7 @@ memory_summarize(project="github.com/org/repo", include_global=false)
 ```
 
 关掉自动任务：`AI_MEMORY_DAILY_SUMMARY=false`。工具本身仍然可用。日志只记日期、条数和跳过原因，不记总结正文。
+
+## 配置前缀对照
+
+「服务配置 → 系统设置 → 配置前缀」（接口 `GET /dashboard/config/env-map`）列出所有配置档案字段：配置种类、页面字段名、对应环境变量名（`AI_MEMORY_*`）、当前值来源（配置档案 / 环境变量 / 代码默认）、当前值和兼容别名状态，支持按字段或环境变量筛选。密钥、密码、令牌字段只显示是否已配置，不返回值。页面上字段名与 `data/secrets.sqlite` 里存的字段名都不带前缀；`AI_MEMORY_*` 只是环境变量命名约定，目前没有集中前缀开关，兼容别名层（`app/env_map.py` 的 `ENV_PREFIX` / `ALIAS_PREFIXES`）为后续换前缀预留，当前 `ALIAS_PREFIXES` 为空、页面显示「预留，未启用」。

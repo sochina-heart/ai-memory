@@ -6,7 +6,7 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 
 ## 四条通道
 
-只挂 MCP 时工具 schema 约 7k tokens，且模型未必主动调用工具。读、写分成四条：
+只挂 MCP 时 40 个工具的 schema 约 44 KB（≈11k tokens），且模型未必主动调用工具。读、写分成四条：
 
 | 通道 | 触发时机 | 内容 | 开销 | 依赖 |
 |---|---|---|---|---|
@@ -64,8 +64,10 @@ Hook 共用 `~/.ai-memory-hook/config.json`，模板在 `cli/linux/hooks/install
 
 TLS 两层：
 
-- `ca` 指向的文件存在 → 严格链校验（含 SAN 主机名校验）。
+- `ca` 指向的文件存在 → `ssl.create_default_context(cafile=...)` 严格链校验（含 SAN 主机名校验）；同时若 `pin_sha256` 非空，再核对叶证书指纹，形成双保险。
 - 文件不存在 → 必须提供叶证书 `pin_sha256`。指纹为空或不匹配都直接断开。
+
+**推荐做法（Linux 工作站）**：把服务端签发 CA 拷到本机固定路径并填入 `ca`，而不是只靠 pin。以正式环境为例，CA 在 `<app-dir>/certs/ai-memory-ca.crt`（与 `AI_MEMORY_TLS_CERT` 同目录），导出到 `~/.ai-memory-hook/ai-memory-ca.crt` 后把 `config.json` 的 `ca` 指向它，保留现有 `pin_sha256`。这样服务端只要还由这份 CA 签叶证书，换证书时无需再改 pin；只有 CA 本身更换才需要同步更新本机 CA 文件。拿不到 CA 时才退回 pin-only。
 
 直接挂 MCP 的客户端各自写端点（`~/.grok/config.toml` 的 `[mcp_servers.ai-memory]`、`~/.codex/config.toml` 的 `[mcp_servers.ai-memory]`、`~/.cursor/mcp.json` 或 `~/.config/Trae CN/User/mcp.json` 的 `mcpServers.ai-memory`）。token 只留在本机文件里，不写入仓库。
 
@@ -105,7 +107,7 @@ tail -20 ~/.ai-memory-hook/hook-trace.log
 
 ## 已知坑
 
-1. **CA 路径写了但文件不存在**：`config.json` 的 `ca` 目录不存在时会自动退到证书指纹；指纹与叶证书不一致时 `ai-memory health` 在 TLS 阶段断开。
+1. **CA 路径写了但文件不存在**：`config.json` 的 `ca` 文件不存在时会自动退到证书指纹；指纹与叶证书不一致时 `ai-memory health` 在 TLS 阶段断开。按上面「推荐做法」把服务端签发 CA 导出到本机固定路径并指向它，即可改为严格链校验、避免换叶证书就要改 pin。
 2. **Grok 不能照搬 Claude 的 SessionStart 输出**：字段不同，要单独适配或依赖 MCP instructions。
 3. **Cursor 的 hooks.json 不能和 Claude 分组混写**：需按 Cursor 扁平条目写，避免整份文件被拒绝。
 4. **`install-hooks` 会重写整份 JSON**：注释和手写排版会消失；写前有 `*.bak-ai-memoryhook-<时间戳>` 备份。
@@ -119,7 +121,7 @@ tail -20 ~/.ai-memory-hook/hook-trace.log
 | 新会话没有核心槽 | `tail ~/.ai-memory-hook/hook.log` | 客户端没重启；Grok 的开场本来就不走这条 hook |
 | 有 `SessionStart` 但不是 core 三槽 | 包装脚本是否调 `ai-memory hook <client>`，入口是否指向本仓库 CLI | 包装脚本残留旧调用或入口指向别处 |
 | 收尾没有 `facts=` | `hook.log` 中同一 session 的 Stop 行 | 没有 transcript、正文太短或会话结束 Stop 被掐断 |
-| `ai-memory health` 连不上 | `config.json` 的 url 和 pin | 地址不可达，或叶证书更换后指纹未更新 |
+| `ai-memory health` 连不上 | `config.json` 的 url、`ca` 和 pin | 地址不可达、CA 文件缺失或不受信任，或叶证书更换后指纹未更新 |
 
 ## 边界
 

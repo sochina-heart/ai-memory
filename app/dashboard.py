@@ -320,6 +320,16 @@ def methods_for(path: str) -> str | None:
         return "GET, POST, OPTIONS"
     if path == "/dashboard/dedupe-candidates":
         return "GET, POST, OPTIONS"
+    if path == "/dashboard/tag-suggest":
+        return "GET, POST, OPTIONS"
+    if path == "/dashboard/tag-suggest/decide":
+        return _POST
+    if path == "/dashboard/entity-align":
+        return "GET, POST, OPTIONS"
+    if path == "/dashboard/entity-align/decide":
+        return _POST
+    if path == "/dashboard/pii-suggest":
+        return "GET, POST, OPTIONS"
     if path == "/dashboard/health-check":
         return "GET, POST, OPTIONS"
     if path == "/dashboard/eval-feedback":
@@ -376,6 +386,8 @@ def methods_for(path: str) -> str | None:
         return None
     if path == "/dashboard/config":
         return "GET, POST, OPTIONS"
+    if path == "/dashboard/config/env-map":
+        return "GET, OPTIONS"
     if path == "/dashboard/config/select":
         return _POST
     if path == "/dashboard/config/delete":
@@ -479,6 +491,10 @@ def handle(
         if _method == "POST":
             return _config_write(body or {})
         return _config_read()
+    if path == "/dashboard/config/env-map":
+        from app import env_map
+
+        return 200, env_map.build_view()
     if path == "/dashboard/config/select":
         return _config_select(body or {})
     if path == "/dashboard/config/delete":
@@ -573,6 +589,22 @@ def handle(
         if _method == "POST":
             return dedupe_api.decide(body or {})
         return dedupe_api.listing(query)
+    if path == "/dashboard/tag-suggest":
+        if _method == "POST":
+            return _tag_suggest_post(body or {})
+        return _tag_suggest_read(query)
+    if path == "/dashboard/tag-suggest/decide":
+        return _tag_suggest_decide(body or {})
+    if path == "/dashboard/entity-align":
+        if _method == "POST":
+            return _entity_align_post(body or {})
+        return _entity_align_read(query)
+    if path == "/dashboard/entity-align/decide":
+        return _entity_align_decide(body or {})
+    if path == "/dashboard/pii-suggest":
+        if _method == "POST":
+            return _pii_suggest_post(body or {})
+        return _pii_suggest_read(query)
     if path == "/dashboard/retention" or path.startswith("/dashboard/retention/"):
         from app import retention_api
 
@@ -1027,6 +1059,27 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
         "fields": ("dedupe_review_interval",),
     },
     {
+        "key": "tag_suggest",
+        "label": "标签与类别建议",
+        "group": "审核",
+        "switch": "tag_suggest",
+        "fields": ("tag_suggest_interval", "tag_suggest_limit"),
+    },
+    {
+        "key": "entity_align",
+        "label": "实体对齐建议",
+        "group": "审核",
+        "switch": "entity_align",
+        "fields": ("entity_align_interval", "entity_align_limit"),
+    },
+    {
+        "key": "pii_suggest",
+        "label": "隐私建议",
+        "group": "审核",
+        "switch": "pii_suggest",
+        "fields": ("pii_suggest_interval", "pii_suggest_limit"),
+    },
+    {
         "key": "summary",
         "label": "日终总结",
         "group": "生成",
@@ -1174,6 +1227,21 @@ def _schedule_values(key: str) -> dict[str, Any]:
         }
     if key == "dedupe_review":
         return {"dedupe_review_interval": rt.DEDUPE_REVIEW_INTERVAL}
+    if key == "tag_suggest":
+        return {
+            "tag_suggest_interval": rt.TAG_SUGGEST_INTERVAL,
+            "tag_suggest_limit": rt.TAG_SUGGEST_LIMIT,
+        }
+    if key == "entity_align":
+        return {
+            "entity_align_interval": rt.ENTITY_ALIGN_INTERVAL,
+            "entity_align_limit": rt.ENTITY_ALIGN_LIMIT,
+        }
+    if key == "pii_suggest":
+        return {
+            "pii_suggest_interval": rt.PII_SUGGEST_INTERVAL,
+            "pii_suggest_limit": rt.PII_SUGGEST_LIMIT,
+        }
     if key == "summary":
         return {"summary_at": _clock_text(rt.SUMMARY_AT), **_scan_values()}
     if key == "backup":
@@ -1241,6 +1309,12 @@ def _schedule_enabled(key: str) -> bool:
         return bool(rt.DEDUPE_SCAN)
     if key == "dedupe_review":
         return bool(rt.DEDUPE_REVIEW)
+    if key == "tag_suggest":
+        return bool(rt.TAG_SUGGEST)
+    if key == "entity_align":
+        return bool(rt.ENTITY_ALIGN)
+    if key == "pii_suggest":
+        return bool(rt.PII_SUGGEST)
     if key == "summary":
         return bool(rt.DAILY_SUMMARY)
     if key == "backup":
@@ -1296,6 +1370,21 @@ def _schedule_cadence(key: str) -> str:
         return f"每 {_duration(rt.DEDUPE_SCAN_INTERVAL)} · 写入候选 · {merge}"
     if key == "dedupe_review":
         return f"每 {_duration(rt.DEDUPE_REVIEW_INTERVAL)} · 调用对话模型 · 只出建议不合并"
+    if key == "tag_suggest":
+        return (
+            f"每 {_duration(rt.TAG_SUGGEST_INTERVAL)} · 每轮最多 {rt.TAG_SUGGEST_LIMIT} 条"
+            " · 调用对话模型 · 只出建议"
+        )
+    if key == "entity_align":
+        return (
+            f"每 {_duration(rt.ENTITY_ALIGN_INTERVAL)} · 每轮最多 {rt.ENTITY_ALIGN_LIMIT} 对"
+            " · 调用对话模型 · 只出建议"
+        )
+    if key == "pii_suggest":
+        return (
+            f"每 {_duration(rt.PII_SUGGEST_INTERVAL)} · 每轮最多 {rt.PII_SUGGEST_LIMIT} 条"
+            " · 正则扫描 · 只进审核队列"
+        )
     if key == "summary":
         return f"每天 {_clock_text(rt.SUMMARY_AT)} · 每轮 {rt.SCAN_PAGES}×{rt.SCAN_PAGE}"
     if key == "backup":
@@ -1349,6 +1438,9 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         in {
             "eval_recall",
             "dedupe_review",
+            "tag_suggest",
+            "entity_align",
+            "pii_suggest",
             "eval_answer",
             "rewrite_eval",
             "injection_eval",
@@ -1372,6 +1464,9 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "triage": rt.TRIAGE_INTERVAL,
         "dedupe_scan": rt.DEDUPE_SCAN_INTERVAL,
         "dedupe_review": rt.DEDUPE_REVIEW_INTERVAL,
+        "tag_suggest": rt.TAG_SUGGEST_INTERVAL,
+        "entity_align": rt.ENTITY_ALIGN_INTERVAL,
+        "pii_suggest": rt.PII_SUGGEST_INTERVAL,
         "backup": getattr(rt.BACKUP, "interval", 0),
         "eval_recall": rt.EVAL_RECALL_INTERVAL,
         "eval_feedback": rt.EVAL_FEEDBACK_INTERVAL,
@@ -1432,10 +1527,13 @@ def _schedules_payload() -> dict[str, Any]:
         conflict_review,
         dedupe_backfill,
         dedupe_review,
+        entity_align,
         eval_answer,
         gap_clusters,
         injection_eval,
+        pii_suggest,
         schedule_state,
+        tag_suggest,
     )
 
     now = datetime.now().astimezone()
@@ -1443,6 +1541,9 @@ def _schedules_payload() -> dict[str, Any]:
     jobs: list[dict[str, Any]] = []
     scanning = dedupe_backfill.scanning()
     reviewing = dedupe_review.running()
+    suggesting = tag_suggest.running()
+    aligning = entity_align.running()
+    scanning_pii = pii_suggest.running()
     for job in _SCHEDULE_JOBS:
         key = str(job["key"])
         runs = history.get(key, [])
@@ -1466,6 +1567,9 @@ def _schedules_payload() -> dict[str, Any]:
                 "history": runs,
                 "running": (key == "dedupe_scan" and scanning)
                 or (key == "dedupe_review" and reviewing)
+                or (key == "tag_suggest" and suggesting)
+                or (key == "entity_align" and aligning)
+                or (key == "pii_suggest" and scanning_pii)
                 or (key == "eval_answer" and eval_answer.running())
                 or (key == "injection_eval" and injection_eval.running())
                 or (key == "gap_cluster" and gap_clusters.running())
@@ -1956,6 +2060,166 @@ def _conflict_review_decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any
     result = conflict_review.decide(suggestion_id, decision)
     report = body.get("report")
     payload = _conflict_review_payload(report if isinstance(report, str) else None)
+    payload["decided"] = result
+    if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "处理失败"
+        return 400, payload
+    return 200, payload
+
+
+def _tag_suggest_payload(report: str | None = None) -> dict[str, Any]:
+    from app import tag_suggest
+
+    view = tag_suggest.snapshot(report)
+    history = view.get("history") or []
+    payload = {"ok": True, **view}
+    payload["last"] = history[0] if history else None
+    return payload
+
+
+def _tag_suggest_read(query: Mapping[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    report = query.get("report") if isinstance(query, Mapping) else None
+    return 200, _tag_suggest_payload(report if isinstance(report, str) else None)
+
+
+def _tag_suggest_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import tag_suggest
+
+    action = body.get("action")
+    if action == "save":
+        status, saved = _schedules_config({"key": "tag_suggest", "values": body.get("values")})
+        if status != 200:
+            return status, saved
+        payload = _tag_suggest_payload()
+        payload["restart_required"] = saved.get("restart_required")
+        if saved.get("apply_error"):
+            payload["apply_error"] = saved["apply_error"]
+        return 200, payload
+    if action not in {None, "", "run"}:
+        return 400, {"ok": False, "error": "未知动作"}
+    result = tag_suggest.start()
+    payload = _tag_suggest_payload()
+    if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "标签建议失败"
+        return 409, payload
+    payload["text"] = result.get("text") or ""
+    return 200, payload
+
+
+def _tag_suggest_decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import tag_suggest
+
+    suggestion_id = body.get("suggestion_id")
+    decision = body.get("decision")
+    if not isinstance(suggestion_id, str) or not isinstance(decision, str):
+        return 400, {"ok": False, "error": "suggestion_id 和 decision 都要填写"}
+    report = body.get("report")
+    result = tag_suggest.decide(
+        suggestion_id, decision, report=report if isinstance(report, str) else None
+    )
+    payload = _tag_suggest_payload(report if isinstance(report, str) else None)
+    payload["decided"] = result
+    if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "处理失败"
+        return 400, payload
+    return 200, payload
+
+
+def _entity_align_payload(report: str | None = None) -> dict[str, Any]:
+    from app import entity_align
+
+    view = entity_align.snapshot(report)
+    history = view.get("history") or []
+    payload = {"ok": True, **view}
+    payload["last"] = history[0] if history else None
+    return payload
+
+
+def _entity_align_read(query: Mapping[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    report = query.get("report") if isinstance(query, Mapping) else None
+    return 200, _entity_align_payload(report if isinstance(report, str) else None)
+
+
+def _entity_align_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import entity_align
+
+    action = body.get("action")
+    if action == "save":
+        status, saved = _schedules_config({"key": "entity_align", "values": body.get("values")})
+        if status != 200:
+            return status, saved
+        payload = _entity_align_payload()
+        payload["restart_required"] = saved.get("restart_required")
+        if saved.get("apply_error"):
+            payload["apply_error"] = saved["apply_error"]
+        return 200, payload
+    if action not in {None, "", "run"}:
+        return 400, {"ok": False, "error": "未知动作"}
+    result = entity_align.start()
+    payload = _entity_align_payload()
+    if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "实体对齐建议失败"
+        return 409, payload
+    payload["text"] = result.get("text") or ""
+    return 200, payload
+
+
+def _pii_suggest_payload(report: str | None = None) -> dict[str, Any]:
+    from app import pii_suggest
+
+    view = pii_suggest.snapshot(report)
+    history = view.get("history") or []
+    payload = {"ok": True, **view}
+    payload["last"] = history[0] if history else None
+    return payload
+
+
+def _pii_suggest_read(query: Mapping[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    report = query.get("report") if isinstance(query, Mapping) else None
+    return 200, _pii_suggest_payload(report if isinstance(report, str) else None)
+
+
+def _pii_suggest_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import pii_suggest
+
+    action = body.get("action")
+    if action == "save":
+        status, saved = _schedules_config({"key": "pii_suggest", "values": body.get("values")})
+        if status != 200:
+            return status, saved
+        payload = _pii_suggest_payload()
+        payload["restart_required"] = saved.get("restart_required")
+        if saved.get("apply_error"):
+            payload["apply_error"] = saved["apply_error"]
+        return 200, payload
+    if action not in {None, "", "run"}:
+        return 400, {"ok": False, "error": "未知动作"}
+    result = pii_suggest.start()
+    payload = _pii_suggest_payload()
+    if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "隐私扫描失败"
+        return 409, payload
+    payload["text"] = result.get("text") or ""
+    return 200, payload
+
+
+def _entity_align_decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import entity_align
+
+    suggestion_id = body.get("suggestion_id")
+    decision = body.get("decision")
+    if not isinstance(suggestion_id, str) or not isinstance(decision, str):
+        return 400, {"ok": False, "error": "suggestion_id 和 decision 都要填写"}
+    report = body.get("report")
+    result = entity_align.decide(
+        suggestion_id, decision, report=report if isinstance(report, str) else None
+    )
+    payload = _entity_align_payload(report if isinstance(report, str) else None)
     payload["decided"] = result
     if not result.get("ok"):
         payload["ok"] = False

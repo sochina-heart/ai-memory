@@ -270,12 +270,21 @@ export type EntityMerge = {
   facts: string[]
 }
 export type EntityOrphan = { uuid: string; name: string }
+export type EntityAudit = {
+  id: number
+  created_at: string
+  action: string
+  alias: string
+  canonical: string
+  detail: string
+}
 export type EntityAdmin = {
   ok?: boolean
   note?: string
   aliases: EntityAlias[]
   merges: EntityMerge[]
   orphans: EntityOrphan[]
+  audits?: EntityAudit[]
 }
 
 export type TimelineVersion = {
@@ -464,7 +473,14 @@ export type DocIngestDetailView = {
 
 export type ReviewStatus = 'pending' | 'accepted' | 'rejected'
 
-export type ReviewTool = 'distill' | 'evolve' | 'summary' | 'absorb' | 'injection' | 'gap_cluster'
+export type ReviewTool =
+  | 'distill'
+  | 'evolve'
+  | 'summary'
+  | 'absorb'
+  | 'injection'
+  | 'gap_cluster'
+  | 'pii'
 
 export type ReviewRecord = {
   id: number
@@ -490,6 +506,9 @@ export type ReviewDecision = {
   status: ReviewStatus
   unchanged?: boolean
   verdict?: string
+  /** 采纳隐私建议后写入的敏感度。 */
+  sensitivity?: string
+  applied?: boolean
   /** 记忆本身已不在库里，只改了队列状态（只可能是驳回）。 */
   gone?: boolean
 }

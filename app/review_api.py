@@ -100,6 +100,8 @@ def decide_one(memory_id: str, decision: str) -> tuple[int, dict[str, Any]]:
     target = "accepted" if decision == "accept" else "rejected"
     if row["status"] == target:
         return 200, {"ok": True, "memory_id": memory_id, "status": target, "unchanged": True}
+    if row["tool"] == "pii":
+        return _decide_pii(memory_id, decision, target)
     project = row["project"] or None
     verdict = "useful" if decision == "accept" else "wrong"
     result = memory_feedback(memory_id, verdict=verdict, project=project)
@@ -131,6 +133,80 @@ def decide_one(memory_id: str, decision: str) -> tuple[int, dict[str, Any]]:
         "reject_count": result.get("reject_count"),
     }
     return 200, payload
+
+
+def _apply_private(memory_id: str) -> tuple[bool, str]:
+    """Mark one project-scoped memory private, giving it a default expiry if needed."""
+    if rt.QDRANT_CLIENT is None:
+        return False, "memory store unavailable"
+    points = rt._load_points([memory_id])
+    point = points.get(memory_id)
+    if point is None:
+        return False, "memory not found"
+    payload = dict(point.payload or {})
+    if rt._is_hidden(payload):
+        return False, "memory not found"
+    if policy.is_private(payload):
+        return True, ""
+    scope = str(payload.get("scope") or "").strip().lower()
+    project = str(payload.get("project") or "").strip()
+    if scope != "project" and not (not scope and project):
+        return False, "private requires a project scope"
+    changes: dict[str, Any] = {"sensitivity": "private"}
+    if not payload.get("expiration_date"):
+        changes["expiration_date"] = policy.private_expiration()
+    if not rt._acquire_write_lock("pii_private"):
+        return False, "memory store is busy, retry shortly"
+    try:
+        rt.QDRANT_CLIENT.set_payload(
+            collection_name=rt.COLLECTION,
+            payload=changes,
+            points=[memory_id],
+            wait=True,
+        )
+    except Exception:
+        logger.exception("pii private apply failed")
+        return False, "write failed"
+    finally:
+        rt.WRITE_LOCK.release()
+    rt._invalidate_brief_cache()
+    return True, ""
+
+
+def _decide_pii(memory_id: str, decision: str, target: str) -> tuple[int, dict[str, Any]]:
+    """Accept marks the memory private; reject closes the row. Either writes an audit row."""
+    from app import memory_audit
+
+    if decision == "reject":
+        if not review_queue.set_status(rt.BACKUP_HISTORY_DB, memory_id, target):
+            return 503, {"ok": False, "error": "review status was not saved"}
+        try:
+            memory_audit.remember("pii_private_rejected", [memory_id], tool="pii")
+        except Exception:
+            logger.warning("pii review audit failed", exc_info=True)
+        return 200, {
+            "ok": True,
+            "memory_id": memory_id,
+            "status": target,
+            "applied": False,
+        }
+    applied, error = _apply_private(memory_id)
+    if not applied:
+        code = 404 if error == "memory not found" else 400
+        return code, {"ok": False, "error": error}
+    if not review_queue.set_status(rt.BACKUP_HISTORY_DB, memory_id, target):
+        return 503, {"ok": False, "error": "review status was not saved"}
+    try:
+        memory_audit.remember("pii_private_accepted", [memory_id], tool="pii")
+    except Exception:
+        logger.warning("pii review audit failed", exc_info=True)
+    return 200, {
+        "ok": True,
+        "memory_id": memory_id,
+        "status": target,
+        "sensitivity": "private",
+        "applied": True,
+    }
 
 
 def decide_batch(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -289,7 +365,10 @@ def _filters(query: Mapping[str, str], *, with_status: bool) -> tuple[dict[str, 
         found[name] = value
     found.setdefault("status", "")
     if found["tool"] and found["tool"] not in policy.REVIEW_TOOLS:
-        return found, "tool must be distill, evolve, summary, absorb, injection, or gap_cluster"
+        return (
+            found,
+            "tool must be distill, evolve, summary, absorb, injection, gap_cluster, or pii",
+        )
     if found["status"] and found["status"] not in policy.REVIEW_STATUSES:
         return found, "status must be pending, accepted, or rejected"
     return found, None

@@ -327,6 +327,89 @@ export function deleteOrphan(uuid: string, token: string): Promise<{ ok?: boolea
   )
 }
 
+export type EntityAlignDecision = {
+  decision: 'accepted' | 'dismissed' | 'revoked'
+  decided_at: string
+  revoked_at?: string
+  alias_name?: string
+  canonical_name?: string
+  applied: boolean
+  previous?: string | null
+}
+
+export type EntityAlignSuggestion = {
+  suggestion_id: string
+  action: 'alias' | 'review' | string
+  left_name: string
+  right_name: string
+  left_uuid: string
+  right_uuid: string
+  left_summary: string
+  right_summary: string
+  alias_name: string
+  canonical_name: string
+  reason: string
+  elapsed_ms: number
+  decision?: EntityAlignDecision
+}
+
+export type EntityAlignView = {
+  ok: boolean
+  enabled: boolean
+  interval: number
+  limit: number
+  running: boolean
+  error: string
+  meta: Record<string, unknown>
+  suggestions: EntityAlignSuggestion[]
+  failures: { suggestion_id: string; error: string }[]
+  reports: { name: string; ran_at: string | null; suggestions: number; latest: boolean }[]
+  selected_report: string
+  report_error: string
+  history: ScheduleRun[]
+  last: ScheduleRun | null
+  text?: string
+  restart_required?: boolean
+  apply_error?: string
+  decided?: { ok: boolean; error?: string; applied?: boolean; revoked?: boolean }
+}
+
+export function loadEntityAlign(
+  token: string,
+  signal?: AbortSignal,
+  report?: string,
+): Promise<EntityAlignView> {
+  const suffix = report ? `?report=${encodeURIComponent(report)}` : ''
+  return expectOk(send(`/dashboard/entity-align${suffix}`, { token, signal, timeoutMs: 20_000 }))
+}
+
+export function startEntityAlign(token: string): Promise<EntityAlignView> {
+  return expectOk(
+    send('/dashboard/entity-align', {
+      method: 'POST',
+      body: { action: 'run' },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export function decideEntityAlign(
+  suggestionId: string,
+  decision: 'accepted' | 'dismissed' | 'revoked',
+  token: string,
+  report?: string,
+): Promise<EntityAlignView> {
+  return expectOk(
+    send('/dashboard/entity-align/decide', {
+      method: 'POST',
+      body: { suggestion_id: suggestionId, decision, ...(report ? { report } : {}) },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
 export function loadTimeline(
   query: { project?: string; includeGlobal: boolean; entity?: string; asOf?: string; limit?: number },
   token: string,
@@ -718,6 +801,47 @@ export type ConfigView = {
 
 export function loadConfig(token: string, signal?: AbortSignal): Promise<ConfigView> {
   return expectOk(send('/dashboard/config', { token, signal, timeoutMs: 20_000 }))
+}
+
+export type EnvMapAlias = { env: string; configured: boolean }
+
+export type EnvMapField = {
+  name: string
+  label: string
+  secret: boolean
+  env: string
+  source: 'profile' | 'env' | 'default' | string
+  value: string | number | boolean | null
+  configured: boolean
+  aliases: EnvMapAlias[]
+  input?: 'text' | 'bool' | 'int' | 'float' | 'time'
+  group?: string
+  optional?: boolean
+}
+
+export type EnvMapKind = {
+  kind: string
+  label: string
+  retired?: boolean
+  deprecated?: boolean
+  fields: EnvMapField[]
+}
+
+export type EnvMapView = {
+  ok: boolean
+  prefix: string
+  alias_prefixes: string[]
+  alias_enabled: boolean
+  key_ready: boolean
+  overlay_enabled: boolean
+  count: number
+  kinds: EnvMapKind[]
+}
+
+export function loadEnvMap(token: string, signal?: AbortSignal): Promise<EnvMapView> {
+  return expectOk(
+    send('/dashboard/config/env-map', { token, signal, timeoutMs: 20_000 }),
+  )
 }
 
 /** 一次运行留下的记录，text 是后端拼好的单行结果。 */
@@ -1190,6 +1314,96 @@ export function decideConflict(
 ): Promise<ConflictReviewView> {
   return expectOk(
     send('/dashboard/conflict-review/decide', {
+      method: 'POST',
+      body: { suggestion_id: suggestionId, decision, ...(report ? { report } : {}) },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export type TagSuggestionDecision = {
+  decision: 'accepted' | 'dismissed' | 'revoked'
+  decided_at: string
+  revoked_at?: string
+  memory_id?: string
+  applied: boolean
+}
+
+export type TagSuggestion = {
+  suggestion_id: string
+  memory_id: string
+  text: string
+  scope: string
+  project: string
+  category_before: string
+  has_category: boolean
+  category_suggested: string
+  tags_before: string[]
+  has_tags: boolean
+  tags_suggested: string[]
+  reason: string
+  elapsed_ms: number
+  error?: string
+  decision?: TagSuggestionDecision
+}
+
+export type TagSuggestReport = {
+  name: string
+  ran_at: string | null
+  suggestions: number
+  latest: boolean
+}
+
+export type TagSuggestView = {
+  ok: boolean
+  enabled: boolean
+  interval: number
+  limit: number
+  running: boolean
+  error: string
+  meta: Record<string, unknown>
+  suggestions: TagSuggestion[]
+  failures: { memory_id: string; error: string }[]
+  reports: TagSuggestReport[]
+  selected_report: string
+  report_error: string
+  history: ScheduleRun[]
+  last: ScheduleRun | null
+  text?: string
+  restart_required?: boolean
+  apply_error?: string
+  decided?: { ok: boolean; error?: string; applied?: boolean; revoked?: boolean }
+}
+
+export function loadTagSuggest(
+  token: string,
+  signal?: AbortSignal,
+  report?: string,
+): Promise<TagSuggestView> {
+  const suffix = report ? `?report=${encodeURIComponent(report)}` : ''
+  return expectOk(send(`/dashboard/tag-suggest${suffix}`, { token, signal, timeoutMs: 20_000 }))
+}
+
+export function startTagSuggest(token: string): Promise<TagSuggestView> {
+  return expectOk(
+    send('/dashboard/tag-suggest', {
+      method: 'POST',
+      body: { action: 'run' },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export function decideTagSuggest(
+  suggestionId: string,
+  decision: 'accepted' | 'dismissed' | 'revoked',
+  token: string,
+  report?: string,
+): Promise<TagSuggestView> {
+  return expectOk(
+    send('/dashboard/tag-suggest/decide', {
       method: 'POST',
       body: { suggestion_id: suggestionId, decision, ...(report ? { report } : {}) },
       token,

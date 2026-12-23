@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   decideConflict,
+  decideTagSuggest,
   draftGapCluster,
   errorText,
   isAbort,
@@ -13,6 +14,7 @@ import {
   loadInjections,
   loadOnnxEval,
   loadRewriteEval,
+  loadTagSuggest,
   revokeGapClusterDraft,
   sendInjectionReview,
   startConflictReview,
@@ -20,6 +22,7 @@ import {
   startGapClusters,
   startInjectionEval,
   startRewriteEval,
+  startTagSuggest,
   type BriefCompressEvalItem,
   type BriefCompressEvalView,
   type ConflictReviewView,
@@ -35,6 +38,8 @@ import {
   type OnnxEvalView,
   type RewriteEvalResult,
   type RewriteEvalView,
+  type TagSuggestion,
+  type TagSuggestView,
 } from '../api.ts'
 import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { formatDateTime } from '../format.ts'
@@ -53,6 +58,7 @@ const VIEWS = [
   { value: 'diagnosis', label: '诊断明细' },
   { value: 'gaps', label: '缺口聚类' },
   { value: 'conflicts', label: '冲突建议' },
+  { value: 'tags', label: '标签建议' },
   { value: 'injections', label: '注入标记' },
   { value: 'rerank-eval', label: '重排评测' },
   { value: 'injection-eval', label: '注入评测' },
@@ -68,7 +74,7 @@ const TAB_GROUPS: { label: string; tabs: string[] }[] = [
     label: '效果评测',
     tabs: ['answer', 'diagnosis', 'rerank-eval', 'injection-eval', 'rewrite-eval', 'brief-compress'],
   },
-  { label: '记忆巡检', tabs: ['gaps', 'conflicts', 'injections'] },
+  { label: '记忆巡检', tabs: ['gaps', 'conflicts', 'tags', 'injections'] },
 ]
 
 const VIEW_LABEL: Record<string, string> = Object.fromEntries(
@@ -2426,6 +2432,331 @@ function BriefCompressPanel() {
   )
 }
 
+function categorySuggestionText(item: TagSuggestion): string {
+  if (!item.category_suggested) return '—'
+  return item.category_before + ' → ' + item.category_suggested
+}
+
+function TagSuggestPanel() {
+  const { token } = useSession()
+  const [view, setView] = useState<TagSuggestView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [detail, setDetail] = useState<TagSuggestion | null>(null)
+  const [report, setReport] = useState('')
+  const [pending, setPending] = useState<{
+    suggestion: TagSuggestion
+    decision: 'accepted' | 'dismissed' | 'revoked'
+  } | null>(null)
+
+  const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
+  usePoll(view?.running, refresh)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    loadTagSuggest(token, controller.signal, report || undefined)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setView(next)
+        setError(null)
+        setLoading(false)
+      })
+      .catch((reason: unknown) => {
+        if (isAbort(reason) || controller.signal.aborted) return
+        setError(errorText(reason))
+        setLoading(false)
+      })
+    return () => controller.abort()
+  }, [token, reloadKey, report])
+
+  const suggestionPage = useLocalPagination({
+    total: view?.suggestions.length ?? 0,
+    resetKey: report + ':' + textOf(view?.meta?.ran_at),
+  })
+
+  async function run() {
+    setBusy(true)
+    try {
+      const next = await startTagSuggest(token)
+      setView(next)
+      setError(null)
+      setNotice(next.text ?? '标签建议已开始')
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submit() {
+    if (!pending) return
+    setBusy(true)
+    try {
+      const next = await decideTagSuggest(
+        pending.suggestion.suggestion_id,
+        pending.decision,
+        token,
+        view?.selected_report || undefined,
+      )
+      setView(next)
+      setError(null)
+      setNotice(
+        pending.decision === 'revoked'
+          ? '已撤回并恢复标签与分类。'
+          : pending.decision === 'accepted'
+            ? next.decided?.applied
+              ? '已采纳，标签与分类已更新。'
+              : '已记录确认，记忆未改动。'
+            : '已记录忽略。',
+      )
+      setPending(null)
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (error) return <Banner tone="bad" text={error} />
+  if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有标签建议数据。'}</p>
+
+  const meta = view.meta
+  return (
+    <div className="diag-panel">
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
+      <DiagHead
+        title="标签建议"
+        hint="给未打标签的记忆补标签、纠正明显错判的分类；采纳前不改记忆，撤回可恢复原值。"
+      >
+        {view.reports.length > 1 ? (
+          <label className="diag-select">
+            历史报告
+            <select value={report} onChange={(event) => setReport(event.target.value)}>
+              {view.reports.map((item) => (
+                <option key={item.name} value={item.latest ? '' : item.name}>
+                  {item.latest ? '最新' : '历史'} · {formatDateTime(item.ran_at)} ·{' '}
+                  {item.suggestions} 条
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <Button variant="primary" disabled={busy || view.running} onClick={run}>
+          {view.running ? '生成中…' : '生成标签建议'}
+        </Button>
+      </DiagHead>
+      {view.report_error ? <Banner tone="bad" text={view.report_error} /> : null}
+      <DiagStats
+        label="标签建议摘要"
+        items={[
+          { label: '扫描', value: countOf(meta.scanned) },
+          { label: '建议', value: countOf(meta.suggested) },
+          { label: '无变化', value: countOf(meta.no_change) },
+          {
+            label: '失败',
+            value: countOf(meta.failed),
+            tone: countOf(meta.failed) > 0 ? 'warn' : undefined,
+          },
+        ]}
+      />
+      <DiagMeta>
+        {textOf(meta.ran_at) ? '上次运行 ' + formatDateTime(textOf(meta.ran_at)) + ' · ' : ''}
+        每轮最多 {view.limit} 条 · 只出建议，采纳后才写入；模型失败或无变化的记忆不会出现在列表里。
+      </DiagMeta>
+      <Card
+        title="建议"
+        className="diag-card"
+        actions={<span className="diag-count">{view.suggestions.length} 条</span>}
+      >
+        {view.suggestions.length === 0 ? (
+          <DiagEmpty title="还没有建议" hint="先运行一次，建议会按记忆列在这里。" />
+        ) : (
+          <>
+            <div className="diag-table">
+              <table className="diag-table-inner">
+                <colgroup>
+                  <col />
+                  <col style={{ width: '26%' }} />
+                  <col style={{ width: '150px' }} />
+                  <col style={{ width: '22%' }} />
+                  <col style={{ width: '88px' }} />
+                  <col style={{ width: '200px' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>记忆</th>
+                    <th>建议标签</th>
+                    <th>建议分类</th>
+                    <th>理由</th>
+                    <th>状态</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.suggestions
+                    .slice(suggestionPage.start, suggestionPage.start + suggestionPage.pageSize)
+                    .map((item) => (
+                      <tr key={item.suggestion_id}>
+                        <td>
+                          <Ellipsis text={item.text} />
+                        </td>
+                        <td>
+                          {item.tags_suggested.length ? (
+                            <Ellipsis text={item.tags_suggested.join('、')} />
+                          ) : (
+                            <span className="diag-sub">—</span>
+                          )}
+                        </td>
+                        <td>
+                          <span className="diag-sub">{categorySuggestionText(item)}</span>
+                        </td>
+                        <td>
+                          <Ellipsis text={item.reason || '—'} />
+                        </td>
+                        <td>
+                          {item.decision ? (
+                            <Tag
+                              tone={
+                                item.decision.decision === 'accepted'
+                                  ? 'success'
+                                  : item.decision.decision === 'revoked'
+                                    ? 'warning'
+                                    : 'info'
+                              }
+                            >
+                              {item.decision.decision === 'accepted'
+                                ? '已采纳'
+                                : item.decision.decision === 'revoked'
+                                  ? '已撤回'
+                                  : '已忽略'}
+                            </Tag>
+                          ) : (
+                            <span className="diag-sub">待处理</span>
+                          )}
+                        </td>
+                        <td>
+                          <div className="row-actions">
+                            <Button size="sm" onClick={() => setDetail(item)}>
+                              查看
+                            </Button>
+                            {item.decision?.decision === 'accepted' && item.decision.applied ? (
+                              <Button
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => setPending({ suggestion: item, decision: 'revoked' })}
+                              >
+                                撤回
+                              </Button>
+                            ) : !item.decision || item.decision.decision === 'revoked' ? (
+                              <>
+                                <Button
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setPending({ suggestion: item, decision: 'accepted' })
+                                  }
+                                >
+                                  采纳
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setPending({ suggestion: item, decision: 'dismissed' })
+                                  }
+                                >
+                                  忽略
+                                </Button>
+                              </>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+            <Pager {...suggestionPage.pager} />
+          </>
+        )}
+      </Card>
+      {detail ? (
+        <DetailDialog
+          title="标签建议详情"
+          onClose={() => setDetail(null)}
+          items={[
+            { label: '记忆 id', value: detail.memory_id, copy: detail.memory_id, wide: true },
+            { label: '范围', value: detail.project || detail.scope || '—' },
+            { label: '当前标签', value: detail.tags_before.join('、') || '无' },
+            { label: '建议标签', value: detail.tags_suggested.join('、') || '无' },
+            { label: '当前分类', value: detail.category_before || '—' },
+            { label: '建议分类', value: detail.category_suggested || '不改' },
+            { label: '耗时', value: detail.elapsed_ms + 'ms' },
+            {
+              label: '处理状态',
+              value: detail.decision
+                ? detail.decision.decision === 'accepted'
+                  ? '已采纳'
+                  : detail.decision.decision === 'revoked'
+                    ? '已撤回'
+                    : '已忽略'
+                : '待处理',
+            },
+          ]}
+          sections={[
+            { label: '记忆正文', text: detail.text },
+            { label: '理由', text: detail.reason || '—' },
+            ...(detail.decision?.decided_at
+              ? [{ label: '处理时间', text: formatDateTime(detail.decision.decided_at) }]
+              : []),
+          ]}
+        />
+      ) : null}
+      {pending ? (
+        <ConfirmDialog
+          title={
+            pending.decision === 'revoked'
+              ? '撤回已采纳的建议'
+              : pending.decision === 'accepted'
+                ? '采纳这条建议'
+                : '忽略这条建议'
+          }
+          body={
+            pending.decision === 'revoked'
+              ? '会恢复这条记忆采纳前的标签与分类，并保留审计记录。'
+              : pending.decision === 'accepted'
+                ? '会把 ' +
+                  pending.suggestion.memory_id +
+                  ' 的标签改为「' +
+                  (pending.suggestion.tags_suggested.join('、') || '不变') +
+                  '」' +
+                  (pending.suggestion.category_suggested
+                    ? '，分类改为 ' + pending.suggestion.category_suggested
+                    : '') +
+                  '。'
+                : '只记录忽略，不修改记忆。'
+          }
+          confirmLabel={
+            pending.decision === 'revoked'
+              ? '撤回'
+              : pending.decision === 'accepted'
+                ? '采纳'
+                : '忽略'
+          }
+          danger={pending.decision === 'accepted'}
+          busy={busy}
+          onConfirm={submit}
+          onCancel={() => setPending(null)}
+        />
+      ) : null}
+    </div>
+  )
+}
+
 export function DiagnosticsPage() {
   const { params, setQuery } = useRoute()
   const tab = readEnum(params, 'tab', VALUES, 'answer')
@@ -2439,6 +2770,7 @@ export function DiagnosticsPage() {
       {tab === 'diagnosis' ? <DiagnosisPanel /> : null}
       {tab === 'gaps' ? <GapPanel /> : null}
       {tab === 'conflicts' ? <ConflictPanel /> : null}
+      {tab === 'tags' ? <TagSuggestPanel /> : null}
       {tab === 'injections' ? <InjectionPanel /> : null}
       {tab === 'rerank-eval' ? <OnnxEvalPanel kind="rerank" /> : null}
       {tab === 'injection-eval' ? <OnnxEvalPanel kind="injection" /> : null}

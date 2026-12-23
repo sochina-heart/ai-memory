@@ -9,7 +9,7 @@ site-packages。
 
 ## 为什么有它
 
-- **省上下文**：26 个 MCP 工具的 schema 约 25 KB（≈7k tokens；2026-12-07 量 23 个时是 22.8 KB），每个会话都要加载；CLI 只在
+- **省上下文**：40 个 MCP 工具的 schema 约 44 KB（≈11k tokens；2026-12-07 量 23 个时是 22.8 KB，会随功能增长），每个会话都要加载；CLI 只在
   指令文件里写十几行用法（≈200 tokens）。
 - **不依赖客户端挂载 MCP**：WorkBuddy 要点「信任」、Codex 要审阅 hook hash；CLI 是进程，
   `ai-memory health` 能跑就是能跑。hook 由 `ai-memory install-hooks` 统一写进各客户端配置，
@@ -52,7 +52,7 @@ cli/
 {
   "url": "https://<memory-host>:8765/mcp",
   "token": "<AI_MEMORY_ACCESS_TOKEN>",
-  "ca": "C:\\path\\to\\ai-memory-ca.crt",
+  "ca": "<path-to>/ai-memory-ca.crt",
   "pin_sha256": "<叶证书 SHA-256，无冒号大写>",
   "timeout": 8,
   "absorb_global": false
@@ -69,7 +69,7 @@ cli/
 - 有 `ca` 文件 → `create_default_context(cafile=...)`，走严格校验（含 SAN 主机名校验）。
 - 没有 CA 文件 → 必须提供叶证书 `pin_sha256`。指纹为空或与叶证书不一致都直接断开，不会静默跳过校验。
 
-两层都比「`rejectUnauthorized:false` 一关到底」严：换证书一定会被发现。
+两层都比「`rejectUnauthorized:false` 一关到底」严：换证书一定会被发现。推荐把服务端签发 CA（如正式环境 `<app-dir>/certs/ai-memory-ca.crt`）拷到本机并填入 `ca`，同时保留 `pin_sha256` 作双保险；这样严格链校验生效，服务端换叶证书时只要还由同一 CA 签发就不用改 pin。只有确实拿不到 CA 时才退回 pin-only。
 
 ## 命令
 

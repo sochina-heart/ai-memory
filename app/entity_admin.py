@@ -104,6 +104,18 @@ def _connect() -> sqlite3.Connection:
         )
         """
     )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS entity_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            action TEXT NOT NULL,
+            alias TEXT NOT NULL,
+            canonical TEXT NOT NULL,
+            detail TEXT NOT NULL
+        )
+        """
+    )
     return connection
 
 
@@ -175,10 +187,90 @@ def list_admin() -> dict[str, Any]:
             )
     finally:
         connection.close()
-    payload: dict[str, Any] = {"ok": True, "aliases": aliases, "merges": merges, "orphans": rows}
+    payload: dict[str, Any] = {
+        "ok": True,
+        "aliases": aliases,
+        "merges": merges,
+        "orphans": rows,
+        "audits": list_audit(),
+    }
     if orphans.get("ok") is not True:
         payload["note"] = orphans.get("note") or orphans.get("error")
     return payload
+
+
+def aliases() -> dict[str, str]:
+    """All saved alias -> canonical pairs."""
+    connection = _connect()
+    try:
+        return {
+            str(row["alias"]): str(row["canonical"])
+            for row in connection.execute("SELECT alias, canonical FROM entity_alias")
+        }
+    finally:
+        connection.close()
+
+
+def record_audit(action: str, alias: str, canonical: str, detail: str = "") -> None:
+    """Append one alias-related audit row. A database error must not fail the action."""
+    try:
+        connection = _connect()
+        try:
+            connection.execute(
+                """
+                INSERT INTO entity_audit (created_at, action, alias, canonical, detail)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    datetime.now(UTC).isoformat(timespec="seconds"),
+                    str(action or "")[:64],
+                    str(alias or "")[:_NAME_CAP],
+                    str(canonical or "")[:_NAME_CAP],
+                    str(detail or "")[:400],
+                ),
+            )
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return
+
+
+def list_audit(limit: int = 30) -> list[dict[str, Any]]:
+    connection = _connect()
+    try:
+        rows = connection.execute(
+            """
+            SELECT id, created_at, action, alias, canonical, detail
+            FROM entity_audit ORDER BY id DESC LIMIT ?
+            """,
+            (max(1, min(200, int(limit))),),
+        ).fetchall()
+        return [
+            {
+                "id": int(row["id"]),
+                "created_at": str(row["created_at"]),
+                "action": str(row["action"]),
+                "alias": str(row["alias"]),
+                "canonical": str(row["canonical"]),
+                "detail": str(row["detail"]),
+            }
+            for row in rows
+        ]
+    finally:
+        connection.close()
+
+
+def delete_alias(alias: str) -> dict[str, Any]:
+    """Remove one alias row. Used when revoking an accepted alignment."""
+    left, error = _clean_name(alias, "alias")
+    if error or left is None:
+        return {"ok": False, "error": error or "alias is required"}
+    connection = _connect()
+    try:
+        cursor = connection.execute("DELETE FROM entity_alias WHERE alias = ?", (left,))
+    finally:
+        connection.close()
+    return {"ok": True, "alias": left, "deleted": cursor.rowcount > 0}
 
 
 def save_alias(alias: str, canonical: str) -> dict[str, Any]:
@@ -204,6 +296,7 @@ def save_alias(alias: str, canonical: str) -> dict[str, Any]:
         )
     finally:
         connection.close()
+    record_audit("entity_alias_saved", left, right)
     return {"ok": True, "alias": left, "canonical": right}
 
 

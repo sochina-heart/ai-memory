@@ -50,6 +50,24 @@ SECRET_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("zh_secret", re.compile(r"(?:密码|口令|密钥|秘钥|私钥)\s*[:：=]\s*\S{8,}")),
 )
 SECRET_PATTERNS = tuple(pattern for _kind, pattern in SECRET_RULES)
+# Personal information patterns. They only run when the PII switch is on, and are
+# kept separate from credential rules so existing writes stay unchanged by default.
+PII_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("email", re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")),
+    ("phone", re.compile(r"(?<!\d)(?:\+?86[-\s]?)?1[3-9]\d{9}(?!\d)")),
+    (
+        "id_card",
+        re.compile(
+            r"(?<![0-9A-Za-z])[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])"
+            r"(?:0[1-9]|[12]\d|3[01])\d{3}[0-9Xx](?![0-9A-Za-z])"
+        ),
+    ),
+)
+PII_PATTERNS = tuple(pattern for _kind, pattern in PII_RULES)
+PII_KINDS = frozenset(kind for kind, _pattern in PII_RULES)
+# Labels a local PII detector may emit. Guard's stock model only emits
+# `common_secret`; a model trained with these labels is accepted when PII is on.
+PII_MODEL_KINDS = frozenset({"email", "phone", "id_card", "person_name", "name", "address"})
 # Order is what the config page shows in its dropdown; both is the default.
 SECRET_POLICY_CHOICES = ("both", "regex", "model", "reject", "allow")
 SECRET_POLICIES = frozenset(SECRET_POLICY_CHOICES)
@@ -198,13 +216,33 @@ def entropy_spans(text: str) -> list[SecretSpan]:
     return found
 
 
-def regex_spans(text: str) -> list[SecretSpan]:
+def pii_spans(text: str) -> list[SecretSpan]:
+    """Personal-information spans from the built-in regex rules (no credentials)."""
+    found: list[SecretSpan] = []
+    for kind, pattern in PII_RULES:
+        for match in pattern.finditer(text or ""):
+            if match.start() < match.end():
+                found.append(SecretSpan(match.start(), match.end(), kind, "regex"))
+    return _cluster(found)
+
+
+def contains_pii(text: str) -> bool:
+    """True when text matches one of the built-in PII rules."""
+    return bool(pii_spans(text))
+
+
+def regex_spans(text: str, *, pii: bool = False) -> list[SecretSpan]:
     found: list[SecretSpan] = []
     for kind, pattern in SECRET_RULES:
         for match in pattern.finditer(text or ""):
             if match.start() < match.end():
                 found.append(SecretSpan(match.start(), match.end(), kind, "regex"))
     found.extend(entropy_spans(text or ""))
+    if pii:
+        for kind, pattern in PII_RULES:
+            for match in pattern.finditer(text or ""):
+                if match.start() < match.end():
+                    found.append(SecretSpan(match.start(), match.end(), kind, "regex"))
     return _cluster(found)
 
 
@@ -231,37 +269,50 @@ def _redact(text: str, spans: Sequence[SecretSpan]) -> tuple[str, tuple[str, ...
     return "".join(pieces), tuple(kinds), dict(sorted(counts.items()))
 
 
-def _model_spans(text: str, detector: SecretDetector | None) -> tuple[list[SecretSpan], str]:
+def _model_spans(
+    text: str, detector: SecretDetector | None, *, pii: bool = False
+) -> tuple[list[SecretSpan], str]:
     if detector is None:
         return [], "off"
+    allowed = {"common_secret"}
+    if pii:
+        allowed |= PII_MODEL_KINDS
+        detect = getattr(detector, "detect_pii", None)
+        if not callable(detect):
+            detect = detector.detect
+    else:
+        detect = detector.detect
     try:
-        found = detector.detect(text)
+        found = detect(text)
     except Exception:
         return [], "error"
     spans: list[SecretSpan] = []
     limit = len(text)
     for span in found or []:
-        if not isinstance(span, SecretSpan) or span.kind != "common_secret":
+        if not isinstance(span, SecretSpan) or span.kind not in allowed:
             continue
         start = max(0, span.start)
         end = min(limit, span.end)
         if start < end:
-            spans.append(SecretSpan(start, end, "common_secret", "model"))
+            spans.append(SecretSpan(start, end, span.kind, "model"))
     return _cluster(spans), "ok"
 
 
-def screen(text: str, policy: str, detector: SecretDetector | None = None) -> ScreenResult:
+def screen(
+    text: str, policy: str, detector: SecretDetector | None = None, *, pii: bool = False
+) -> ScreenResult:
     """Apply one secret policy. The detector is optional and runs outside any write lock.
 
     Policies that require the model (`reject`, `both`, `model`) reject the text
     when the detector is missing or raises, so a load failure cannot store the
     original. `regex` and `allow` still run. After a redaction, an empty result
-    or a result shorter than 30% of the original is rejected.
+    or a result shorter than 30% of the original is rejected. `pii` adds the
+    personal-information rules (and PII model labels) to the same pass.
     """
     chosen = parse_secret_policy(policy)
     raw = text or ""
-    regex = regex_spans(raw)
-    model, model_status = _model_spans(raw, detector)
+    regex = regex_spans(raw, pii=pii)
+    model, model_status = _model_spans(raw, detector, pii=pii)
     regex_only = sum(1 for span in regex if not any(_overlaps(span, other) for other in model))
     model_only = sum(1 for span in model if not any(_overlaps(span, other) for other in regex))
     overlap = len(regex) - regex_only
@@ -899,7 +950,7 @@ def stages_for_trust(tier: str, payload: Mapping[str, Any]) -> bool:
 
 # Organized products wait in the review queue. Daily summaries are included.
 # Core slots, document chunks, and command or path lines are not.
-REVIEW_TOOLS = ("distill", "evolve", "summary", "absorb", "injection", "gap_cluster")
+REVIEW_TOOLS = ("distill", "evolve", "summary", "absorb", "injection", "gap_cluster", "pii")
 REVIEW_STATUSES = ("pending", "accepted", "rejected")
 # `all` queues every eligible product; `low_trust` queues only what write-time
 # staging already held back, and lets the rest into search without a human.

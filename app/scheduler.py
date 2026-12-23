@@ -389,6 +389,42 @@ def _dedupe_review(manual: bool) -> Outcome:
     return Outcome(text=str(result.get("text") or "预审已开始"), record=False)
 
 
+def _tag_suggest(manual: bool) -> Outcome:
+    from app import tag_suggest
+
+    if not manual:
+        tag_suggest.maybe_due()
+        return Outcome(record=False)
+    result = tag_suggest.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "标签建议失败"), record=False)
+    return Outcome(text=str(result.get("text") or "标签建议已开始"), record=False)
+
+
+def _entity_align(manual: bool) -> Outcome:
+    from app import entity_align
+
+    if not manual:
+        entity_align.maybe_due()
+        return Outcome(record=False)
+    result = entity_align.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "实体对齐建议失败"), record=False)
+    return Outcome(text=str(result.get("text") or "实体对齐建议已开始"), record=False)
+
+
+def _pii_suggest(manual: bool) -> Outcome:
+    from app import pii_suggest
+
+    if not manual:
+        pii_suggest.maybe_due()
+        return Outcome(record=False)
+    result = pii_suggest.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "隐私扫描失败"), record=False)
+    return Outcome(text=str(result.get("text") or "隐私扫描已开始"), record=False)
+
+
 def _eval_feedback(_manual: bool) -> Outcome:
     from app import eval_feedback
 
@@ -509,6 +545,9 @@ JOBS: dict[str, Job] = {
         Job("triage", _triage),
         Job("dedupe_scan", _dedupe_scan, enabled=_flag("DEDUPE_SCAN")),
         Job("dedupe_review", _dedupe_review, enabled=_flag("DEDUPE_REVIEW")),
+        Job("tag_suggest", _tag_suggest, enabled=_flag("TAG_SUGGEST")),
+        Job("entity_align", _entity_align, enabled=_flag("ENTITY_ALIGN")),
+        Job("pii_suggest", _pii_suggest, enabled=_flag("PII_SUGGEST")),
         Job("summary", _summary),
         Job("backup", _backup),
         Job("eval_recall", _eval_recall, enabled=_flag("EVAL_RECALL")),
@@ -695,6 +734,24 @@ def run_due(
         dedupe_review.maybe_due()
     except Exception:
         rt.logger.exception("dedupe pre-review pass failed")
+    try:
+        from app import tag_suggest
+
+        tag_suggest.maybe_due()
+    except Exception:
+        rt.logger.exception("tag suggest pass failed")
+    try:
+        from app import entity_align
+
+        entity_align.maybe_due()
+    except Exception:
+        rt.logger.exception("entity align pass failed")
+    try:
+        from app import pii_suggest
+
+        pii_suggest.maybe_due()
+    except Exception:
+        rt.logger.exception("pii suggest pass failed")
     return (
         deadlines["backfill"],
         deadlines["evolve"],

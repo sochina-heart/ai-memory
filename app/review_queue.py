@@ -193,7 +193,8 @@ def held_ids(path: Path) -> frozenset[str]:
         connection = audit_log.connect(path)
         try:
             rows = connection.execute(
-                "SELECT memory_id FROM review_item WHERE status IN ('pending', 'rejected')"
+                "SELECT memory_id FROM review_item "
+                "WHERE status IN ('pending', 'rejected') AND tool <> 'pii'"
             ).fetchall()
         finally:
             connection.close()

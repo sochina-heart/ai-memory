@@ -4,7 +4,7 @@
 # 远端备份 → 上传 app 代码 → 重启 ai-memory-mcp.service → 验证
 # 默认不跑测试，直接部署；需要本地测试时显式加 --with-test。
 # 用法：scripts/deploy-backend.sh [--with-test] [--skip-backup]
-# 环境变量（均有默认值，可覆盖）：DEPLOY_HOST DEPLOY_PORT DEPLOY_USER REMOTE_ROOT SSH_KEY API_BASE SERVICE
+# 环境变量（均有默认值，可覆盖）：DEPLOY_HOST DEPLOY_PORT DEPLOY_USER REMOTE_ROOT SSH_KEY API_BASE SERVICE SSH_CONFIG
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -23,6 +23,9 @@ SERVICE="${SERVICE:-ai-memory-mcp.service}"
 [ -n "$DEPLOY_USER" ] || { echo "错误：请设置 DEPLOY_USER（部署目标用户）"; exit 1; }
 
 SSH_OPTS=(-p "$DEPLOY_PORT" -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new)
+if [ -n "${SSH_CONFIG:-}" ]; then
+    SSH_OPTS+=(-F "$SSH_CONFIG")
+fi
 TARGET="${DEPLOY_USER}@${DEPLOY_HOST}"
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 

@@ -2,8 +2,14 @@
 
 ## 未发布 — 2026-12-23
 
+- 21:51 前后端整包部署到 NAS 正式环境（默认关闭的新能力同步上线）：后端备份 `app.bak-20261223-215100` / `data.bak-20261223-215100`，前端产物 `index-Da3RzjQw.js` + `index-nPjfVcsH.css`，线上新接口与入口验证通过。
+- 文档清理：修正运维文档中无效环境变量 `AI_MEMORY_TLS_CA`、过时的 MCP 工具数与 schema 大小（40 个、约 44 KB / ≈11k tokens）、以及计划文档中第 6–8 项「未部署」状态；Linux 集成方案改为推荐导出服务端签发 CA 到 `~/.ai-memory-hook/ai-memory-ca.crt` 并保留 `pin_sha256` 双保险，避免只靠叶证书指纹。
+- 新增「系统设置 → 配置前缀」页与 `GET /dashboard/config/env-map` 接口：列出所有页面配置字段、对应 `AI_MEMORY_*` 环境变量、当前来源（配置档案 / 环境变量 / 代码默认）、当前值和预留的兼容别名状态；密钥类字段只显示是否已配置，不返回值。兼容别名层（`app/env_map.py` 的 `ENV_PREFIX` / `ALIAS_PREFIXES`）为后续改前缀预留，当前默认空。用例见 `tests/test_env_map.py`。
+- 新增 PII 脱敏开关与隐私建议：`AI_MEMORY_PII_REDACT`（默认关闭，热生效）在凭证脱敏外追加邮箱 / 手机号 / 证件号规则与可选模型 PII 标签，沿用 `[REDACTED:种类]` 与 `secret_ref`；新增定时任务「隐私建议」（`AI_MEMORY_PII_SUGGEST` 默认关闭，间隔 / 每轮上限可配）正则扫描项目记忆命中后只写审核队列 `tool=pii` 待审行，报告落 `data/pii-suggest/`（不含正文与命中值），接口 `GET/POST /dashboard/pii-suggest`；审核页来源新增「隐私建议」，采纳在写锁内标 `sensitivity=private`（缺到期日补 90 天）并记 `pii_private_accepted` 审计，驳回记 `pii_private_rejected`，`tool=pii` 行不触发审核门禁。用例见 `tests/test_pii.py`。
+- 新增定时任务「实体对齐建议」（`AI_MEMORY_ENTITY_ALIGN` 默认关闭，间隔 `AI_MEMORY_ENTITY_ALIGN_INTERVAL`、每轮上限 `AI_MEMORY_ENTITY_ALIGN_LIMIT`）：读 Graphiti 实体名做廉价筛选，再由对话模型给出同义 / 缩写 / 别名候选对与理由，只写建议不改图；图谱页实体管理面板新增「AI 对齐建议」，采纳只写 `entity_alias`、可撤回，确认 / 忽略 / 撤回记入新增的 `entity_audit` 表；接口 `GET/POST /dashboard/entity-align`、`POST /dashboard/entity-align/decide`。用例见 `tests/test_entity_align.py`。
+- 新增定时任务「标签与类别建议」（`AI_MEMORY_TAG_SUGGEST` 默认关闭，间隔 `AI_MEMORY_TAG_SUGGEST_INTERVAL`、每轮上限 `AI_MEMORY_TAG_SUGGEST_LIMIT`）：后台对未打标签的可见记忆生成标签建议与明显错判分类的纠正，只写建议不改记忆；累计建议落 `data/tag-suggest/`，仪表盘新增「智能诊断 → 标签建议」页（`GET/POST /dashboard/tag-suggest`、`POST /dashboard/tag-suggest/decide`），可采纳 / 忽略 / 撤回，采纳与撤回走写锁并记 `memory_audit`。用例见 `tests/test_tag_suggest.py`。
 - 管理界面新增主题切换：深空极光（默认）、苹果清透、海洋蓝调、翡翠轻商务、护眼豆沙绿、GitHub 浅色、暗夜霓虹共 7 套，导航壳 / 工作区 / 光晕统一走 CSS 变量，切换写 `html[data-theme]`，选择持久化到 `localStorage` 的 `ai-memory.theme`。入口在导航栏的主题选择器（顶栏布局在顶栏右侧，侧栏布局在侧栏底部）。
-- `scripts/deploy-frontend.sh` 新增可选 `SSH_CONFIG`，传给 ssh/scp 的 `-F`（如 `SSH_CONFIG=/dev/null` 可绕过本机异常的系统 ssh_config）；同步更新中英文 README 与运维文档。
+- `scripts/deploy-frontend.sh` 与 `scripts/deploy-backend.sh` 均新增可选 `SSH_CONFIG`，传给 ssh/scp 的 `-F`（如 `SSH_CONFIG=/dev/null` 可绕过本机异常的系统 ssh_config）；同步更新中英文 README 与运维文档。
 - 管理界面视觉收敛：7 套主题改为完整语义变量体系（底色 / 文字 / 强调 / 状态 / 导航壳 / 圆角 / 阴影），每套主题独立配色与质感；标题区改为纯色标题 + 记忆卡片徽记 + 主题色分隔线，指标卡与卡片去掉彩色渐变顶条和粉彩底，改为平底与语义细线；按钮、标签、提示条、表格、表单、分页、弹窗与滚动条全部随主题变量切换。
 - 校准按钮与筛选控件尺寸：自绘下拉跟随主题圆角与 36px 控件高度，筛选条内下拉与日期框按同级宽度对齐；按钮增加最小宽度，检索页第一行网格重排（刷新不再挤成窄条）；标签多时单行横向滚动，分段控件选中态在暗夜主题下改用对比色文字。
 - 前端重新部署到 NAS 正式环境（8443 nginx 的 `ai-memory-web`，产物 `index-D0nWSD35.js` + `index-Bb4KNDnf.css`，备份 `index.html.bak-20261223-161451`），入口 HTTP 200；同步中英文 README 与运维文档。

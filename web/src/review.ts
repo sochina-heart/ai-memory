@@ -8,6 +8,7 @@ export const REVIEW_TOOLS: { value: ReviewTool; label: string }[] = [
   { value: 'absorb', label: '吸收' },
   { value: 'injection', label: '注入标记' },
   { value: 'gap_cluster', label: '缺口聚类' },
+  { value: 'pii', label: '隐私建议' },
 ]
 
 export function reviewToolLabel(value: string): string {

@@ -3,6 +3,7 @@ import { readEnum, useRoute } from '../route.tsx'
 import { ConfigPage } from './ConfigPage.tsx'
 import { CryptoPage } from './CryptoPage.tsx'
 import { DictionaryPage } from './DictionaryPage.tsx'
+import { EnvMapPage } from './EnvMapPage.tsx'
 import { SchedulesPage } from './SchedulesPage.tsx'
 
 const TABS = [
@@ -10,6 +11,7 @@ const TABS = [
   { value: 'dicts', label: '字典管理' },
   { value: 'schedules', label: '定时任务' },
   { value: 'app', label: '应用配置' },
+  { value: 'envmap', label: '配置前缀' },
 ] as const
 
 const VALUES = TABS.map((tab) => tab.value)
@@ -33,6 +35,7 @@ export function SystemSettingsPage() {
       {tab === 'dicts' ? <DictionaryPage /> : null}
       {tab === 'schedules' ? <SchedulesPage /> : null}
       {tab === 'app' ? <ConfigPage /> : null}
+      {tab === 'envmap' ? <EnvMapPage /> : null}
     </>
   )
 }
