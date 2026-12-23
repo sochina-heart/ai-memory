@@ -720,10 +720,10 @@ td .row-actions {
   align-items: center;
 }
 
-/* 查询框吃掉剩余宽度，但设上限：不限的话它会拉到 390px，和旁边 130px 的下拉并排很失衡 */
+/* 查询框吃掉剩余宽度，但设上限：不限的话它会拉得过宽，和旁边的下拉并排失衡 */
 .fields .grow {
-  flex: 1 1 200px;
-  max-width: 20rem;
+  flex: 1 1 220px;
+  max-width: 24rem;
 }
 
 /* 标签改成横排后，输入框按 flex 吃掉剩余宽度，width:100% 会溢出 */
@@ -756,25 +756,26 @@ td .row-actions {
   white-space: nowrap;
 }
 
-/* 第一行：查询 6 列、项目 3 列、条数 2 列、刷新 1 列 */
+/* 第一行：查询 5 列、项目 3 列、条数 2 列、刷新 2 列（刷新至少 84px，不再挤成窄条） */
 .fields-search .grow {
-  grid-area: 1 / 1 / 2 / 7;
+  grid-area: 1 / 1 / 2 / 6;
   flex: none;
   max-width: none;
 }
 
 .fields-search .project-label {
-  grid-area: 1 / 7 / 2 / 10;
+  grid-area: 1 / 6 / 2 / 9;
 }
 
 .fields-search .page-size {
-  grid-area: 1 / 10 / 2 / 12;
+  grid-area: 1 / 9 / 2 / 11;
 }
 
 /* 刷新紧跟条数左对齐：不贴右缘，也不允许被拉伸成整格宽 */
 .fields-search > button {
-  grid-area: 1 / 12 / 2 / 13;
+  grid-area: 1 / 11 / 2 / 13;
   justify-self: start;
+  min-width: 84px;
 }
 
 /* 第二行：类别、模式、回看日期、范围各 3 列 */
@@ -9000,5 +9001,92 @@ html[data-theme='neon'] :focus-visible {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ==========================================================================
+   控件尺寸与宽度节奏：按钮不再被挤窄，下拉与输入框按同级宽度对齐
+   ========================================================================== */
+
+/* 自绘下拉跟随主题圆角与输入高度；小型下拉略收一档 */
+html[data-theme] .select-trigger {
+  border-radius: var(--radius-control);
+  min-height: 36px;
+  padding: 0 10px 0 12px;
+  font-size: 13px;
+}
+
+html[data-theme] .select--sm .select-trigger {
+  min-height: 32px;
+  font-size: 12.5px;
+}
+
+/* 两字动作按钮给到可读的最小宽度，避免与相邻输入框对比失衡 */
+html[data-theme] .btn {
+  min-width: 72px;
+}
+
+html[data-theme] .toolbar > button,
+html[data-theme] .fields > button,
+html[data-theme] .history-filter-actions button,
+html[data-theme] .diag-filter-actions button,
+html[data-theme] .batch-toolbar > button {
+  min-width: 80px;
+}
+
+/* 筛选条内的自绘下拉与原生输入等宽，不再被内容挤成 92px 窄条 */
+html[data-theme] .toolbar .select,
+html[data-theme] .fields .select {
+  min-width: 132px;
+}
+
+html[data-theme] .history-filter .select,
+html[data-theme] .history-filter select,
+html[data-theme] .history-filter input[type='date'] {
+  min-width: 128px;
+  width: 128px;
+}
+
+html[data-theme] .history-filter-keyword {
+  max-width: 280px;
+}
+
+html[data-theme] .pager .select--sm {
+  min-width: 76px;
+}
+
+/* 分段控件跟随主题，选中态文字用主题对比色（暗夜青底不能配白字） */
+html[data-theme] .segmented {
+  border-color: var(--control-border);
+  background: var(--surface-2);
+}
+
+html[data-theme] .segmented button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+/* 标签多时单行横向滚动，不再折成参差的两行 */
+html[data-theme] .tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+html[data-theme] .tabs button {
+  flex: none;
+  white-space: nowrap;
+}
+
+html[data-theme] .tabs button[aria-pressed='true']::after {
+  bottom: 0;
+}
+
+@media (max-width: 900px) {
+  html[data-theme] .history-filter .select,
+  html[data-theme] .history-filter select,
+  html[data-theme] .history-filter input[type='date'] {
+    width: 100%;
   }
 }
