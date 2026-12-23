@@ -40,6 +40,8 @@ JOBS: tuple[tuple[str, str, str], ...] = (
     ("tag_suggest", "标签与类别建议", "审核"),
     ("entity_align", "实体对齐建议", "审核"),
     ("pii_suggest", "隐私建议", "审核"),
+    ("fact_audit", "事实一致性校验", "审核"),
+    ("cross_scope", "跨项目迁移建议", "审核"),
     ("summary", "日终总结", "生成"),
     ("backup", "每日备份", "备份"),
     ("eval_recall", "召回测评", "测评"),
@@ -48,6 +50,8 @@ JOBS: tuple[tuple[str, str, str], ...] = (
     ("rewrite_eval", "查询改写评测", "测评"),
     ("injection_eval", "注入评测", "测评"),
     ("gap_cluster", "检索缺口聚类", "测评"),
+    ("tuning_suggest", "检索参数调优", "测评"),
+    ("gap_questions", "缺口主动提问", "测评"),
     ("conflict_review", "冲突与失效建议", "审核"),
 )
 

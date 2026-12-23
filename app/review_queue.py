@@ -194,7 +194,7 @@ def held_ids(path: Path) -> frozenset[str]:
         try:
             rows = connection.execute(
                 "SELECT memory_id FROM review_item "
-                "WHERE status IN ('pending', 'rejected') AND tool <> 'pii'"
+                "WHERE status IN ('pending', 'rejected') AND tool NOT IN ('pii', 'fact_audit')"
             ).fetchall()
         finally:
             connection.close()

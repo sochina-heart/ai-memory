@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   errorText,
   isAbort,
@@ -372,6 +372,70 @@ function JobModal({
   );
 }
 
+/** 错峰间隔：后端读运行时配置，保存后热生效。 */
+function StaggerBar({
+  stagger,
+  busy,
+  onSave,
+}: {
+  stagger: SchedulesView["stagger"];
+  busy: boolean;
+  onSave: (minutes: number) => void;
+}) {
+  const field = stagger.field;
+  const [draft, setDraft] = useState(String(stagger.value));
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraft(String(stagger.value));
+    setLocalError(null);
+  }, [stagger.value]);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const raw = draft.trim();
+    const value = Number(raw);
+    if (!raw || !Number.isInteger(value)) {
+      setLocalError("错峰间隔要填整数分钟");
+      return;
+    }
+    const low = field?.low ?? 0;
+    const high = field?.high ?? 1440;
+    if (value < low || value > high) {
+      setLocalError(`错峰间隔要在 ${low} 到 ${high} 分钟之间`);
+      return;
+    }
+    setLocalError(null);
+    onSave(value);
+  }
+
+  return (
+    <section className="config-block schedule-stagger">
+      <form className="schedule-stagger-bar" onSubmit={submit}>
+        <label>
+          <span className="form-field-label">
+            {field?.label ?? "任务错峰间隔（分钟）"}
+          </span>
+          <input
+            inputMode="numeric"
+            value={draft}
+            disabled={busy}
+            aria-label="任务错峰间隔（分钟）"
+            onChange={(event) => setDraft(event.target.value)}
+          />
+        </label>
+        <Button size="sm" type="submit" disabled={busy}>
+          保存错峰
+        </Button>
+        <span className="muted-hint">
+          相邻优先级任务按该间隔依次错开，保存后动态生效；日终总结与每日备份仍按固定钟点。
+        </span>
+      </form>
+      {localError ? <Banner tone="bad" text={localError} /> : null}
+    </section>
+  );
+}
+
 export function SchedulesPage() {
   const { token } = useSession();
   const [view, setView] = useState<SchedulesView | null>(null);
@@ -451,6 +515,17 @@ export function SchedulesPage() {
     }
   }
 
+  async function onSaveStagger(minutes: number) {
+    setBusy(true);
+    try {
+      applyResult(await saveSchedule("stagger", { stagger_minutes: minutes }, token));
+    } catch (reason: unknown) {
+      setError(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function onToggle(key: string, switchField: string, next: boolean) {
     setBusy(true);
     try {
@@ -484,6 +559,14 @@ export function SchedulesPage() {
     <div className="page wide">
       {error ? <Banner tone="bad" text={error} /> : null}
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
+
+      {view ? (
+        <StaggerBar
+          stagger={view.stagger}
+          busy={busy}
+          onSave={(minutes) => void onSaveStagger(minutes)}
+        />
+      ) : null}
 
       <section className="config-block">
         <header className="overview-head">

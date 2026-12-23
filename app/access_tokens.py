@@ -41,6 +41,7 @@ _READ = frozenset(
         "memory_core_history",
         "memory_health",
         "memory_review_list",
+        "memory_digest",
     }
 )
 _WRITE = _READ | frozenset(
@@ -177,8 +178,7 @@ def constrain(
             "project": query.get("project", ""),
             "include_global": query.get("include_global", "true") not in {"0", "false"},
             "group": query.get("group") or None,
-            "all_projects": (query.get("all_projects") or "").strip().lower()
-            in {"1", "true"},
+            "all_projects": (query.get("all_projects") or "").strip().lower() in {"1", "true"},
         }
         error = narrow(tool, args)
         if error:

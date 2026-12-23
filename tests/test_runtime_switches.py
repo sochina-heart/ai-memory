@@ -45,6 +45,7 @@ _RUNTIME_ENV_KEYS = (
     "AI_MEMORY_DEDUPE_REVIEW",
     "AI_MEMORY_DEDUPE_REVIEW_INTERVAL",
     "AI_MEMORY_BACKFILL_INTERVAL",
+    "AI_MEMORY_STAGGER_MINUTES",
     "AI_MEMORY_BACKUP_INTERVAL",
     "AI_MEMORY_ACTIVITY",
     "AI_MEMORY_ACTIVITY_ORIGINS",
@@ -120,6 +121,7 @@ def live(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         "EVOLVE_INTERVAL": rt.EVOLVE_INTERVAL,
         "COLD_INTERVAL": rt.COLD_INTERVAL,
         "PURGE_INTERVAL": rt.PURGE_INTERVAL,
+        "STAGGER_MINUTES": rt.STAGGER_MINUTES,
         "HEALTH_REPORT_INTERVAL": rt.HEALTH_REPORT_INTERVAL,
         "HEALTH_CHECK_INTERVAL": rt.HEALTH_CHECK_INTERVAL,
         "EVAL_FEEDBACK_INTERVAL": rt.EVAL_FEEDBACK_INTERVAL,
@@ -944,6 +946,32 @@ def test_schedule_page_saves_health_report_interval(
     assert payload["restart_required"] is False
     assert rt.HEALTH_REPORT_INTERVAL == 7200
     assert os.environ["AI_MEMORY_HEALTH_REPORT_INTERVAL"] == "7200"
+
+
+def test_schedule_page_saves_stagger_and_applies_live(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, live: None
+) -> None:
+    from app import dashboard, schedule_plan
+
+    store = _store(monkeypatch, tmp_path)
+    try:
+        store.save("runtime", "default", {}, {}, select=True)
+        status, payload = dashboard._schedules_config(
+            {"key": "stagger", "values": {"stagger_minutes": 5}}
+        )
+    finally:
+        store.close()
+
+    assert status == 200
+    assert payload["restart_required"] is False
+    assert rt.STAGGER_MINUTES == 5
+    assert os.environ["AI_MEMORY_STAGGER_MINUTES"] == "5"
+    assert payload["stagger"]["value"] == 5
+    assert schedule_plan.stagger_seconds("backfill") == 300.0
+    backfill = next(item for item in payload["jobs"] if item["key"] == "backfill")
+    assert "错峰 +5 分钟" in backfill["cadence"]
+    health_check = next(item for item in payload["jobs"] if item["key"] == "health_check")
+    assert "错峰 +10 分钟" in health_check["cadence"]
 
 
 def test_bad_summary_clock_falls_back_to_midnight(

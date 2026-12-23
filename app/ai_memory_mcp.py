@@ -162,9 +162,11 @@ from app.ai_memory_write import memory_delete_scope as _memory_delete_scope  # n
 from app.ai_memory_write import memory_migrate_project as _memory_migrate_project  # noqa: E402
 from app.ai_memory_write import memory_update as _memory_update  # noqa: E402
 from app.document_ingest import memory_ingest_documents as _memory_ingest_documents  # noqa: E402
+from app.git_import import memory_import_git as _memory_import_git  # noqa: E402
 from app.health_report import memory_health_report as _memory_health_report  # noqa: E402
 from app.markdown_export import memory_export_markdown as _memory_export_markdown  # noqa: E402
 from app.memory_audit import memory_audit_list as _memory_audit_list  # noqa: E402
+from app.memory_digest import memory_digest as _memory_digest  # noqa: E402
 from app.review_api import memory_review_decide as _memory_review_decide  # noqa: E402
 from app.review_api import memory_review_list as _memory_review_list  # noqa: E402
 from app.scope_groups import memory_group_bind as _memory_group_bind  # noqa: E402
@@ -211,6 +213,7 @@ def _guard(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
 memory_add = mcp.tool()(_guard(_memory_add))
 memory_search = mcp.tool()(_guard(_memory_search))
 memory_brief = mcp.tool()(_guard(_memory_brief))
+memory_digest = mcp.tool()(_guard(_memory_digest))
 memory_list = mcp.tool()(_guard(_memory_list))
 memory_update = mcp.tool()(_guard(_memory_update))
 memory_delete = mcp.tool()(_guard(_memory_delete))
@@ -242,6 +245,7 @@ memory_import = mcp.tool()(_guard(_memory_import))
 memory_ingest_documents = mcp.tool()(_guard(_memory_ingest_documents))
 memory_absorb = mcp.tool()(_guard(_memory_absorb))
 memory_import_transcripts = mcp.tool()(_guard(_memory_import_transcripts))
+memory_import_git = mcp.tool()(_guard(_memory_import_git))
 memory_skill_drafts = mcp.tool()(_guard(_memory_skill_drafts))
 memory_health = mcp.tool()(_memory_health)
 memory_token_list = mcp.tool()(_memory_token_list)
@@ -398,9 +402,7 @@ def main() -> None:
         rt.logger.info("alert webhook -> %s", alert_target)
     # Warm BM25 / embed after background workers start; never block listen.
     threading.Thread(target=bg._warmup_retrieval, name="ai-memory-warmup", daemon=True).start()
-    threading.Thread(
-        target=_warmup_onnx_models, name="ai-memory-warmup-onnx", daemon=True
-    ).start()
+    threading.Thread(target=_warmup_onnx_models, name="ai-memory-warmup-onnx", daemon=True).start()
     _serve(host, port, use_tls=use_tls, tls_cert=tls_cert, tls_key=tls_key)
 
 

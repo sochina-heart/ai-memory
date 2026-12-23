@@ -185,7 +185,7 @@ def test_schedule_page_lists_job_and_job_maps() -> None:
     assert "injection_eval" in scheduler.JOBS
     assert "injection_eval" in {key for key, _label, _group in schedule_state.JOBS}
     assert "injection_eval" in schedule_state._JOB_KEYS
-    assert schedule_plan.stagger_seconds("injection_eval") == 1260.0
+    assert schedule_plan.stagger_seconds("injection_eval") == 11400.0
     assert "injection_eval" in schedule_plan.PRIORITY
 
 
@@ -208,7 +208,7 @@ def test_maybe_due_respects_off_interval_and_busy(
     injection_eval.maybe_due()
     assert started == []
 
-    old = (datetime.now().astimezone() - timedelta(hours=2)).isoformat(timespec="seconds")
+    old = (datetime.now().astimezone() - timedelta(hours=6)).isoformat(timespec="seconds")
     state_path.write_text(json.dumps({"last_finished": old}) + "\n", encoding="utf-8")
     monkeypatch.setattr(injection_eval, "_BUSY", True)
     injection_eval.maybe_due()

@@ -18,13 +18,13 @@ from pathlib import Path
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import policy
+from app import import_support, policy  # noqa: F401 - policy kept for import callers/tests
 
 logger = logging.getLogger("ai-memory-mcp")
 
 IMPORT_SOURCE = "import:transcript"
 # Same floor as memory_absorb. Shorter text is not sent.
-MIN_TRANSCRIPT_CHARS = 120
+MIN_TRANSCRIPT_CHARS = import_support.MIN_CHARS
 # Tail window, matching the hook reader. memory_absorb then keeps the last
 # ABSORB_MAX_TRANSCRIPT characters of whatever this returns.
 IMPORT_READ_BYTES = 512 * 1024
@@ -223,7 +223,6 @@ def memory_import_transcripts(
         result.update(ok=False, error="transcript path could not be read")
         return rt._finish(result, started, "memory_import_transcripts")
     result["truncated"] = truncated
-    from app.ai_memory_background import memory_absorb
 
     for file_path in files:
         result["files"] += 1
@@ -237,12 +236,11 @@ def memory_import_transcripts(
             result["skipped"] += 1
             continue
         try:
-            outcome = memory_absorb(
+            outcome = import_support.absorb_import(
                 rendered,
                 project=project,
                 source=IMPORT_SOURCE,
                 dry_run=preview_run,
-                provenance_writer=policy.IMPORT_WRITER,
             )
         except Exception:
             logger.exception(
@@ -256,7 +254,7 @@ def memory_import_transcripts(
             result["skipped"] += 1
             continue
         result["imported"] += 1
-        result["facts"] += _fact_count(outcome, dry_run=preview_run)
+        result["facts"] += import_support.fact_count(outcome, dry_run=preview_run)
         if preview_run:
             continue
         for memory_id in outcome.get("ids") or []:
@@ -310,13 +308,3 @@ def _blocks_text(blocks: list[Any]) -> list[str]:
         if text.strip():
             found.append(text.strip())
     return found
-
-
-def _fact_count(outcome: dict[str, Any], *, dry_run: bool) -> int:
-    if dry_run:
-        preview = outcome.get("preview")
-        return len(preview) if isinstance(preview, list) else 0
-    facts = outcome.get("facts")
-    if isinstance(facts, bool) or not isinstance(facts, int) or facts < 0:
-        return 0
-    return facts

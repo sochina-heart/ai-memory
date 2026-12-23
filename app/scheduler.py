@@ -425,6 +425,56 @@ def _pii_suggest(manual: bool) -> Outcome:
     return Outcome(text=str(result.get("text") or "隐私扫描已开始"), record=False)
 
 
+def _fact_audit(manual: bool) -> Outcome:
+    from app import fact_audit
+
+    if not manual:
+        fact_audit.maybe_due()
+        return Outcome(record=False)
+    result = fact_audit.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "事实校核失败"), record=False)
+    return Outcome(text=str(result.get("text") or "事实校核已开始"), record=False)
+
+
+def _tuning_suggest(manual: bool) -> Outcome:
+    from app import tuning_suggest
+
+    if not manual:
+        tuning_suggest.maybe_due()
+        return Outcome(record=False)
+    result = tuning_suggest.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "参数调优失败"), record=False)
+    return Outcome(text=str(result.get("text") or "参数调优已开始"), record=False)
+
+
+def _gap_questions(manual: bool) -> Outcome:
+    from app import gap_questions
+
+    if not manual:
+        gap_questions.maybe_due()
+        return Outcome(record=False)
+    result = gap_questions.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "缺口提问失败"), record=False)
+    return Outcome(text=str(result.get("text") or "缺口提问已开始"), record=False)
+
+
+def _cross_scope(manual: bool) -> Outcome:
+    from app import cross_scope
+
+    if not manual:
+        cross_scope.maybe_due()
+        return Outcome(record=False)
+    result = cross_scope.start()
+    if not result.get("ok"):
+        return Outcome(
+            ok=False, text=str(result.get("error") or "跨项目迁移建议失败"), record=False
+        )
+    return Outcome(text=str(result.get("text") or "跨项目迁移建议已开始"), record=False)
+
+
 def _eval_feedback(_manual: bool) -> Outcome:
     from app import eval_feedback
 
@@ -548,6 +598,10 @@ JOBS: dict[str, Job] = {
         Job("tag_suggest", _tag_suggest, enabled=_flag("TAG_SUGGEST")),
         Job("entity_align", _entity_align, enabled=_flag("ENTITY_ALIGN")),
         Job("pii_suggest", _pii_suggest, enabled=_flag("PII_SUGGEST")),
+        Job("fact_audit", _fact_audit, enabled=_flag("FACT_AUDIT")),
+        Job("tuning_suggest", _tuning_suggest, enabled=_flag("TUNING_SUGGEST")),
+        Job("gap_questions", _gap_questions, enabled=_flag("GAP_QUESTIONS")),
+        Job("cross_scope", _cross_scope, enabled=_flag("CROSS_SCOPE")),
         Job("summary", _summary),
         Job("backup", _backup),
         Job("eval_recall", _eval_recall, enabled=_flag("EVAL_RECALL")),
@@ -752,6 +806,30 @@ def run_due(
         pii_suggest.maybe_due()
     except Exception:
         rt.logger.exception("pii suggest pass failed")
+    try:
+        from app import fact_audit
+
+        fact_audit.maybe_due()
+    except Exception:
+        rt.logger.exception("fact audit pass failed")
+    try:
+        from app import tuning_suggest
+
+        tuning_suggest.maybe_due()
+    except Exception:
+        rt.logger.exception("tuning suggest pass failed")
+    try:
+        from app import gap_questions
+
+        gap_questions.maybe_due()
+    except Exception:
+        rt.logger.exception("gap questions pass failed")
+    try:
+        from app import cross_scope
+
+        cross_scope.maybe_due()
+    except Exception:
+        rt.logger.exception("cross scope pass failed")
     return (
         deadlines["backfill"],
         deadlines["evolve"],

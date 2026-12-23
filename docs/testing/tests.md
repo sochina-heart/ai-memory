@@ -1,10 +1,6 @@
 # 测试
 
-已经进套件的行为以 `tests/` 为准。这份清单只列待生成项，已生成的用例直接进 `tests/`。
-
-当前没有待生成项。2026-12-21 的 3 份清单已全部生成：doctor 自检在 `tests/test_cli.py`，记忆标签在 `tests/test_memory_tags.py`，召回消融在 `tests/test_eval_ablate.py`；清单保留在 [pending-doctor](2026-12-21-pending-doctor.md)、[pending-tags](2026-12-21-pending-tags.md)、[pending-eval-ablate](2026-12-21-pending-eval-ablate.md) 供回溯。重排保留 MMR 池与冲突历史报告/撤回在 `tests/test_rerank_mmr_pool.py`、`tests/test_conflict_review.py`；查询改写评测对齐、检索开关记录与回归门禁在 `tests/test_eval_regression.py`（改写旧用例同步在 `tests/test_rewrite_eval.py`）；统一 LLM 观测与安全扫描 CI 在 `tests/test_llm_observe.py`、`tests/test_semgrep_rules.py`；注入评测定时任务与缺口聚类草稿在 `tests/test_injection_eval.py`、`tests/test_gap_cluster_drafts.py`。本地小模型 provider 的用例在 `tests/test_small_llm.py`；ONNX 观测、查询改写与简报压缩在 `tests/test_onnx_observability.py`、`tests/test_query_rewrite.py`、`tests/test_brief_compress.py`；查询改写评测与定时、技能草稿增强、简报压缩质量在 `tests/test_rewrite_eval.py`、`tests/test_skill_drafts_llm.py`、`tests/test_brief_eval.py`；远程重排在 `tests/test_rerank_remote.py`；安全扫描修复回归在 `tests/test_security_scan_fixes.py`。近重 AI 预审的用例在 `tests/test_dedupe_review.py` 与 `tests/test_dedupe_review_schedule.py`；答案级评测、缺口聚类和冲突建议的用例在 `tests/test_eval_answer.py`、`tests/test_gap_clusters.py`、`tests/test_conflict_review.py`。
-
-评测基线在 [eval-history.md](eval-history.md)。协议和重跑脚本是 `scripts/eval-recall.py`。召回测评与负反馈回归定时任务的接口和调度在 `tests/test_eval_recall_job.py`；服务健康检查定时任务和结果接口在 `tests/test_health_check.py`；定时任务页与运行时开关在 `tests/test_schedules_api.py`、`tests/test_runtime_switches.py`、`tests/test_scheduler.py`。
+套件行为以 `tests/` 为准。本文记录跑法、测试数据隔离约定和假对象写法。
 
 ## 跑法
 
@@ -16,6 +12,20 @@
 
 本机缺 `fcntl` 时跑不了会导入 `secret_store` 的用例，完整套件在 Linux 或正式环境上跑。不连真 Qdrant，不调嵌入或对话模型，不读仓库的 `data/`。
 
+只验证单个功能时直接指定对应测试文件，例如 `.venv/bin/python -m pytest tests/test_fact_audit.py -q`。
+
+## 主要用例落点
+
+- 事实一致性校验与定时诊断公共层：`tests/test_fact_audit.py`；检索参数调优：`tests/test_tuning_suggest.py`；缺口主动提问：`tests/test_gap_questions.py`。
+- Git 变更决策接入：`tests/test_git_import.py`（与转录导入共用 `app/import_support.py`）。
+- 知识全景：`tests/test_memory_digest.py`；跨项目迁移建议：`tests/test_cross_scope.py`。
+- 标签与类别建议、实体对齐建议、PII 脱敏与隐私建议：`tests/test_tag_suggest.py`、`tests/test_entity_align.py`、`tests/test_pii.py`。
+- 召回消融与评测回归：`tests/test_eval_ablate.py`、`tests/test_eval_regression.py`、`tests/test_eval_recall_job.py`、`tests/test_eval_answer.py`、`tests/test_rewrite_eval.py`、`tests/test_brief_eval.py`、`tests/test_rerank_remote.py`。
+- 定时任务与运行时开关：`tests/test_schedule_plan.py`（优先级错峰与 `AI_MEMORY_STAGGER_MINUTES` 动态读取/热保存）、`tests/test_schedules_api.py`、`tests/test_runtime_switches.py`、`tests/test_scheduler.py`、`tests/test_baseline_schedule.py`。
+- 缺口聚类、冲突建议、近重预审、注入评测、安全扫描：`tests/test_gap_clusters.py`、`tests/test_conflict_review.py`、`tests/test_dedupe_review.py`、`tests/test_dedupe_review_schedule.py`、`tests/test_injection_eval.py`、`tests/test_semgrep_rules.py`、`tests/test_security_scan_fixes.py`。
+- 本地小模型与 ONNX：`tests/test_small_llm.py`、`tests/test_onnx_observability.py`、`tests/test_query_rewrite.py`、`tests/test_brief_compress.py`、`tests/test_skill_drafts_llm.py`。
+- 健康检查与服务诊断：`tests/test_cli.py`、`tests/test_memory_health.py`、`tests/test_health_check.py`、`tests/test_env_map.py`。
+
 ## 测试数据的标记
 
 套件写下的数据都带标记。2026-12-13 那次活库里冒出 `srv1` / `srv2` / `sum1`，只能靠 id 不像 UUID 去猜，猜完还得手工删：
@@ -23,6 +33,8 @@
 - 进程级：`tests/conftest.py` 设 `AI_MEMORY_ORIGIN=test`，`review_queue.enqueue` 把它写进 `origin` 列（`app/data_origin.py`）。一道 `WHERE origin = 'test'` 就能把测试行和真实流量分开。
 - 用户级：新用例用 `tests/marks.py` 的 `test_user("alice")`，得到 `test:alice`。Qdrant payload 里存的也是这个 id，所以散落在向量库里的点同样可查。
 - 兜底：`live_database_guard` 夹具让任何打开仓库 `data/*.sqlite` 的用例当场失败；会话结束时若 `data/` 里的库被改过，终端会单独列出来。
+
+advisory 类后台任务的报告目录由 `app/ai_diagnostics.py` 的 `directory` 决定，用例必须把它和 `rt.BACKUP_HISTORY_DB` 指到 `tmp_path`，并隔离 `AI_MEMORY_SECRETS_PATH` / `AI_MEMORY_SECRETS_KEY_FILE` / `AI_MEMORY_SECRETS_OVERLAY`，否则报告或配置会写进仓库 `data/`。`AdvisoryTask` 实例的 `run_fn` / `start` 在构造时绑定，替换模块函数对后台线程无效，要 patch `_TASK.run_fn` 或 `_TASK.start`。
 
 清理用 `scripts/purge_test_data.py`，默认只读：
 

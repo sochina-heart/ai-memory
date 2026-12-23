@@ -2,6 +2,8 @@
 
 ## 未发布 — 2026-12-23
 
+- 定时任务错峰改为约 10 分钟一档，错峰偏移从 web 配置读取并热生效：`app/schedule_plan.py` 不再硬编码偏移表，按优先级序号 × 运行时开关 `AI_MEMORY_STAGGER_MINUTES`（默认 10 分钟，范围 0–1440，定时任务页顶部与运行时配置均可改，保存后 reload 立即生效）计算；`GET /dashboard/schedules` 返回 `stagger.value` / `stagger.field`，`POST /dashboard/schedules` 支持 `key=stagger`，分钟级冲突按同一步长顺延；`_duration` 对非整小时改为「X 小时 Y 分钟」显示。日终总结与每日备份仍按固定钟点。
+- 23:21 前后端整包部署到 NAS 正式环境（含定时任务动态错峰间隔与第 1–6 项 AI 能力）：后端备份 `app.bak-20261223-232014` / `data.bak-20261223-232014`，`ai-memory-mcp.service` active（NRestarts 0）；前端产物 `index-LXmgbeou.js` + `index-DbjgNv-9.css`，备份 `index.html.bak-20261223-232113`；8443 入口 200，`/dashboard/schedules` 返回 `stagger.value=10` 且 `backfill` / `health_check` 等已按 10 分钟步长显示错峰。
 - 21:51 前后端整包部署到 NAS 正式环境（默认关闭的新能力同步上线）：后端备份 `app.bak-20261223-215100` / `data.bak-20261223-215100`，前端产物 `index-Da3RzjQw.js` + `index-nPjfVcsH.css`，线上新接口与入口验证通过。
 - 文档清理：修正运维文档中无效环境变量 `AI_MEMORY_TLS_CA`、过时的 MCP 工具数与 schema 大小（40 个、约 44 KB / ≈11k tokens）、以及计划文档中第 6–8 项「未部署」状态；Linux 集成方案改为推荐导出服务端签发 CA 到 `~/.ai-memory-hook/ai-memory-ca.crt` 并保留 `pin_sha256` 双保险，避免只靠叶证书指纹。
 - 新增「系统设置 → 配置前缀」页与 `GET /dashboard/config/env-map` 接口：列出所有页面配置字段、对应 `AI_MEMORY_*` 环境变量、当前来源（配置档案 / 环境变量 / 代码默认）、当前值和预留的兼容别名状态；密钥类字段只显示是否已配置，不返回值。兼容别名层（`app/env_map.py` 的 `ENV_PREFIX` / `ALIAS_PREFIXES`）为后续改前缀预留，当前默认空。用例见 `tests/test_env_map.py`。
@@ -14,6 +16,9 @@
 - 校准按钮与筛选控件尺寸：自绘下拉跟随主题圆角与 36px 控件高度，筛选条内下拉与日期框按同级宽度对齐；按钮增加最小宽度，检索页第一行网格重排（刷新不再挤成窄条）；标签多时单行横向滚动，分段控件选中态在暗夜主题下改用对比色文字。
 - 前端重新部署到 NAS 正式环境（8443 nginx 的 `ai-memory-web`，产物 `index-D0nWSD35.js` + `index-Bb4KNDnf.css`，备份 `index.html.bak-20261223-161451`），入口 HTTP 200；同步中英文 README 与运维文档。
 - 补齐英文版 `docs/guides/usage.en.md` 与 `docs/operations/operations.en.md`（与中文版逐节对应、互相链接），`README.en.md` 的正文引用与文档索引优先指向英文版并保留中文版入口。
+- 文档与测试同步收尾：六项新 AI 能力的用例全部生成并仅跑对应功能测试通过；删除 `docs/testing/` 下 9 份已完成的待生成清单，`pending-tests.md` 改为 `tests.md`（保留跑法、数据标记与假对象约定并更新用例落点）；计划文档去掉已完成排期与待生成清单引用，状态随 23:08 / 23:21 两次部署更新为「已开发并部署」；中英文 README 链接同步指向 `docs/testing/tests.md`。
+- 修复 `app/dashboard.py` 的 `methods_for` 漏登记四项新诊断接口（`/dashboard/fact-audit`、`/dashboard/tuning-suggest`、`/dashboard/gap-questions`、`/dashboard/cross-scope` 及 `/dashboard/cross-scope/decide`），此前 HTTP 层在 CORS 方法表处直接返回 404；对应用例补上 `methods_for` 断言。
+- 23:07 前后端整包部署到 NAS 正式环境（六项新 AI 能力随之上线，默认关闭，web 页面可热加载开关）：后端备份 `app.bak-20261223-230621` / `data.bak-20261223-230621`，`ai-memory-mcp.service` active（NRestarts 0），Qdrant / garnet / nats / MCP transport 全部就绪；前端产物 `index-HgLkyax1.js` + `index-CMj0_eX7.css`，备份 `index.html.bak-20261223-230738`，8443 入口 200，新诊断接口经 8443 与 8765 均返回 401（路由存在、鉴权生效）。
 
 ## 未发布 — 2026-12-22
 

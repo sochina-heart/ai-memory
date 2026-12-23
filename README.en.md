@@ -39,7 +39,8 @@ multi-tenant SaaS.
 - **Operations and backups**: the dashboard manages runtime switches, config profiles, the review
   queue, retrieval gaps, graph views, activity trends, backups and scheduled tasks (including
   independent schedules and manual runs for service health checks, negative
-  feedback regression, and stock near-duplicate scans); daily local
+  feedback regression, and stock near-duplicate scans; tasks are staggered by priority and the
+  stagger step is configurable on the page and applied live); daily local
   archives, with optional FTP / S3 / WebDAV. `memory_export` / `memory_import` move between
   collections or models.
 - **Recall eval**: runs from the schedules page on an interval; `recall@5` / `top1` are a
@@ -267,7 +268,7 @@ parentheses back, and hooks run under a 3.13 interpreter would fail with a Synta
 - [Deployment and operations](docs/operations/operations.en.md) ([中文版](docs/operations/operations.md))
 - [Comparison of common memory approaches](docs/design/memory-approaches.md)
 - [Evaluation records](docs/testing/eval-history.md)
-- [Test workflow and data cleanup](docs/testing/pending-tests.md)
+- [Test workflow and data cleanup](docs/testing/tests.md)
 - [Performance measurements](docs/design/performance.md)
 - [Design trade-offs and open questions](docs/design/open-questions.md)
 - [Computations that can move into an extension](docs/design/native-extensions.md)

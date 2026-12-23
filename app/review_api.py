@@ -102,6 +102,8 @@ def decide_one(memory_id: str, decision: str) -> tuple[int, dict[str, Any]]:
         return 200, {"ok": True, "memory_id": memory_id, "status": target, "unchanged": True}
     if row["tool"] == "pii":
         return _decide_pii(memory_id, decision, target)
+    if row["tool"] == "fact_audit":
+        return _decide_fact_audit(memory_id, decision, target, row["project"] or None)
     project = row["project"] or None
     verdict = "useful" if decision == "accept" else "wrong"
     result = memory_feedback(memory_id, verdict=verdict, project=project)
@@ -206,6 +208,87 @@ def _decide_pii(memory_id: str, decision: str, target: str) -> tuple[int, dict[s
         "status": target,
         "sensitivity": "private",
         "applied": True,
+    }
+
+
+_FACT_AUDIT_KEYS = ("fact_audit", "fact_audit_score", "fact_audit_reason", "fact_audit_at")
+
+
+def _clear_fact_audit_marker(memory_id: str) -> tuple[bool, str]:
+    """Remove the suspect marker from one point. A missing marker is already clean."""
+    if rt.QDRANT_CLIENT is None:
+        return False, "memory store unavailable"
+    point = rt._load_point(memory_id)
+    if point is None:
+        return False, "memory not found"
+    payload = dict(point.payload or {})
+    if rt._is_hidden(payload):
+        return False, "memory not found"
+    if not any(key in payload for key in _FACT_AUDIT_KEYS):
+        return True, ""
+    if not rt._acquire_write_lock("fact_audit_clear"):
+        return False, "memory store is busy, retry shortly"
+    try:
+        rt.QDRANT_CLIENT.delete_payload(
+            collection_name=rt.COLLECTION,
+            keys=list(_FACT_AUDIT_KEYS),
+            points=[memory_id],
+            wait=True,
+        )
+    except Exception:
+        logger.exception("fact audit clear failed")
+        return False, "write failed"
+    finally:
+        rt.WRITE_LOCK.release()
+    return True, ""
+
+
+def _decide_fact_audit(
+    memory_id: str,
+    decision: str,
+    target: str,
+    project: str | None,
+) -> tuple[int, dict[str, Any]]:
+    """Accept clears the suspect marker; reject keeps it. Both record feedback."""
+    from app import memory_audit
+
+    cleared = False
+    if decision == "accept":
+        cleared, error = _clear_fact_audit_marker(memory_id)
+        if not cleared:
+            code = 404 if error == "memory not found" else 400
+            return code, {"ok": False, "error": error}
+    verdict = "useful" if decision == "accept" else "wrong"
+    result = memory_feedback(memory_id, verdict=verdict, project=project)
+    if not result.get("ok"):
+        error = str(result.get("error") or "review failed")
+        if error == "memory not found" and decision == "reject":
+            if not review_queue.set_status(rt.BACKUP_HISTORY_DB, memory_id, target):
+                return 503, {"ok": False, "error": "review status was not saved"}
+            return 200, {
+                "ok": True,
+                "memory_id": memory_id,
+                "status": target,
+                "verdict": verdict,
+                "gone": True,
+            }
+        code = 404 if error == "memory not found" else 400
+        return code, {"ok": False, "error": error}
+    if not review_queue.set_status(rt.BACKUP_HISTORY_DB, memory_id, target):
+        return 503, {"ok": False, "error": "review status was not saved"}
+    try:
+        action = "fact_audit_accepted" if decision == "accept" else "fact_audit_rejected"
+        memory_audit.remember(action, [memory_id], tool="fact_audit")
+    except Exception:
+        logger.warning("fact audit review audit failed", exc_info=True)
+    return 200, {
+        "ok": True,
+        "memory_id": memory_id,
+        "status": target,
+        "verdict": verdict,
+        "cleared": cleared,
+        "cite_count": result.get("cite_count"),
+        "reject_count": result.get("reject_count"),
     }
 
 
@@ -367,7 +450,8 @@ def _filters(query: Mapping[str, str], *, with_status: bool) -> tuple[dict[str, 
     if found["tool"] and found["tool"] not in policy.REVIEW_TOOLS:
         return (
             found,
-            "tool must be distill, evolve, summary, absorb, injection, gap_cluster, or pii",
+            "tool must be distill, evolve, summary, absorb, injection, gap_cluster, "
+            "pii, fact_audit, or cross_scope",
         )
     if found["status"] and found["status"] not in policy.REVIEW_STATUSES:
         return found, "status must be pending, accepted, or rejected"

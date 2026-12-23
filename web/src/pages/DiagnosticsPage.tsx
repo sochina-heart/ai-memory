@@ -5,9 +5,15 @@ import {
   decideConflict,
   decideTagSuggest,
   draftGapCluster,
+  applyTuningSuggest,
+  decideCrossScope,
   errorText,
   isAbort,
   loadBriefCompressEval,
+  loadCrossScope,
+  loadFactAudit,
+  loadGapQuestions,
+  loadTuningSuggest,
   loadConflictReview,
   loadEvalAnswer,
   loadGapClusters,
@@ -21,16 +27,29 @@ import {
   startEvalAnswer,
   startGapClusters,
   startInjectionEval,
+  startCrossScope,
+  startFactAudit,
+  startGapQuestions,
   startRewriteEval,
   startTagSuggest,
+  revertTuningSuggest,
+  startTuningSuggest,
   type BriefCompressEvalItem,
   type BriefCompressEvalView,
   type ConflictReviewView,
+  type CrossScopeSuggestion,
+  type CrossScopeView,
   type ConflictSuggestion,
   type EvalAnswerResult,
   type EvalAnswerView,
   type EvalAnswerDiagnosis,
+  type FactAuditFinding,
+  type FactAuditView,
   type GapCluster,
+  type GapQuestionItem,
+  type GapQuestionsView,
+  type TuningRow,
+  type TuningSuggestView,
   type GapClusterDraft,
   type GapClusterView,
   type InjectionRecord,
@@ -57,8 +76,12 @@ const VIEWS = [
   { value: 'answer', label: '答案评测' },
   { value: 'diagnosis', label: '诊断明细' },
   { value: 'gaps', label: '缺口聚类' },
+  { value: 'gap-questions', label: '缺口提问' },
   { value: 'conflicts', label: '冲突建议' },
+  { value: 'cross-scope', label: '跨项目迁移' },
   { value: 'tags', label: '标签建议' },
+  { value: 'fact-audit', label: '事实校验' },
+  { value: 'tuning', label: '参数调优' },
   { value: 'injections', label: '注入标记' },
   { value: 'rerank-eval', label: '重排评测' },
   { value: 'injection-eval', label: '注入评测' },
@@ -68,13 +91,25 @@ const VIEWS = [
 
 const VALUES = VIEWS.map((item) => item.value)
 
-/** 九个视图分两组：离线效果评测和日常巡检，避免一排平铺标签没有层次。 */
+/** 视图分两组：离线效果评测和日常巡检，避免一排平铺标签没有层次。 */
 const TAB_GROUPS: { label: string; tabs: string[] }[] = [
   {
     label: '效果评测',
     tabs: ['answer', 'diagnosis', 'rerank-eval', 'injection-eval', 'rewrite-eval', 'brief-compress'],
   },
-  { label: '记忆巡检', tabs: ['gaps', 'conflicts', 'tags', 'injections'] },
+  {
+    label: '记忆巡检',
+    tabs: [
+      'gaps',
+      'gap-questions',
+      'conflicts',
+      'cross-scope',
+      'tags',
+      'fact-audit',
+      'tuning',
+      'injections',
+    ],
+  },
 ]
 
 const VIEW_LABEL: Record<string, string> = Object.fromEntries(
@@ -2757,6 +2792,950 @@ function TagSuggestPanel() {
   )
 }
 
+const FACT_VERDICT_LABEL: Record<string, string> = {
+  grounded: '原文一致',
+  supported: '支持',
+  partial: '部分支持',
+  unsupported: '不支持',
+  source_missing: '缺来源',
+}
+
+function factVerdictTone(verdict: string): TagTone {
+  if (verdict === 'grounded' || verdict === 'supported') return 'success'
+  if (verdict === 'partial') return 'warning'
+  return 'danger'
+}
+
+function FactAuditPanel() {
+  const { token } = useSession()
+  const [view, setView] = useState<FactAuditView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [detail, setDetail] = useState<FactAuditFinding | null>(null)
+  const [report, setReport] = useState('')
+
+  const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
+  usePoll(view?.running, refresh)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    loadFactAudit(token, controller.signal, report || undefined)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setView(next)
+        setError(null)
+        setLoading(false)
+      })
+      .catch((reason: unknown) => {
+        if (isAbort(reason) || controller.signal.aborted) return
+        setError(errorText(reason))
+        setLoading(false)
+      })
+    return () => controller.abort()
+  }, [token, reloadKey, report])
+
+  const findingPage = useLocalPagination({
+    total: view?.findings.length ?? 0,
+    resetKey: report + ':' + textOf(view?.meta?.ran_at),
+  })
+
+  async function run() {
+    setBusy(true)
+    try {
+      const next = await startFactAudit(token)
+      setView(next)
+      setError(null)
+      setNotice(next.text ?? '事实校核已开始')
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (error) return <Banner tone="bad" text={error} />
+  if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有事实校验数据。'}</p>
+
+  const meta = view.meta
+  return (
+    <div className="diag-panel">
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
+      <DiagHead
+        title="事实校验"
+        hint="核对蒸馏事实与来源原文是否一致；疑点只标记并进审核队列，不改正文、不删除。"
+      >
+        {view.reports.length > 1 ? (
+          <label className="diag-select">
+            历史报告
+            <select value={report} onChange={(event) => setReport(event.target.value)}>
+              {view.reports.map((item) => (
+                <option key={item.name} value={item.latest ? '' : item.name}>
+                  {item.latest ? '最新' : '历史'} · {formatDateTime(item.ran_at)} ·{' '}
+                  {item.findings} 条
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <Button variant="primary" disabled={busy || view.running} onClick={run}>
+          {view.running ? '核对中…' : '运行事实校验'}
+        </Button>
+      </DiagHead>
+      {view.report_error ? <Banner tone="bad" text={view.report_error} /> : null}
+      <DiagStats
+        label="事实校验摘要"
+        items={[
+          { label: '扫描', value: countOf(meta.scanned) },
+          { label: '原文一致', value: countOf(meta.grounded) },
+          { label: '模型判定', value: countOf(meta.judged) },
+          {
+            label: '疑点',
+            value: countOf(meta.suspect),
+            tone: countOf(meta.suspect) > 0 ? 'warn' : undefined,
+          },
+          {
+            label: '失败',
+            value: countOf(meta.failed),
+            tone: countOf(meta.failed) > 0 ? 'warn' : undefined,
+          },
+        ]}
+      />
+      <DiagMeta>
+        {textOf(meta.ran_at) ? '上次运行 ' + formatDateTime(textOf(meta.ran_at)) + ' · ' : ''}
+        每轮最多 {view.limit} 条 · 只标记疑点并进审核队列，采纳 / 驳回在「审核」页处理。
+      </DiagMeta>
+      <Card
+        title="疑点事实"
+        className="diag-card"
+        actions={<span className="diag-count">{view.findings.length} 条</span>}
+      >
+        {view.findings.length === 0 ? (
+          <DiagEmpty title="还没有疑点" hint="先运行一次，与来源原文不一致的事实会列在这里。" />
+        ) : (
+          <>
+            <div className="diag-table">
+              <table className="diag-table-inner">
+                <colgroup>
+                  <col />
+                  <col style={{ width: '16%' }} />
+                  <col style={{ width: '96px' }} />
+                  <col style={{ width: '76px' }} />
+                  <col style={{ width: '24%' }} />
+                  <col style={{ width: '76px' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>事实</th>
+                    <th>来源 id</th>
+                    <th>判定</th>
+                    <th>分数</th>
+                    <th>理由</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.findings
+                    .slice(findingPage.start, findingPage.start + findingPage.pageSize)
+                    .map((item) => (
+                      <tr key={item.memory_id}>
+                        <td>
+                          <Ellipsis text={item.text} />
+                        </td>
+                        <td>
+                          <Ellipsis text={item.source_id || '—'} code />
+                        </td>
+                        <td>
+                          <Tag tone={factVerdictTone(item.verdict)}>
+                            {FACT_VERDICT_LABEL[item.verdict] ?? item.verdict}
+                          </Tag>
+                        </td>
+                        <td>{item.score}</td>
+                        <td>
+                          <Ellipsis text={item.reason || '—'} />
+                        </td>
+                        <td>
+                          <Button size="sm" onClick={() => setDetail(item)}>
+                            查看
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+            <Pager {...findingPage.pager} />
+          </>
+        )}
+      </Card>
+      {detail ? (
+        <DetailDialog
+          title="事实校验详情"
+          onClose={() => setDetail(null)}
+          items={[
+            { label: '记忆 id', value: detail.memory_id, copy: detail.memory_id, wide: true },
+            { label: '来源 id', value: detail.source_id || '—', copy: detail.source_id || undefined, wide: true },
+            { label: '范围', value: detail.project || detail.scope || '—' },
+            {
+              label: '判定',
+              value: FACT_VERDICT_LABEL[detail.verdict] ?? detail.verdict,
+            },
+            { label: '分数', value: String(detail.score) },
+            { label: '处理', value: detail.queued ? '已进审核队列' : '未入队' },
+          ]}
+          sections={[
+            { label: '待核对事实', text: detail.text },
+            { label: '来源原文', text: detail.source_text || '—' },
+            { label: '理由', text: detail.reason || '—' },
+          ]}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function tuningParamsText(params: Record<string, number> | undefined): string {
+  const entries = Object.entries(params ?? {})
+  if (!entries.length) return '当前值'
+  return entries.map(([key, value]) => key + '=' + value).join('、')
+}
+
+function TuningSuggestPanel() {
+  const { token } = useSession()
+  const [view, setView] = useState<TuningSuggestView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [report, setReport] = useState('')
+  const [confirm, setConfirm] = useState<
+    { kind: 'apply'; name: string } | { kind: 'revert' } | null
+  >(null)
+
+  const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
+  usePoll(view?.running, refresh)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    loadTuningSuggest(token, controller.signal, report || undefined)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setView(next)
+        setError(null)
+        setLoading(false)
+      })
+      .catch((reason: unknown) => {
+        if (isAbort(reason) || controller.signal.aborted) return
+        setError(errorText(reason))
+        setLoading(false)
+      })
+    return () => controller.abort()
+  }, [token, reloadKey, report])
+
+  async function run() {
+    setBusy(true)
+    try {
+      const next = await startTuningSuggest(token)
+      setView(next)
+      setError(null)
+      setNotice(next.text ?? '参数调优已开始')
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submit() {
+    if (!confirm) return
+    setBusy(true)
+    try {
+      const next =
+        confirm.kind === 'apply'
+          ? await applyTuningSuggest(token, confirm.name, view?.selected_report || undefined)
+          : await revertTuningSuggest(token)
+      setView(next)
+      setError(null)
+      setNotice(
+        confirm.kind === 'apply' ? '已应用候选参数并热生效。' : '已回滚到应用前的参数。',
+      )
+      setConfirm(null)
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (error) return <Banner tone="bad" text={error} />
+  if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有参数调优数据。'}</p>
+
+  const meta = view.meta
+  const baseline = view.baseline
+  const recommendation = view.recommendation
+  const rows: TuningRow[] = [...(baseline ? [baseline] : []), ...view.candidates]
+  const applied = view.applied && view.applied.outcome === 'applied' ? view.applied : null
+
+  return (
+    <div className="diag-panel">
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
+      <DiagHead
+        title="参数调优"
+        hint="在冻结召回题面上离线扫描 RRF / MMR / 弃答参数，只出建议；人工应用后才写入检索配置并热生效。"
+      >
+        {view.reports.length > 1 ? (
+          <label className="diag-select">
+            历史报告
+            <select value={report} onChange={(event) => setReport(event.target.value)}>
+              {view.reports.map((item) => (
+                <option key={item.name} value={item.latest ? '' : item.name}>
+                  {item.latest ? '最新' : '历史'} · {formatDateTime(item.ran_at)} ·{' '}
+                  {item.candidates} 组
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {applied ? (
+          <Button disabled={busy || view.running} onClick={() => setConfirm({ kind: 'revert' })}>
+            回滚
+          </Button>
+        ) : null}
+        <Button variant="primary" disabled={busy || view.running} onClick={run}>
+          {view.running ? '扫描中…' : '运行参数调优'}
+        </Button>
+      </DiagHead>
+      {view.report_error ? <Banner tone="bad" text={view.report_error} /> : null}
+      <DiagStats
+        label="参数调优摘要"
+        items={[
+          { label: '题数', value: countOf(meta.questions) },
+          { label: '候选', value: countOf(meta.candidates) },
+          { label: '基线 recall@5', value: baseline ? baseline.recall_at_5 : '—' },
+          { label: '基线 top1', value: baseline ? baseline.top1 : '—' },
+          {
+            label: '推荐',
+            value: recommendation ? recommendation.name : '无',
+            text: true,
+          },
+          {
+            label: '失败',
+            value: countOf(meta.failed),
+            tone: countOf(meta.failed) > 0 ? 'warn' : undefined,
+          },
+        ]}
+      />
+      <DiagMeta>
+        {textOf(meta.ran_at) ? '上次运行 ' + formatDateTime(textOf(meta.ran_at)) + ' · ' : ''}
+        每轮最多 {view.limit} 组 · 基线用当前运行时参数；推荐需通过回归门禁且优于基线才给出。
+        {view.reason ? ' ' + view.reason + '。' : ''}
+        {applied
+          ? ' 已应用：' +
+            applied.name +
+            '（' +
+            tuningParamsText(applied.params) +
+            '，' +
+            formatDateTime(applied.applied_at) +
+            '），可回滚。'
+          : ''}
+      </DiagMeta>
+      {view.regressions.length > 0 ? (
+        <Banner tone="bad" text={'基线相对上次报告出现回归问题 ' + view.regressions.length + ' 项，已告警。'} />
+      ) : null}
+      <Card
+        title="候选配置"
+        className="diag-card"
+        actions={<span className="diag-count">{view.candidates.length} 组</span>}
+      >
+        {rows.length === 0 ? (
+          <DiagEmpty title="还没有候选" hint="先运行一次，候选配置会按指标列在这里。" />
+        ) : (
+          <div className="diag-table">
+            <table className="diag-table-inner">
+              <colgroup>
+                <col />
+                <col style={{ width: '26%' }} />
+                <col style={{ width: '92px' }} />
+                <col style={{ width: '76px' }} />
+                <col style={{ width: '84px' }} />
+                <col style={{ width: '86px' }} />
+                <col style={{ width: '80px' }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>配置</th>
+                  <th>参数</th>
+                  <th>recall@5</th>
+                  <th>top1</th>
+                  <th>p99</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => {
+                  const isBaseline = row.name === 'baseline'
+                  const isRecommended = recommendation?.name === row.name
+                  return (
+                    <tr key={row.name}>
+                      <td>
+                        <Ellipsis text={row.name} code />
+                      </td>
+                      <td>
+                        <Ellipsis text={tuningParamsText(row.params)} />
+                      </td>
+                      <td>{row.recall_at_5}</td>
+                      <td>{row.top1}</td>
+                      <td>{row.p99_ms}ms</td>
+                      <td>
+                        {isBaseline ? (
+                          <Tag tone="info">基线</Tag>
+                        ) : isRecommended ? (
+                          <Tag tone="success">推荐</Tag>
+                        ) : (
+                          <span className="diag-sub">候选</span>
+                        )}
+                      </td>
+                      <td>
+                        {isRecommended ? (
+                          <Button
+                            size="sm"
+                            disabled={busy || view.running}
+                            onClick={() => setConfirm({ kind: 'apply', name: row.name })}
+                          >
+                            应用
+                          </Button>
+                        ) : (
+                          <span className="diag-sub">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+      {confirm ? (
+        <ConfirmDialog
+          title={confirm.kind === 'apply' ? '应用候选参数' : '回滚检索参数'}
+          body={
+            confirm.kind === 'apply'
+              ? '会把候选「' + confirm.name + '」写入检索调参配置并热生效，可随后回滚。'
+              : '会恢复应用前保存的检索参数并热生效。'
+          }
+          confirmLabel={confirm.kind === 'apply' ? '应用' : '回滚'}
+          danger={confirm.kind === 'apply'}
+          busy={busy}
+          onConfirm={submit}
+          onCancel={() => setConfirm(null)}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function GapQuestionsPanel() {
+  const { token } = useSession()
+  const [view, setView] = useState<GapQuestionsView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [detail, setDetail] = useState<GapQuestionItem | null>(null)
+  const [report, setReport] = useState('')
+
+  const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
+  usePoll(view?.running, refresh)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    loadGapQuestions(token, controller.signal, report || undefined)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setView(next)
+        setError(null)
+        setLoading(false)
+      })
+      .catch((reason: unknown) => {
+        if (isAbort(reason) || controller.signal.aborted) return
+        setError(errorText(reason))
+        setLoading(false)
+      })
+    return () => controller.abort()
+  }, [token, reloadKey, report])
+
+  const questionPage = useLocalPagination({
+    total: view?.questions.length ?? 0,
+    resetKey: report + ':' + textOf(view?.meta?.ran_at),
+  })
+
+  async function run() {
+    setBusy(true)
+    try {
+      const next = await startGapQuestions(token)
+      setView(next)
+      setError(null)
+      setNotice(next.text ?? '缺口提问已开始')
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (error) return <Banner tone="bad" text={error} />
+  if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有缺口提问数据。'}</p>
+
+  const meta = view.meta
+  return (
+    <div className="diag-panel">
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
+      <DiagHead
+        title="缺口提问"
+        hint="把最新缺口聚类翻译成可以直接问用户的问题，附来源缺口行；只读导出，不写记忆。"
+      >
+        {view.reports.length > 1 ? (
+          <label className="diag-select">
+            历史报告
+            <select value={report} onChange={(event) => setReport(event.target.value)}>
+              {view.reports.map((item) => (
+                <option key={item.name} value={item.latest ? '' : item.name}>
+                  {item.latest ? '最新' : '历史'} · {formatDateTime(item.ran_at)} ·{' '}
+                  {item.questions} 条
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {view.export ? <CopyButton text={view.export} label="复制清单" /> : null}
+        <Button variant="primary" disabled={busy || view.running} onClick={run}>
+          {view.running ? '生成中…' : '生成提问清单'}
+        </Button>
+      </DiagHead>
+      {view.report_error ? <Banner tone="bad" text={view.report_error} /> : null}
+      <DiagStats
+        label="缺口提问摘要"
+        items={[
+          { label: '簇', value: countOf(meta.clusters) },
+          { label: '问题', value: countOf(meta.questions) },
+          {
+            label: '回退',
+            value: countOf(meta.failed),
+            tone: countOf(meta.failed) > 0 ? 'warn' : undefined,
+          },
+        ]}
+      />
+      <DiagMeta>
+        {textOf(meta.ran_at) ? '上次运行 ' + formatDateTime(textOf(meta.ran_at)) + ' · ' : ''}
+        每轮最多 {view.limit} 个簇 · 问题文本已过凭证与 PII 检查；回答继续走 memory_add，不在这里写入。
+      </DiagMeta>
+      <Card
+        title="待补充问题"
+        className="diag-card"
+        actions={<span className="diag-count">{view.questions.length} 条</span>}
+      >
+        {view.questions.length === 0 ? (
+          <DiagEmpty title="还没有问题" hint="先运行一次缺口聚类，再生成提问清单。" />
+        ) : (
+          <>
+            <div className="diag-table">
+              <table className="diag-table-inner">
+                <colgroup>
+                  <col />
+                  <col style={{ width: '18%' }} />
+                  <col style={{ width: '14%' }} />
+                  <col style={{ width: '84px' }} />
+                  <col style={{ width: '22%' }} />
+                  <col style={{ width: '76px' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>问题</th>
+                    <th>主题</th>
+                    <th>缺口 id</th>
+                    <th>来源</th>
+                    <th>理由</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.questions
+                    .slice(questionPage.start, questionPage.start + questionPage.pageSize)
+                    .map((item) => (
+                      <tr key={item.question_id}>
+                        <td>
+                          <Ellipsis text={item.question} />
+                        </td>
+                        <td>
+                          <Ellipsis text={item.label} />
+                        </td>
+                        <td>
+                          <Ellipsis text={item.gap_ids.join(',') || '—'} code />
+                        </td>
+                        <td>
+                          <span className="diag-sub">{item.source}</span>
+                        </td>
+                        <td>
+                          <Ellipsis text={item.reason || '—'} />
+                        </td>
+                        <td>
+                          <Button size="sm" onClick={() => setDetail(item)}>
+                            查看
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+            <Pager {...questionPage.pager} />
+          </>
+        )}
+      </Card>
+      {detail ? (
+        <DetailDialog
+          title="缺口提问详情"
+          onClose={() => setDetail(null)}
+          items={[
+            { label: '问题 id', value: detail.question_id, copy: detail.question_id, wide: true },
+            { label: '主题', value: detail.label },
+            { label: '缺口 id', value: detail.gap_ids.join(',') || '—', wide: true },
+            { label: '来源', value: detail.source },
+          ]}
+          sections={[
+            { label: '问题', text: detail.question },
+            { label: '代表查询', text: detail.queries.join('\n') || '—' },
+            { label: '补充建议', text: detail.suggestion || '—' },
+            { label: '理由', text: detail.reason || '—' },
+          ]}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function CrossScopePanel() {
+  const { token } = useSession()
+  const [view, setView] = useState<CrossScopeView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [detail, setDetail] = useState<CrossScopeSuggestion | null>(null)
+  const [report, setReport] = useState('')
+  const [pending, setPending] = useState<{
+    suggestion: CrossScopeSuggestion
+    decision: 'accepted' | 'dismissed' | 'revoked'
+  } | null>(null)
+
+  const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
+  usePoll(view?.running, refresh)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    loadCrossScope(token, controller.signal, report || undefined)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setView(next)
+        setError(null)
+        setLoading(false)
+      })
+      .catch((reason: unknown) => {
+        if (isAbort(reason) || controller.signal.aborted) return
+        setError(errorText(reason))
+        setLoading(false)
+      })
+    return () => controller.abort()
+  }, [token, reloadKey, report])
+
+  const suggestionPage = useLocalPagination({
+    total: view?.suggestions.length ?? 0,
+    resetKey: report + ':' + textOf(view?.meta?.ran_at),
+  })
+
+  async function run() {
+    setBusy(true)
+    try {
+      const next = await startCrossScope(token)
+      setView(next)
+      setError(null)
+      setNotice(next.text ?? '跨项目迁移建议已开始')
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submit() {
+    if (!pending) return
+    setBusy(true)
+    try {
+      const next = await decideCrossScope(
+        pending.suggestion.suggestion_id,
+        pending.decision,
+        token,
+        view?.selected_report || undefined,
+      )
+      setView(next)
+      setError(null)
+      setNotice(
+        pending.decision === 'revoked'
+          ? '已撤回并删除目标项目里的候选记忆。'
+          : pending.decision === 'accepted'
+            ? next.decided?.applied
+              ? '已采纳，候选记忆已写入目标项目 staging 并进入审核队列。'
+              : '已记录确认，未写入目标项目。'
+            : '已记录忽略。',
+      )
+      setPending(null)
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (error) return <Banner tone="bad" text={error} />
+  if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有跨项目迁移数据。'}</p>
+
+  const meta = view.meta
+  return (
+    <div className="diag-panel">
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
+      <DiagHead
+        title="跨项目迁移"
+        hint="按共享标签找跨项目相似经验并让模型判断是否值得迁移；采纳后只写入目标项目 staging 并进审核队列。"
+      >
+        {view.reports.length > 1 ? (
+          <label className="diag-select">
+            历史报告
+            <select value={report} onChange={(event) => setReport(event.target.value)}>
+              {view.reports.map((item) => (
+                <option key={item.name} value={item.latest ? '' : item.name}>
+                  {item.latest ? '最新' : '历史'} · {formatDateTime(item.ran_at)} ·{' '}
+                  {item.suggestions} 条
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <Button variant="primary" disabled={busy || view.running} onClick={run}>
+          {view.running ? '生成中…' : '生成迁移建议'}
+        </Button>
+      </DiagHead>
+      {view.report_error ? <Banner tone="bad" text={view.report_error} /> : null}
+      <DiagStats
+        label="跨项目迁移摘要"
+        items={[
+          { label: '扫描', value: countOf(meta.scanned) },
+          { label: '候选', value: countOf(meta.candidates) },
+          { label: '建议', value: countOf(meta.suggested) },
+          { label: '忽略', value: countOf(meta.ignored) },
+          {
+            label: '失败',
+            value: countOf(meta.failed),
+            tone: countOf(meta.failed) > 0 ? 'warn' : undefined,
+          },
+        ]}
+      />
+      <DiagMeta>
+        {textOf(meta.ran_at) ? '上次运行 ' + formatDateTime(textOf(meta.ran_at)) + ' · ' : ''}
+        每轮最多 {view.limit} 条建议 · 只处理带标签的项目记忆；跳过私密、已失效、核心槽、摘要、文档块和已暂存条目。
+      </DiagMeta>
+      <Card
+        title="迁移建议"
+        className="diag-card"
+        actions={<span className="diag-count">{view.suggestions.length} 条</span>}
+      >
+        {view.suggestions.length === 0 ? (
+          <DiagEmpty title="还没有建议" hint="先运行一次，跨项目相似经验会按分数列在这里。" />
+        ) : (
+          <>
+            <div className="diag-table">
+              <table className="diag-table-inner">
+                <colgroup>
+                  <col />
+                  <col style={{ width: '200px' }} />
+                  <col style={{ width: '16%' }} />
+                  <col style={{ width: '64px' }} />
+                  <col style={{ width: '20%' }} />
+                  <col style={{ width: '84px' }} />
+                  <col style={{ width: '190px' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>经验</th>
+                    <th>来源 → 目标</th>
+                    <th>共享标签</th>
+                    <th>分数</th>
+                    <th>理由</th>
+                    <th>状态</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.suggestions
+                    .slice(suggestionPage.start, suggestionPage.start + suggestionPage.pageSize)
+                    .map((item) => (
+                      <tr key={item.suggestion_id}>
+                        <td>
+                          <Ellipsis text={item.source_text} />
+                        </td>
+                        <td>
+                          <Ellipsis text={item.source_project + ' → ' + item.target_project} />
+                        </td>
+                        <td>
+                          <Ellipsis text={item.shared_tags.join('、') || '—'} />
+                        </td>
+                        <td>{item.score}</td>
+                        <td>
+                          <Ellipsis text={item.reason || '—'} />
+                        </td>
+                        <td>
+                          {item.decision ? (
+                            <Tag
+                              tone={
+                                item.decision.decision === 'accepted'
+                                  ? 'success'
+                                  : item.decision.decision === 'revoked'
+                                    ? 'warning'
+                                    : 'info'
+                              }
+                            >
+                              {item.decision.decision === 'accepted'
+                                ? '已采纳'
+                                : item.decision.decision === 'revoked'
+                                  ? '已撤回'
+                                  : '已忽略'}
+                            </Tag>
+                          ) : (
+                            <span className="diag-sub">待处理</span>
+                          )}
+                        </td>
+                        <td>
+                          <div className="row-actions">
+                            <Button size="sm" onClick={() => setDetail(item)}>
+                              查看
+                            </Button>
+                            {item.decision?.decision === 'accepted' && item.decision.applied ? (
+                              <Button
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => setPending({ suggestion: item, decision: 'revoked' })}
+                              >
+                                撤回
+                              </Button>
+                            ) : !item.decision || item.decision.decision === 'revoked' ? (
+                              <>
+                                <Button
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setPending({ suggestion: item, decision: 'accepted' })
+                                  }
+                                >
+                                  采纳
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setPending({ suggestion: item, decision: 'dismissed' })
+                                  }
+                                >
+                                  忽略
+                                </Button>
+                              </>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+            <Pager {...suggestionPage.pager} />
+          </>
+        )}
+      </Card>
+      {detail ? (
+        <DetailDialog
+          title="跨项目迁移详情"
+          onClose={() => setDetail(null)}
+          items={[
+            { label: '建议 id', value: detail.suggestion_id, copy: detail.suggestion_id, wide: true },
+            { label: '来源记忆', value: detail.source_id, copy: detail.source_id, wide: true },
+            { label: '来源项目', value: detail.source_project || '—' },
+            { label: '目标项目', value: detail.target_project || '—' },
+            { label: '来源分类', value: detail.source_category || '—' },
+            { label: '共享标签', value: detail.shared_tags.join('、') || '—', wide: true },
+            { label: '相似度分数', value: String(detail.score) },
+            { label: '锚点记忆', value: detail.anchor_id, copy: detail.anchor_id, wide: true },
+            {
+              label: '处理状态',
+              value: detail.decision
+                ? detail.decision.decision === 'accepted'
+                  ? '已采纳'
+                  : detail.decision.decision === 'revoked'
+                    ? '已撤回'
+                    : '已忽略'
+                : '待处理',
+            },
+          ]}
+          sections={[
+            { label: '来源经验', text: detail.source_text },
+            { label: '目标项目锚点记忆', text: detail.anchor_text || '—' },
+            { label: '理由', text: detail.reason || '—' },
+          ]}
+        />
+      ) : null}
+      {pending ? (
+        <ConfirmDialog
+          title={
+            pending.decision === 'revoked'
+              ? '撤回已采纳的迁移建议'
+              : pending.decision === 'accepted'
+                ? '采纳这条迁移建议'
+                : '忽略这条迁移建议'
+          }
+          body={
+            pending.decision === 'revoked'
+              ? '会删除目标项目里生成的候选记忆（若已确认则需到记忆管理处理）。'
+              : pending.decision === 'accepted'
+                ? '会把这条经验写入目标项目「' +
+                  pending.suggestion.target_project +
+                  '」的 staging 并进入审核队列，再按审核流程采纳或驳回。'
+                : '只记录忽略，不修改记忆。'
+          }
+          confirmLabel={
+            pending.decision === 'revoked'
+              ? '撤回'
+              : pending.decision === 'accepted'
+                ? '采纳'
+                : '忽略'
+          }
+          danger={pending.decision === 'accepted'}
+          busy={busy}
+          onConfirm={submit}
+          onCancel={() => setPending(null)}
+        />
+      ) : null}
+    </div>
+  )
+}
+
 export function DiagnosticsPage() {
   const { params, setQuery } = useRoute()
   const tab = readEnum(params, 'tab', VALUES, 'answer')
@@ -2769,8 +3748,12 @@ export function DiagnosticsPage() {
       {tab === 'answer' ? <AnswerPanel /> : null}
       {tab === 'diagnosis' ? <DiagnosisPanel /> : null}
       {tab === 'gaps' ? <GapPanel /> : null}
+      {tab === 'gap-questions' ? <GapQuestionsPanel /> : null}
       {tab === 'conflicts' ? <ConflictPanel /> : null}
+      {tab === 'cross-scope' ? <CrossScopePanel /> : null}
       {tab === 'tags' ? <TagSuggestPanel /> : null}
+      {tab === 'fact-audit' ? <FactAuditPanel /> : null}
+      {tab === 'tuning' ? <TuningSuggestPanel /> : null}
       {tab === 'injections' ? <InjectionPanel /> : null}
       {tab === 'rerank-eval' ? <OnnxEvalPanel kind="rerank" /> : null}
       {tab === 'injection-eval' ? <OnnxEvalPanel kind="injection" /> : null}

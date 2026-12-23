@@ -8,6 +8,8 @@ const TONES: Record<string, TagTone> = {
   absorb: 'info',
   injection: 'danger',
   pii: 'warning',
+  fact_audit: 'info',
+  cross_scope: 'success',
 }
 
 /** 来源标签：不同来源用不同底色，日终总结另加「不进检索」。 */

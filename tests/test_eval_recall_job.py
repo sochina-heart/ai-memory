@@ -246,7 +246,7 @@ def test_maybe_due_without_questions_records_once_per_interval(
     assert cli.scored == []
 
     # 过了间隔再问一次，才记新的一笔。
-    _write_state(_ago(hours=2))
+    _write_state(_ago(hours=5))
     eval_recall.maybe_due()
     assert len(_rows()) == 2
     assert cli.generated == []

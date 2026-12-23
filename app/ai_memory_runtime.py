@@ -222,6 +222,32 @@ ENTITY_ALIGN_LIMIT = 20
 PII_SUGGEST = _env_bool("AI_MEMORY_PII_SUGGEST", False)
 PII_SUGGEST_INTERVAL = 86400
 PII_SUGGEST_LIMIT = 30
+# Scheduled fact consistency audit. Off by default; it only marks suspect facts
+# and queues a review row, never edits, hides or deletes a memory.
+FACT_AUDIT = _env_bool("AI_MEMORY_FACT_AUDIT", False)
+FACT_AUDIT_INTERVAL = 86400
+FACT_AUDIT_LIMIT = 30
+# Scheduled retrieval-parameter sweep. Off by default; it only writes an
+# advisory report and never changes runtime values by itself.
+TUNING_SUGGEST = _env_bool("AI_MEMORY_TUNING_SUGGEST", False)
+TUNING_SUGGEST_INTERVAL = 86400
+TUNING_SUGGEST_LIMIT = 8
+# Scheduled gap-to-question list. Off by default; read-only, never writes memory.
+GAP_QUESTIONS = _env_bool("AI_MEMORY_GAP_QUESTIONS", False)
+GAP_QUESTIONS_INTERVAL = 86400
+GAP_QUESTIONS_LIMIT = 10
+# Git commit/diff import tool. Off by default; only exposes the read-only
+# staging import path when explicitly enabled.
+GIT_IMPORT = _env_bool("AI_MEMORY_GIT_IMPORT", False)
+# On-demand scope knowledge digest (tool memory_digest). Off by default; when
+# off or generation fails it falls back to the existing brief.
+DIGEST = _env_bool("AI_MEMORY_DIGEST", False)
+DIGEST_TTL = 300.0
+# Scheduled cross-project transfer suggestions. Off by default; advisory only,
+# accepting a suggestion writes a staged candidate in the target project.
+CROSS_SCOPE = _env_bool("AI_MEMORY_CROSS_SCOPE", False)
+CROSS_SCOPE_INTERVAL = 86400
+CROSS_SCOPE_LIMIT = 20
 # 1 keeps pure relevance. Lower values push near-copy hits down the search list.
 MMR_LAMBDA = _env_float("AI_MEMORY_MMR_LAMBDA", 0.7)
 BM25_CJK_UNIGRAM = _env_bool("AI_MEMORY_BM25_CJK_UNIGRAM", False)
@@ -303,6 +329,10 @@ SMALL_LLM_TASK_NAMES = (
     "query_rewrite",
     "brief_compress",
     "skill_draft",
+    "fact_audit",
+    "gap_questions",
+    "digest",
+    "cross_scope",
 )
 _SMALL_LLM_DEFAULT_TASKS = (
     "summary",
@@ -343,6 +373,7 @@ def reload_operator_switches() -> None:
     global TRUST_LOW, TRUST_HIGH, TRUST_DEFAULT, RERANK_BUCKET_LEARN
     global EVOLVE, DAILY_SUMMARY, COLD, PURGE, SUMMARY_AT
     global BACKFILL_INTERVAL, EVOLVE_INTERVAL, COLD_INTERVAL, PURGE_INTERVAL
+    global STAGGER_MINUTES
     global WORKFLOW_REVIEW_SWEEP, WORKFLOW_REVIEW_SWEEP_INTERVAL
     global WORKFLOW_REVIEW_TTL_DAYS, WORKFLOW_REVIEW_BATCH
     global SCAN_PAGE, SCAN_PAGES, SCAN_GAP, TALLY, TALLY_INTERVAL, HEALTH_REPORT_INTERVAL
@@ -373,6 +404,12 @@ def reload_operator_switches() -> None:
     global TAG_SUGGEST, TAG_SUGGEST_INTERVAL, TAG_SUGGEST_LIMIT
     global ENTITY_ALIGN, ENTITY_ALIGN_INTERVAL, ENTITY_ALIGN_LIMIT
     global PII_REDACT, PII_SUGGEST, PII_SUGGEST_INTERVAL, PII_SUGGEST_LIMIT
+    global FACT_AUDIT, FACT_AUDIT_INTERVAL, FACT_AUDIT_LIMIT
+    global TUNING_SUGGEST, TUNING_SUGGEST_INTERVAL, TUNING_SUGGEST_LIMIT
+    global GAP_QUESTIONS, GAP_QUESTIONS_INTERVAL, GAP_QUESTIONS_LIMIT
+    global GIT_IMPORT
+    global DIGEST, DIGEST_TTL
+    global CROSS_SCOPE, CROSS_SCOPE_INTERVAL, CROSS_SCOPE_LIMIT
     global LOG_LEVEL, WRITE_LOCK_TIMEOUT, WRITE_LOCK_WARN_S
     global HYBRID_RRF_K, HYBRID_W_DENSE, HYBRID_W_BM25, HYBRID_W_ENTITY
     global MMR_LAMBDA, DENSE_MIN_SCORE, ABSTAIN_COSINE_MIN, MAX_QUERY_CHARS
@@ -418,6 +455,9 @@ def reload_operator_switches() -> None:
     EVOLVE_INTERVAL = max(300, _env_int("AI_MEMORY_EVOLVE_INTERVAL", 1800))
     COLD_INTERVAL = max(300, _env_int("AI_MEMORY_COLD_INTERVAL", 3600))
     PURGE_INTERVAL = max(3600, _env_int("AI_MEMORY_PURGE_INTERVAL", 30 * 24 * 3600))
+    # Spacing between staggered periodic jobs, in minutes. Read per scheduling
+    # decision so a page save changes the next slot without a restart.
+    STAGGER_MINUTES = _bounded_switch("AI_MEMORY_STAGGER_MINUTES", 10, 0, 1440)
     # Unset keys keep these defaults. A page save rewrites the globals here.
     WORKFLOW_REVIEW_SWEEP = _env_bool("AI_MEMORY_WORKFLOW_REVIEW_SWEEP", True)
     WORKFLOW_REVIEW_SWEEP_INTERVAL = _bounded_switch(
@@ -546,6 +586,25 @@ def reload_operator_switches() -> None:
     PII_SUGGEST = _env_bool("AI_MEMORY_PII_SUGGEST", False)
     PII_SUGGEST_INTERVAL = _bounded_switch("AI_MEMORY_PII_SUGGEST_INTERVAL", 86400, 3600, 31622400)
     PII_SUGGEST_LIMIT = _bounded_switch("AI_MEMORY_PII_SUGGEST_LIMIT", 30, 1, 200)
+    FACT_AUDIT = _env_bool("AI_MEMORY_FACT_AUDIT", False)
+    FACT_AUDIT_INTERVAL = _bounded_switch("AI_MEMORY_FACT_AUDIT_INTERVAL", 86400, 3600, 31622400)
+    FACT_AUDIT_LIMIT = _bounded_switch("AI_MEMORY_FACT_AUDIT_LIMIT", 30, 1, 200)
+    TUNING_SUGGEST = _env_bool("AI_MEMORY_TUNING_SUGGEST", False)
+    TUNING_SUGGEST_INTERVAL = _bounded_switch(
+        "AI_MEMORY_TUNING_SUGGEST_INTERVAL", 86400, 3600, 31622400
+    )
+    TUNING_SUGGEST_LIMIT = _bounded_switch("AI_MEMORY_TUNING_SUGGEST_LIMIT", 8, 1, 50)
+    GAP_QUESTIONS = _env_bool("AI_MEMORY_GAP_QUESTIONS", False)
+    GAP_QUESTIONS_INTERVAL = _bounded_switch(
+        "AI_MEMORY_GAP_QUESTIONS_INTERVAL", 86400, 3600, 31622400
+    )
+    GAP_QUESTIONS_LIMIT = _bounded_switch("AI_MEMORY_GAP_QUESTIONS_LIMIT", 10, 1, 50)
+    GIT_IMPORT = _env_bool("AI_MEMORY_GIT_IMPORT", False)
+    DIGEST = _env_bool("AI_MEMORY_DIGEST", False)
+    DIGEST_TTL = max(0.0, _env_float("AI_MEMORY_DIGEST_TTL", 300.0))
+    CROSS_SCOPE = _env_bool("AI_MEMORY_CROSS_SCOPE", False)
+    CROSS_SCOPE_INTERVAL = _bounded_switch("AI_MEMORY_CROSS_SCOPE_INTERVAL", 86400, 3600, 31622400)
+    CROSS_SCOPE_LIMIT = _bounded_switch("AI_MEMORY_CROSS_SCOPE_LIMIT", 20, 1, 100)
     summary_raw = _env("AI_MEMORY_SUMMARY_AT", "")
     SUMMARY_AT = policy.parse_clock(summary_raw, (0, 0))
     if summary_raw.strip() and policy.parse_clock(summary_raw, (-1, -1)) == (-1, -1):
@@ -1026,6 +1085,23 @@ PII_REDACT = _env_bool("AI_MEMORY_PII_REDACT", False)
 PII_SUGGEST = _env_bool("AI_MEMORY_PII_SUGGEST", False)
 PII_SUGGEST_INTERVAL = _bounded_switch("AI_MEMORY_PII_SUGGEST_INTERVAL", 86400, 3600, 31622400)
 PII_SUGGEST_LIMIT = _bounded_switch("AI_MEMORY_PII_SUGGEST_LIMIT", 30, 1, 200)
+FACT_AUDIT = _env_bool("AI_MEMORY_FACT_AUDIT", False)
+FACT_AUDIT_INTERVAL = _bounded_switch("AI_MEMORY_FACT_AUDIT_INTERVAL", 86400, 3600, 31622400)
+FACT_AUDIT_LIMIT = _bounded_switch("AI_MEMORY_FACT_AUDIT_LIMIT", 30, 1, 200)
+TUNING_SUGGEST = _env_bool("AI_MEMORY_TUNING_SUGGEST", False)
+TUNING_SUGGEST_INTERVAL = _bounded_switch(
+    "AI_MEMORY_TUNING_SUGGEST_INTERVAL", 86400, 3600, 31622400
+)
+TUNING_SUGGEST_LIMIT = _bounded_switch("AI_MEMORY_TUNING_SUGGEST_LIMIT", 8, 1, 50)
+GAP_QUESTIONS = _env_bool("AI_MEMORY_GAP_QUESTIONS", False)
+GAP_QUESTIONS_INTERVAL = _bounded_switch("AI_MEMORY_GAP_QUESTIONS_INTERVAL", 86400, 3600, 31622400)
+GAP_QUESTIONS_LIMIT = _bounded_switch("AI_MEMORY_GAP_QUESTIONS_LIMIT", 10, 1, 50)
+GIT_IMPORT = _env_bool("AI_MEMORY_GIT_IMPORT", False)
+DIGEST = _env_bool("AI_MEMORY_DIGEST", False)
+DIGEST_TTL = max(0.0, _env_float("AI_MEMORY_DIGEST_TTL", 300.0))
+CROSS_SCOPE = _env_bool("AI_MEMORY_CROSS_SCOPE", False)
+CROSS_SCOPE_INTERVAL = _bounded_switch("AI_MEMORY_CROSS_SCOPE_INTERVAL", 86400, 3600, 31622400)
+CROSS_SCOPE_LIMIT = _bounded_switch("AI_MEMORY_CROSS_SCOPE_LIMIT", 20, 1, 100)
 VERSION_CHAIN_MAX = 32
 _COLD_SCROLL_OFFSET: Any = None
 # Backfill and evolve resume here so a quiet collection is not reread from the first id.
@@ -1038,6 +1114,8 @@ BRIEF_CACHE_TTL = max(0.0, _env_float("AI_MEMORY_BRIEF_CACHE_TTL", 60.0))
 BRIEF_CACHE_MAX = max(8, _env_int("AI_MEMORY_BRIEF_CACHE_MAX", 256))
 _BRIEF_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _BRIEF_CACHE_LOCK = threading.Lock()
+# Bumped whenever stored memories change; other read caches (digest, ...) key on it.
+_BRIEF_CACHE_EPOCH = 0
 REFLEXION = _env_bool("AI_MEMORY_REFLEXION", True)
 SELF_EVO = _env_bool("AI_MEMORY_SELF_EVO", True)
 RERANK_LEARN = _env_bool("AI_MEMORY_RERANK_LEARN", True)
@@ -2015,8 +2093,16 @@ def _rescore(item: dict[str, Any], key: str) -> None:
 
 
 def _invalidate_brief_cache() -> None:
+    global _BRIEF_CACHE_EPOCH
     with _BRIEF_CACHE_LOCK:
         _BRIEF_CACHE.clear()
+        _BRIEF_CACHE_EPOCH += 1
+
+
+def cache_epoch() -> int:
+    """Generation counter bumped by every memory mutation that invalidates briefs."""
+    with _BRIEF_CACHE_LOCK:
+        return _BRIEF_CACHE_EPOCH
 
 
 def _reinforce(items: Sequence[dict[str, Any]]) -> None:

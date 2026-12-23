@@ -4326,6 +4326,34 @@ label.switch .switch-state {
 }
 
 /* 调整弹窗: 开关行、最近一次与执行日志 */
+.schedule-stagger {
+  margin-top: 0;
+}
+
+.schedule-stagger-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.schedule-stagger-bar label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.schedule-stagger-bar input {
+  width: 84px;
+  min-height: 36px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .schedule-switch-row {
   display: flex;
   align-items: center;

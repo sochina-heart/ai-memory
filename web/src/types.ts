@@ -481,6 +481,8 @@ export type ReviewTool =
   | 'injection'
   | 'gap_cluster'
   | 'pii'
+  | 'fact_audit'
+  | 'cross_scope'
 
 export type ReviewRecord = {
   id: number

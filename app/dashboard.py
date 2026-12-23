@@ -330,6 +330,15 @@ def methods_for(path: str) -> str | None:
         return _POST
     if path == "/dashboard/pii-suggest":
         return "GET, POST, OPTIONS"
+    if path in {
+        "/dashboard/fact-audit",
+        "/dashboard/tuning-suggest",
+        "/dashboard/gap-questions",
+        "/dashboard/cross-scope",
+    }:
+        return "GET, POST, OPTIONS"
+    if path == "/dashboard/cross-scope/decide":
+        return _POST
     if path == "/dashboard/health-check":
         return "GET, POST, OPTIONS"
     if path == "/dashboard/eval-feedback":
@@ -605,6 +614,24 @@ def handle(
         if _method == "POST":
             return _pii_suggest_post(body or {})
         return _pii_suggest_read(query)
+    if path == "/dashboard/fact-audit":
+        if _method == "POST":
+            return _fact_audit_post(body or {})
+        return _fact_audit_read(query)
+    if path == "/dashboard/tuning-suggest":
+        if _method == "POST":
+            return _tuning_suggest_post(body or {})
+        return _tuning_suggest_read(query)
+    if path == "/dashboard/gap-questions":
+        if _method == "POST":
+            return _gap_questions_post(body or {})
+        return _gap_questions_read(query)
+    if path == "/dashboard/cross-scope":
+        if _method == "POST":
+            return _cross_scope_post(body or {})
+        return _cross_scope_read(query)
+    if path == "/dashboard/cross-scope/decide":
+        return _cross_scope_decide(body or {})
     if path == "/dashboard/retention" or path.startswith("/dashboard/retention/"):
         from app import retention_api
 
@@ -1080,6 +1107,34 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
         "fields": ("pii_suggest_interval", "pii_suggest_limit"),
     },
     {
+        "key": "fact_audit",
+        "label": "事实一致性校验",
+        "group": "审核",
+        "switch": "fact_audit",
+        "fields": ("fact_audit_interval", "fact_audit_limit"),
+    },
+    {
+        "key": "tuning_suggest",
+        "label": "检索参数调优",
+        "group": "测评",
+        "switch": "tuning_suggest",
+        "fields": ("tuning_suggest_interval", "tuning_suggest_limit"),
+    },
+    {
+        "key": "gap_questions",
+        "label": "缺口主动提问",
+        "group": "测评",
+        "switch": "gap_questions",
+        "fields": ("gap_questions_interval", "gap_questions_limit"),
+    },
+    {
+        "key": "cross_scope",
+        "label": "跨项目迁移建议",
+        "group": "审核",
+        "switch": "cross_scope",
+        "fields": ("cross_scope_interval", "cross_scope_limit"),
+    },
+    {
         "key": "summary",
         "label": "日终总结",
         "group": "生成",
@@ -1166,13 +1221,14 @@ def _clock_text(value: tuple[int, int] | None) -> str:
 
 
 def _duration(seconds: float) -> str:
-    """Eyeballed units for a cadence: minutes below an hour, then hours, then days."""
+    """Eyeballed units for a cadence: minutes below an hour, then hours + minutes, then days."""
     seconds = float(seconds)
     if seconds < 3600:
         return f"{max(1, round(seconds / 60))} 分钟"
     if seconds < 86400:
-        hours = seconds / 3600
-        return f"{hours:g} 小时"
+        minutes = round(seconds / 60)
+        hours, minutes = divmod(minutes, 60)
+        return f"{hours} 小时" if not minutes else f"{hours} 小时 {minutes} 分钟"
     return f"{seconds / 86400:g} 天"
 
 
@@ -1241,6 +1297,26 @@ def _schedule_values(key: str) -> dict[str, Any]:
         return {
             "pii_suggest_interval": rt.PII_SUGGEST_INTERVAL,
             "pii_suggest_limit": rt.PII_SUGGEST_LIMIT,
+        }
+    if key == "fact_audit":
+        return {
+            "fact_audit_interval": rt.FACT_AUDIT_INTERVAL,
+            "fact_audit_limit": rt.FACT_AUDIT_LIMIT,
+        }
+    if key == "tuning_suggest":
+        return {
+            "tuning_suggest_interval": rt.TUNING_SUGGEST_INTERVAL,
+            "tuning_suggest_limit": rt.TUNING_SUGGEST_LIMIT,
+        }
+    if key == "gap_questions":
+        return {
+            "gap_questions_interval": rt.GAP_QUESTIONS_INTERVAL,
+            "gap_questions_limit": rt.GAP_QUESTIONS_LIMIT,
+        }
+    if key == "cross_scope":
+        return {
+            "cross_scope_interval": rt.CROSS_SCOPE_INTERVAL,
+            "cross_scope_limit": rt.CROSS_SCOPE_LIMIT,
         }
     if key == "summary":
         return {"summary_at": _clock_text(rt.SUMMARY_AT), **_scan_values()}
@@ -1315,6 +1391,14 @@ def _schedule_enabled(key: str) -> bool:
         return bool(rt.ENTITY_ALIGN)
     if key == "pii_suggest":
         return bool(rt.PII_SUGGEST)
+    if key == "fact_audit":
+        return bool(rt.FACT_AUDIT)
+    if key == "tuning_suggest":
+        return bool(rt.TUNING_SUGGEST)
+    if key == "gap_questions":
+        return bool(rt.GAP_QUESTIONS)
+    if key == "cross_scope":
+        return bool(rt.CROSS_SCOPE)
     if key == "summary":
         return bool(rt.DAILY_SUMMARY)
     if key == "backup":
@@ -1385,6 +1469,26 @@ def _schedule_cadence(key: str) -> str:
             f"每 {_duration(rt.PII_SUGGEST_INTERVAL)} · 每轮最多 {rt.PII_SUGGEST_LIMIT} 条"
             " · 正则扫描 · 只进审核队列"
         )
+    if key == "fact_audit":
+        return (
+            f"每 {_duration(rt.FACT_AUDIT_INTERVAL)} · 每轮最多 {rt.FACT_AUDIT_LIMIT} 条"
+            " · 原文核对与对话模型 · 只标记疑点并进审核队列"
+        )
+    if key == "tuning_suggest":
+        return (
+            f"每 {_duration(rt.TUNING_SUGGEST_INTERVAL)} · 每轮最多 {rt.TUNING_SUGGEST_LIMIT} 组"
+            " · 冻结题面离线扫描 · 只出建议，确认后应用"
+        )
+    if key == "gap_questions":
+        return (
+            f"每 {_duration(rt.GAP_QUESTIONS_INTERVAL)} · 每轮最多 {rt.GAP_QUESTIONS_LIMIT} 个簇"
+            " · 读取缺口聚类 · 只出提问清单"
+        )
+    if key == "cross_scope":
+        return (
+            f"每 {_duration(rt.CROSS_SCOPE_INTERVAL)} · 每轮最多 {rt.CROSS_SCOPE_LIMIT} 条建议"
+            " · 标签相似度与对话模型 · 确认后写入目标 staging"
+        )
     if key == "summary":
         return f"每天 {_clock_text(rt.SUMMARY_AT)} · 每轮 {rt.SCAN_PAGES}×{rt.SCAN_PAGE}"
     if key == "backup":
@@ -1441,6 +1545,10 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
             "tag_suggest",
             "entity_align",
             "pii_suggest",
+            "fact_audit",
+            "tuning_suggest",
+            "gap_questions",
+            "cross_scope",
             "eval_answer",
             "rewrite_eval",
             "injection_eval",
@@ -1467,6 +1575,10 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "tag_suggest": rt.TAG_SUGGEST_INTERVAL,
         "entity_align": rt.ENTITY_ALIGN_INTERVAL,
         "pii_suggest": rt.PII_SUGGEST_INTERVAL,
+        "fact_audit": rt.FACT_AUDIT_INTERVAL,
+        "tuning_suggest": rt.TUNING_SUGGEST_INTERVAL,
+        "gap_questions": rt.GAP_QUESTIONS_INTERVAL,
+        "cross_scope": rt.CROSS_SCOPE_INTERVAL,
         "backup": getattr(rt.BACKUP, "interval", 0),
         "eval_recall": rt.EVAL_RECALL_INTERVAL,
         "eval_feedback": rt.EVAL_FEEDBACK_INTERVAL,
@@ -1494,10 +1606,11 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
 def _dedupe_next_times(jobs: list[dict[str, Any]]) -> None:
     """Keep one enabled job per displayed minute, higher priority first.
 
-    Offsets already spread most jobs, but two clocks with different last-run
-    bases can still land on the same minute after rounding. Fixed-clock jobs
-    (summary / backup) keep their wall-clock slot; interval jobs are shifted by
-    the minimum number of minutes needed, in priority order.
+    Offsets already spread most jobs by the configured stagger spacing, but two
+    clocks with different last-run bases can still land on the same minute
+    after rounding. Fixed-clock jobs (summary / backup) keep their wall-clock
+    slot; interval jobs are shifted by the minimum number of stagger slots
+    needed, in priority order.
     """
     ordered = sorted(
         (job for job in jobs if job.get("next_at")),
@@ -1515,7 +1628,7 @@ def _dedupe_next_times(jobs: list[dict[str, Any]]) -> None:
             continue
         slot = moment.isoformat(timespec="minutes")
         while slot in used:
-            moment += timedelta(minutes=1)
+            moment += timedelta(minutes=schedule_plan.slot_step_minutes())
             slot = moment.isoformat(timespec="minutes")
         job["next_at"] = slot
         used.add(slot)
@@ -1525,15 +1638,19 @@ def _schedules_payload() -> dict[str, Any]:
     """One row per periodic job: switch, knobs, cadence, next run, last runs."""
     from app import (
         conflict_review,
+        cross_scope,
         dedupe_backfill,
         dedupe_review,
         entity_align,
         eval_answer,
+        fact_audit,
         gap_clusters,
+        gap_questions,
         injection_eval,
         pii_suggest,
         schedule_state,
         tag_suggest,
+        tuning_suggest,
     )
 
     now = datetime.now().astimezone()
@@ -1544,6 +1661,10 @@ def _schedules_payload() -> dict[str, Any]:
     suggesting = tag_suggest.running()
     aligning = entity_align.running()
     scanning_pii = pii_suggest.running()
+    auditing = fact_audit.running()
+    tuning = tuning_suggest.running()
+    asking = gap_questions.running()
+    crossing = cross_scope.running()
     for job in _SCHEDULE_JOBS:
         key = str(job["key"])
         runs = history.get(key, [])
@@ -1570,6 +1691,10 @@ def _schedules_payload() -> dict[str, Any]:
                 or (key == "tag_suggest" and suggesting)
                 or (key == "entity_align" and aligning)
                 or (key == "pii_suggest" and scanning_pii)
+                or (key == "fact_audit" and auditing)
+                or (key == "tuning_suggest" and tuning)
+                or (key == "gap_questions" and asking)
+                or (key == "cross_scope" and crossing)
                 or (key == "eval_answer" and eval_answer.running())
                 or (key == "injection_eval" and injection_eval.running())
                 or (key == "gap_cluster" and gap_clusters.running())
@@ -1577,7 +1702,16 @@ def _schedules_payload() -> dict[str, Any]:
             }
         )
     _dedupe_next_times(jobs)
-    return {"ok": True, "now": now.isoformat(timespec="seconds"), "jobs": jobs}
+    stagger_fields = secret_store.field_views("runtime", ("stagger_minutes",))
+    return {
+        "ok": True,
+        "now": now.isoformat(timespec="seconds"),
+        "stagger": {
+            "value": schedule_plan.slot_minutes(),
+            "field": stagger_fields[0] if stagger_fields else None,
+        },
+        "jobs": jobs,
+    }
 
 
 def _schedules_read() -> tuple[int, dict[str, Any]]:
@@ -1622,16 +1756,25 @@ def _schedules_log(query: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     return 200, {"ok": True, "record": record}
 
 
+_GLOBAL_SCHEDULE_KEY = "stagger"
+
+
 def _schedules_config(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     """Save one job's knobs through the runtime profile, then apply live."""
     key = body.get("key")
     values = body.get("values")
-    if not isinstance(key, str) or key not in _SCHEDULE_BY_KEY:
+    if not isinstance(key, str) or (
+        key not in _SCHEDULE_BY_KEY and key != _GLOBAL_SCHEDULE_KEY
+    ):
         return 400, {"ok": False, "error": "未知任务"}
     if not isinstance(values, Mapping) or not values:
         return 400, {"ok": False, "error": "没有要保存的值"}
-    allowed = set(_SCHEDULE_BY_KEY[key]["fields"])
-    switch = _SCHEDULE_BY_KEY[key]["switch"]
+    if key == _GLOBAL_SCHEDULE_KEY:
+        allowed = {"stagger_minutes"}
+        switch: Any = None
+    else:
+        allowed = set(_SCHEDULE_BY_KEY[key]["fields"])
+        switch = _SCHEDULE_BY_KEY[key]["switch"]
     if isinstance(switch, str):
         allowed.add(switch)
     unknown = [name for name in values if str(name) not in allowed]
@@ -2068,44 +2211,67 @@ def _conflict_review_decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any
     return 200, payload
 
 
-def _tag_suggest_payload(report: str | None = None) -> dict[str, Any]:
-    from app import tag_suggest
-
-    view = tag_suggest.snapshot(report)
+def _advisory_payload(module: Any, report: str | None = None) -> dict[str, Any]:
+    """Shared dashboard view for scheduled advisory tasks (snapshot + last run)."""
+    view = module.snapshot(report)
     history = view.get("history") or []
     payload = {"ok": True, **view}
     payload["last"] = history[0] if history else None
     return payload
 
 
-def _tag_suggest_read(query: Mapping[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+def _advisory_read(
+    module: Any, query: Mapping[str, Any] | None = None
+) -> tuple[int, dict[str, Any]]:
     report = query.get("report") if isinstance(query, Mapping) else None
-    return 200, _tag_suggest_payload(report if isinstance(report, str) else None)
+    return 200, _advisory_payload(module, report if isinstance(report, str) else None)
 
 
-def _tag_suggest_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
-    from app import tag_suggest
-
+def _advisory_post(
+    module: Any,
+    key: str,
+    body: Mapping[str, Any],
+    *,
+    failure_text: str,
+) -> tuple[int, dict[str, Any]]:
     action = body.get("action")
     if action == "save":
-        status, saved = _schedules_config({"key": "tag_suggest", "values": body.get("values")})
+        status, saved = _schedules_config({"key": key, "values": body.get("values")})
         if status != 200:
             return status, saved
-        payload = _tag_suggest_payload()
+        payload = _advisory_payload(module)
         payload["restart_required"] = saved.get("restart_required")
         if saved.get("apply_error"):
             payload["apply_error"] = saved["apply_error"]
         return 200, payload
     if action not in {None, "", "run"}:
         return 400, {"ok": False, "error": "未知动作"}
-    result = tag_suggest.start()
-    payload = _tag_suggest_payload()
+    result = module.start()
+    payload = _advisory_payload(module)
     if not result.get("ok"):
         payload["ok"] = False
-        payload["error"] = result.get("error") or "标签建议失败"
+        payload["error"] = result.get("error") or failure_text
         return 409, payload
     payload["text"] = result.get("text") or ""
     return 200, payload
+
+
+def _tag_suggest_payload(report: str | None = None) -> dict[str, Any]:
+    from app import tag_suggest
+
+    return _advisory_payload(tag_suggest, report)
+
+
+def _tag_suggest_read(query: Mapping[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    from app import tag_suggest
+
+    return _advisory_read(tag_suggest, query)
+
+
+def _tag_suggest_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import tag_suggest
+
+    return _advisory_post(tag_suggest, "tag_suggest", body, failure_text="标签建议失败")
 
 
 def _tag_suggest_decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -2131,80 +2297,145 @@ def _tag_suggest_decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
 def _entity_align_payload(report: str | None = None) -> dict[str, Any]:
     from app import entity_align
 
-    view = entity_align.snapshot(report)
-    history = view.get("history") or []
-    payload = {"ok": True, **view}
-    payload["last"] = history[0] if history else None
-    return payload
+    return _advisory_payload(entity_align, report)
 
 
 def _entity_align_read(query: Mapping[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
-    report = query.get("report") if isinstance(query, Mapping) else None
-    return 200, _entity_align_payload(report if isinstance(report, str) else None)
+    from app import entity_align
+
+    return _advisory_read(entity_align, query)
 
 
 def _entity_align_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     from app import entity_align
 
-    action = body.get("action")
-    if action == "save":
-        status, saved = _schedules_config({"key": "entity_align", "values": body.get("values")})
-        if status != 200:
-            return status, saved
-        payload = _entity_align_payload()
-        payload["restart_required"] = saved.get("restart_required")
-        if saved.get("apply_error"):
-            payload["apply_error"] = saved["apply_error"]
-        return 200, payload
-    if action not in {None, "", "run"}:
-        return 400, {"ok": False, "error": "未知动作"}
-    result = entity_align.start()
-    payload = _entity_align_payload()
-    if not result.get("ok"):
-        payload["ok"] = False
-        payload["error"] = result.get("error") or "实体对齐建议失败"
-        return 409, payload
-    payload["text"] = result.get("text") or ""
-    return 200, payload
+    return _advisory_post(entity_align, "entity_align", body, failure_text="实体对齐建议失败")
 
 
 def _pii_suggest_payload(report: str | None = None) -> dict[str, Any]:
     from app import pii_suggest
 
-    view = pii_suggest.snapshot(report)
-    history = view.get("history") or []
-    payload = {"ok": True, **view}
-    payload["last"] = history[0] if history else None
-    return payload
+    return _advisory_payload(pii_suggest, report)
 
 
 def _pii_suggest_read(query: Mapping[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
-    report = query.get("report") if isinstance(query, Mapping) else None
-    return 200, _pii_suggest_payload(report if isinstance(report, str) else None)
+    from app import pii_suggest
+
+    return _advisory_read(pii_suggest, query)
 
 
 def _pii_suggest_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     from app import pii_suggest
 
+    return _advisory_post(pii_suggest, "pii_suggest", body, failure_text="隐私扫描失败")
+
+
+def _fact_audit_payload(report: str | None = None) -> dict[str, Any]:
+    from app import fact_audit
+
+    return _advisory_payload(fact_audit, report)
+
+
+def _fact_audit_read(query: Mapping[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    from app import fact_audit
+
+    return _advisory_read(fact_audit, query)
+
+
+def _fact_audit_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import fact_audit
+
+    return _advisory_post(fact_audit, "fact_audit", body, failure_text="事实校核失败")
+
+
+def _tuning_suggest_payload(report: str | None = None) -> dict[str, Any]:
+    from app import tuning_suggest
+
+    return _advisory_payload(tuning_suggest, report)
+
+
+def _tuning_suggest_read(query: Mapping[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    from app import tuning_suggest
+
+    return _advisory_read(tuning_suggest, query)
+
+
+def _tuning_suggest_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import tuning_suggest
+
     action = body.get("action")
-    if action == "save":
-        status, saved = _schedules_config({"key": "pii_suggest", "values": body.get("values")})
-        if status != 200:
-            return status, saved
-        payload = _pii_suggest_payload()
-        payload["restart_required"] = saved.get("restart_required")
-        if saved.get("apply_error"):
-            payload["apply_error"] = saved["apply_error"]
-        return 200, payload
-    if action not in {None, "", "run"}:
-        return 400, {"ok": False, "error": "未知动作"}
-    result = pii_suggest.start()
-    payload = _pii_suggest_payload()
+    if action not in {"apply", "revert"}:
+        return _advisory_post(tuning_suggest, "tuning_suggest", body, failure_text="参数调优失败")
+    report = body.get("report")
+    report_name = report if isinstance(report, str) else None
+    if action == "apply":
+        name = body.get("name")
+        if not isinstance(name, str) or not name.strip():
+            return 400, {"ok": False, "error": "name is required"}
+        result = tuning_suggest.apply_variant(name, report_name)
+    else:
+        result = tuning_suggest.revert_applied()
+    payload = _tuning_suggest_payload(report_name)
+    payload["decided"] = {key: value for key, value in result.items() if key != "snapshot"}
     if not result.get("ok"):
         payload["ok"] = False
-        payload["error"] = result.get("error") or "隐私扫描失败"
-        return 409, payload
-    payload["text"] = result.get("text") or ""
+        payload["error"] = result.get("error") or "处理失败"
+        return 400, payload
+    return 200, payload
+
+
+def _gap_questions_payload(report: str | None = None) -> dict[str, Any]:
+    from app import gap_questions
+
+    return _advisory_payload(gap_questions, report)
+
+
+def _gap_questions_read(query: Mapping[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    from app import gap_questions
+
+    return _advisory_read(gap_questions, query)
+
+
+def _gap_questions_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import gap_questions
+
+    return _advisory_post(gap_questions, "gap_questions", body, failure_text="缺口提问失败")
+
+
+def _cross_scope_payload(report: str | None = None) -> dict[str, Any]:
+    from app import cross_scope
+
+    return _advisory_payload(cross_scope, report)
+
+
+def _cross_scope_read(query: Mapping[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    from app import cross_scope
+
+    return _advisory_read(cross_scope, query)
+
+
+def _cross_scope_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import cross_scope
+
+    return _advisory_post(cross_scope, "cross_scope", body, failure_text="跨项目迁移建议失败")
+
+
+def _cross_scope_decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import cross_scope
+
+    suggestion_id = body.get("suggestion_id")
+    decision = body.get("decision")
+    if not isinstance(suggestion_id, str) or not isinstance(decision, str):
+        return 400, {"ok": False, "error": "suggestion_id 和 decision 都要填写"}
+    report = body.get("report")
+    report_name = report if isinstance(report, str) else None
+    result = cross_scope.decide(suggestion_id, decision, report=report_name)
+    payload = _cross_scope_payload(report_name)
+    payload["decided"] = result
+    if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "处理失败"
+        return 400, payload
     return 200, payload
 
 

@@ -263,7 +263,7 @@ def test_dashboard_routes_scheduler_wiring_and_page_contract(
     assert "rewrite_eval" in scheduler.JOBS
     assert "rewrite_eval" in schedule_state._JOB_KEYS
     assert any(job["key"] == "rewrite_eval" for job in dashboard._SCHEDULE_JOBS)
-    assert schedule_plan.stagger_seconds("rewrite_eval") == 1200.0
+    assert schedule_plan.stagger_seconds("rewrite_eval") == 10800.0
     monkeypatch.setattr(rewrite_eval, "start", lambda: {"ok": True, "text": "已开始"})
     assert scheduler._rewrite_eval(True).text == "已开始"
     page = (Path(__file__).resolve().parents[1] / "web/src/pages/DiagnosticsPage.tsx").read_text(

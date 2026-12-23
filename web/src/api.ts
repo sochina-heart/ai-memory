@@ -870,9 +870,16 @@ export type ScheduleJob = {
   running?: boolean
 }
 
+export type ScheduleStagger = {
+  /** 相邻优先级任务错开的分钟数，来自运行时可热改的 stagger_minutes。 */
+  value: number
+  field: ConfigField | null
+}
+
 export type SchedulesView = {
   ok: boolean
   now: string
+  stagger: ScheduleStagger
   jobs: ScheduleJob[]
   restart_required?: boolean
   apply_error?: string
@@ -1404,6 +1411,295 @@ export function decideTagSuggest(
 ): Promise<TagSuggestView> {
   return expectOk(
     send('/dashboard/tag-suggest/decide', {
+      method: 'POST',
+      body: { suggestion_id: suggestionId, decision, ...(report ? { report } : {}) },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export type FactAuditFinding = {
+  memory_id: string
+  source_id: string
+  scope: string
+  project: string
+  text: string
+  source_text: string
+  verdict: string
+  score: number
+  reason: string
+  queued: boolean
+}
+
+export type FactAuditReport = {
+  name: string
+  ran_at: string | null
+  findings: number
+  latest: boolean
+}
+
+export type FactAuditView = {
+  ok: boolean
+  enabled: boolean
+  interval: number
+  limit: number
+  running: boolean
+  error: string
+  meta: Record<string, unknown>
+  findings: FactAuditFinding[]
+  failures: { memory_id: string; error: string }[]
+  reports: FactAuditReport[]
+  selected_report: string
+  report_error: string
+  history: ScheduleRun[]
+  last: ScheduleRun | null
+  text?: string
+  restart_required?: boolean
+  apply_error?: string
+}
+
+export function loadFactAudit(
+  token: string,
+  signal?: AbortSignal,
+  report?: string,
+): Promise<FactAuditView> {
+  const suffix = report ? `?report=${encodeURIComponent(report)}` : ''
+  return expectOk(send(`/dashboard/fact-audit${suffix}`, { token, signal, timeoutMs: 20_000 }))
+}
+
+export function startFactAudit(token: string): Promise<FactAuditView> {
+  return expectOk(
+    send('/dashboard/fact-audit', {
+      method: 'POST',
+      body: { action: 'run' },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export type TuningRow = {
+  name: string
+  params: Record<string, number>
+  recall_at_5: number
+  top1: number
+  misses: number
+  median_ms: number
+  p99_ms: number
+  abstain_empty: number
+  abstain_failed: number
+  issues?: Record<string, unknown>[]
+}
+
+export type TuningDecision = {
+  name?: string
+  params?: Record<string, number>
+  previous?: Record<string, number>
+  applied_at?: string
+  reverted_at?: string
+  outcome?: string
+}
+
+export type TuningSuggestView = {
+  ok: boolean
+  enabled: boolean
+  interval: number
+  limit: number
+  running: boolean
+  error: string
+  meta: Record<string, unknown>
+  candidates: TuningRow[]
+  baseline: TuningRow | null
+  recommendation: TuningRow | null
+  reason: string
+  regressions: unknown[]
+  failures: { name?: string; error: string }[]
+  reports: { name: string; ran_at: string | null; candidates: number; latest: boolean }[]
+  selected_report: string
+  report_error: string
+  history: ScheduleRun[]
+  last: ScheduleRun | null
+  applied?: TuningDecision | null
+  text?: string
+  decided?: { ok?: boolean; error?: string; applied?: TuningDecision; reverted?: TuningDecision }
+}
+
+export function loadTuningSuggest(
+  token: string,
+  signal?: AbortSignal,
+  report?: string,
+): Promise<TuningSuggestView> {
+  const suffix = report ? `?report=${encodeURIComponent(report)}` : ''
+  return expectOk(send(`/dashboard/tuning-suggest${suffix}`, { token, signal, timeoutMs: 20_000 }))
+}
+
+export function startTuningSuggest(token: string): Promise<TuningSuggestView> {
+  return expectOk(
+    send('/dashboard/tuning-suggest', {
+      method: 'POST',
+      body: { action: 'run' },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export function applyTuningSuggest(
+  token: string,
+  name: string,
+  report?: string,
+): Promise<TuningSuggestView> {
+  return expectOk(
+    send('/dashboard/tuning-suggest', {
+      method: 'POST',
+      body: { action: 'apply', name, ...(report ? { report } : {}) },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export function revertTuningSuggest(token: string): Promise<TuningSuggestView> {
+  return expectOk(
+    send('/dashboard/tuning-suggest', {
+      method: 'POST',
+      body: { action: 'revert' },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export type GapQuestionItem = {
+  question_id: string
+  question: string
+  label: string
+  queries: string[]
+  gap_ids: number[]
+  suggestion: string
+  reason: string
+  source: string
+}
+
+export type GapQuestionsView = {
+  ok: boolean
+  enabled: boolean
+  interval: number
+  limit: number
+  running: boolean
+  error: string
+  meta: Record<string, unknown>
+  questions: GapQuestionItem[]
+  failures: { label?: string; error: string }[]
+  export: string
+  reports: { name: string; ran_at: string | null; questions: number; latest: boolean }[]
+  selected_report: string
+  report_error: string
+  history: ScheduleRun[]
+  last: ScheduleRun | null
+  text?: string
+  restart_required?: boolean
+  apply_error?: string
+}
+
+export function loadGapQuestions(
+  token: string,
+  signal?: AbortSignal,
+  report?: string,
+): Promise<GapQuestionsView> {
+  const suffix = report ? `?report=${encodeURIComponent(report)}` : ''
+  return expectOk(send(`/dashboard/gap-questions${suffix}`, { token, signal, timeoutMs: 20_000 }))
+}
+
+export function startGapQuestions(token: string): Promise<GapQuestionsView> {
+  return expectOk(
+    send('/dashboard/gap-questions', {
+      method: 'POST',
+      body: { action: 'run' },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export type CrossScopeDecision = {
+  decision: 'accepted' | 'dismissed' | 'revoked'
+  decided_at: string
+  revoked_at?: string
+  source_id?: string
+  target_project?: string
+  applied: boolean
+  undo?: Record<string, unknown>
+}
+
+export type CrossScopeSuggestion = {
+  suggestion_id: string
+  source_id: string
+  source_project: string
+  source_category: string
+  source_text: string
+  source_hash: string
+  target_project: string
+  anchor_id: string
+  anchor_category: string
+  anchor_text: string
+  shared_tags: string[]
+  score: number
+  reason: string
+  signature: string
+  decision?: CrossScopeDecision
+}
+
+export type CrossScopeView = {
+  ok: boolean
+  enabled: boolean
+  interval: number
+  limit: number
+  running: boolean
+  error: string
+  meta: Record<string, unknown>
+  suggestions: CrossScopeSuggestion[]
+  failures: { suggestion_id?: string; error: string }[]
+  reports: { name: string; ran_at: string | null; suggestions: number; latest: boolean }[]
+  selected_report: string
+  report_error: string
+  history: ScheduleRun[]
+  last: ScheduleRun | null
+  text?: string
+  restart_required?: boolean
+  apply_error?: string
+  decided?: { ok: boolean; error?: string; applied?: boolean; revoked?: boolean }
+}
+
+export function loadCrossScope(
+  token: string,
+  signal?: AbortSignal,
+  report?: string,
+): Promise<CrossScopeView> {
+  const suffix = report ? `?report=${encodeURIComponent(report)}` : ''
+  return expectOk(send(`/dashboard/cross-scope${suffix}`, { token, signal, timeoutMs: 20_000 }))
+}
+
+export function startCrossScope(token: string): Promise<CrossScopeView> {
+  return expectOk(
+    send('/dashboard/cross-scope', {
+      method: 'POST',
+      body: { action: 'run' },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export function decideCrossScope(
+  suggestionId: string,
+  decision: 'accepted' | 'dismissed' | 'revoked',
+  token: string,
+  report?: string,
+): Promise<CrossScopeView> {
+  return expectOk(
+    send('/dashboard/cross-scope/decide', {
       method: 'POST',
       body: { suggestion_id: suggestionId, decision, ...(report ? { report } : {}) },
       token,
