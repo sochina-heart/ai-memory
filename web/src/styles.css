@@ -8993,6 +8993,13 @@ html[data-theme] .chrome-top .login-trigger {
   justify-content: center;
 }
 
+html[data-theme] .nav-foot .login-trigger {
+  justify-self: start;
+  width: auto;
+  min-width: 88px;
+  justify-content: center;
+}
+
 html[data-theme] .theme-option[aria-checked='true'] {
   background: var(--chrome-active-bg);
   color: var(--chrome-active-ink);
