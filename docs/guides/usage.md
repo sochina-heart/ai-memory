@@ -1,6 +1,6 @@
 # 工具、项目标识、写入与检索
 
-返回客户端的字段、作用域规则和排序都在这里。部署、环境变量和排障见 [operations.md](../operations/operations.md)。
+返回客户端的字段、作用域规则和排序都在这里。部署、环境变量和排障见 [operations.md](../operations/operations.md)。英文版：[usage.en.md](usage.en.md)。
 
 ## 客户端约定
 

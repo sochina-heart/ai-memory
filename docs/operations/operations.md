@@ -1,6 +1,6 @@
 # 部署、配置与排障
 
-工具语义和项目标识见 [usage.md](../guides/usage.md)。本文以 NAS 正式环境为例：后端在 `/tmp/zfsv3/sata11/18574262289/data/document/ai-memory`（systemd 服务 `ai-memory-mcp.service`，解释器 `.runtime/venv`），页面静态目录在 `/tmp/zfsv3/sata11/18574262289/data/document/ai-memory-web`，由 8443 的 nginx 提供；API / MCP 仍走 8765。其他环境按实际路径和地址替换。
+工具语义和项目标识见 [usage.md](../guides/usage.md)。英文版：[operations.en.md](operations.en.md)。本文以 NAS 正式环境为例：后端在 `/tmp/zfsv3/sata11/18574262289/data/document/ai-memory`（systemd 服务 `ai-memory-mcp.service`，解释器 `.runtime/venv`），页面静态目录在 `/tmp/zfsv3/sata11/18574262289/data/document/ai-memory-web`，由 8443 的 nginx 提供；API / MCP 仍走 8765。其他环境按实际路径和地址替换。
 
 ## 组件
 

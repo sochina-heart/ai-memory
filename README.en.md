@@ -54,7 +54,7 @@ multi-tenant SaaS.
   and sent through the existing alert webhook. Background LLM calls record outcome, latency,
   reported tokens and fallbacks per task.
 
-See [docs/guides/usage.md](docs/guides/usage.md) for the full tool list and field conventions.
+See [docs/guides/usage.en.md](docs/guides/usage.en.md) for the full tool list and field conventions.
 
 ## Architecture
 
@@ -84,7 +84,7 @@ Using the default redaction mode `both` / `model` / `reject` also requires a loc
 int8 model directory (`model_int8.onnx`, `tokenizer.json`, `labels.json`). Toolchain versions are
 pinned in `.mise.toml` (Python 3.14.10 / uv 0.10.6 / Node 26.15.0 / npm 11.21.3 / Rust 1.100.1);
 run `mise install` to match. Optional local ONNX rerank and injection models are documented in
-[docs/operations/operations.md](docs/operations/operations.md). Tokenization and BM25
+[docs/operations/operations.en.md](docs/operations/operations.en.md). Tokenization and BM25
 live in `ai_memory_retrieval`. Document packing lives in `ai_memory_document`. Legacy SM3 / SM4
 lives in `ai_memory_gm`. The container image builds all three. On bare metal, install a Rust
 toolchain and build them into the virtual environment; otherwise importing `app.retrieval`,
@@ -205,7 +205,7 @@ To point the local dev page at a remote backend, set `VITE_API_PROXY` to its HTT
 ## Deployment
 
 The systemd unit, TLS, certificates, cache and queue backends, backups, migration and
-troubleshooting are in [docs/operations/operations.md](docs/operations/operations.md).
+troubleshooting are in [docs/operations/operations.en.md](docs/operations/operations.en.md).
 Releases use `scripts/release.py` and are tagged from `master` only. Publish the frontend
 separately with `scripts/deploy-frontend.sh`; `DEPLOY_HOST`, `DEPLOY_PORT` and `WEB_ROOT`
 override its defaults, and `SSH_CONFIG=/dev/null` bypasses a broken system ssh_config.
@@ -259,11 +259,11 @@ parentheses back, and hooks run under a 3.13 interpreter would fail with a Synta
 
 ## Documentation
 
-- [Tools, scopes, writes and retrieval](docs/guides/usage.md)
+- [Tools, scopes, writes and retrieval](docs/guides/usage.en.md) ([中文版](docs/guides/usage.md))
 - [Client CLI and hooks](docs/guides/cli.md)
 - [Windows client setup](docs/guides/client-integration-windows.md) / [Linux client setup](docs/guides/client-integration-linux.md)
 - [Running in containers](docs/guides/docker.md)
-- [Deployment and operations](docs/operations/operations.md)
+- [Deployment and operations](docs/operations/operations.en.md) ([中文版](docs/operations/operations.md))
 - [Comparison of common memory approaches](docs/design/memory-approaches.md)
 - [Evaluation records](docs/testing/eval-history.md)
 - [Test workflow and data cleanup](docs/testing/pending-tests.md)
