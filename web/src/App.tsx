@@ -20,13 +20,13 @@ type NavLayout = 'left' | 'top' | 'both'
 type ThemeKey = 'aurora' | 'apple' | 'ocean' | 'emerald' | 'eyecare' | 'github' | 'neon'
 
 const THEMES: { key: ThemeKey; label: string; colors: [string, string, string] }[] = [
-  { key: 'aurora', label: '深空极光', colors: ['#0a0d1c', '#6a5cff', '#22d3ee'] },
-  { key: 'apple', label: '苹果清透', colors: ['#f5f5f7', '#0071e3', '#1d1d1f'] },
-  { key: 'ocean', label: '海洋蓝调', colors: ['#071a2b', '#0284c7', '#22d3ee'] },
-  { key: 'emerald', label: '翡翠轻商务', colors: ['#f3faf6', '#0f9d6a', '#10b981'] },
-  { key: 'eyecare', label: '护眼豆沙绿', colors: ['#dcebd6', '#3f7d4e', '#eef6ea'] },
+  { key: 'aurora', label: '深空极光', colors: ['#0c1024', '#5b52e8', '#0ea5c6'] },
+  { key: 'apple', label: '苹果清透', colors: ['#f5f5f7', '#0071e3', '#5ac8fa'] },
+  { key: 'ocean', label: '海洋蓝调', colors: ['#071b2c', '#0369a1', '#0d9488'] },
+  { key: 'emerald', label: '翡翠轻商务', colors: ['#f3f8f5', '#0d7d56', '#2a9d8f'] },
+  { key: 'eyecare', label: '护眼豆沙绿', colors: ['#dcead6', '#3c7550', '#edf4e9'] },
   { key: 'github', label: 'GitHub 浅色', colors: ['#f6f8fa', '#0969da', '#1f2328'] },
-  { key: 'neon', label: '暗夜霓虹', colors: ['#0b0e1a', '#22d3ee', '#a78bfa'] },
+  { key: 'neon', label: '暗夜霓虹', colors: ['#090c17', '#22d3ee', '#a78bfa'] },
 ]
 
 const NAV_LAYOUT_KEY = 'ai-memory.nav-layout'
