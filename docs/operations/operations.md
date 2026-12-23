@@ -120,7 +120,7 @@ Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选�
 
 ## 请求记录与审核队列
 
-前端在 `web/`（Vite + React）。开发时在 `web/` 执行 `npm run dev`，Vite 把 `/activity`、`/dashboard` 代理到后端；构建产物落 `web/dist`，本地 / 容器由后端同端口托管。正式环境不把页面放进 8765：由 `scripts/deploy-frontend.sh` 先构建并备份远端旧版，再只上传静态文件到 8443 nginx 的 `ai-memory-web`；目标主机、端口、目录可用 `DEPLOY_HOST` / `DEPLOY_PORT` / `WEB_ROOT` 覆盖，本机系统 ssh_config 权限异常时设 `SSH_CONFIG=/dev/null` 传给 ssh/scp 的 `-F`。接口是 `GET /activity/api?day=YYYY-MM-DD`，配置了 `AI_MEMORY_ACCESS_TOKEN` 时需带同一个 Bearer；浏览器从其他来源打开时，该来源必须写在 `AI_MEMORY_ACTIVITY_ORIGINS`。记录从开启之后的新调用开始，不回放旧日志，不保存记忆正文、查询和轨迹。凭证被替换时该行带 `redacted: true`、`redactions` 计数，当天 `summary.redacted` 是次数合计。
+前端在 `web/`（Vite + React）。开发时在 `web/` 执行 `npm run dev`，Vite 把 `/activity`、`/dashboard` 代理到后端；构建产物落 `web/dist`，本地 / 容器由后端同端口托管。正式环境不把页面放进 8765：由 `scripts/deploy-frontend.sh` 先构建并备份远端旧版，再只上传静态文件到 8443 nginx 的 `ai-memory-web`；目标主机、端口、目录可用 `DEPLOY_HOST` / `DEPLOY_PORT` / `WEB_ROOT` 覆盖，本机系统 ssh_config 权限异常时设 `SSH_CONFIG=/dev/null` 传给 ssh/scp 的 `-F`。样式集中在 `web/src/styles.css`，7 套主题通过 `html[data-theme]` 切换语义 CSS 变量，选择保存在浏览器 `localStorage` 的 `ai-memory.theme`；按钮、输入框、自绘下拉与筛选条统一尺寸节奏，部署后按远端 `index.html` 引用的资产哈希核对产物。接口是 `GET /activity/api?day=YYYY-MM-DD`，配置了 `AI_MEMORY_ACCESS_TOKEN` 时需带同一个 Bearer；浏览器从其他来源打开时，该来源必须写在 `AI_MEMORY_ACTIVITY_ORIGINS`。记录从开启之后的新调用开始，不回放旧日志，不保存记忆正文、查询和轨迹。凭证被替换时该行带 `redacted: true`、`redactions` 计数，当天 `summary.redacted` 是次数合计。
 
 `GET /dashboard/feedback` 按 scope 汇总 `memory_feedback` 的 `cite_count`（`useful`）和 `reject_count`（`wrong`），只返回计数，不返回正文和 id；扫描失败返回 503 `feedback scan failed`。
 

@@ -180,9 +180,10 @@ logs are not backfilled.
 List rows are single-line with an ellipsis and a **View** action that opens the full record;
 timestamps use `YYYY-MM-DD HH:mm`. Navigation offers 7 themes (Aurora / default, Apple, Ocean,
 Emerald, Eyecare, GitHub Light, Neon) via a picker in the nav bar (top-right in top layout, bottom
-of the sidebar in sidebar layout); the chrome, workspace and glow all use CSS variables and the
-choice is persisted in `localStorage` as `ai-memory.theme`. Control heights and states are
-consistent across pages.
+of the sidebar in sidebar layout); each theme drives semantic CSS variables (`html[data-theme]`)
+for surface, text, accent, status, chrome, radii and shadows, and the choice is persisted in
+`localStorage` as `ai-memory.theme`. Buttons, inputs, selects and filter bars follow a consistent
+sizing rhythm, with dark surfaces and high-contrast focus states in the Neon theme.
 
 For development (first run the service on local port `8765`; Vite proxies `/activity` and
 `/dashboard` to `VITE_API_PROXY`, default `http://127.0.0.1:8765`):
