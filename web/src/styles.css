@@ -6780,119 +6780,6 @@ textarea {
    页面视觉：每页标题区 + 指标 / 卡片 / 表格 / 面板（全主题变量驱动）
    ========================================================================== */
 
-.page-hero {
-  position: relative;
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  width: min(1120px, calc(100% - 48px));
-  margin: 0 auto;
-  padding: 34px 0 0;
-}
-
-.page-hero.wide {
-  width: min(1400px, calc(100% - 48px));
-}
-
-.main.has-hero .page {
-  padding-top: 22px;
-}
-
-.page-hero-copy {
-  position: relative;
-  z-index: 1;
-  min-width: 0;
-}
-
-.page-hero-crumb {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 9px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-.page-hero-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-
-.page-hero h1 {
-  margin: 0;
-  font-size: clamp(28px, 3vw, 40px);
-  font-weight: 720;
-  line-height: 1.1;
-  letter-spacing: -0.035em;
-  color: var(--ink-strong);
-}
-
-.page-hero-sub {
-  max-width: 62ch;
-  margin: 8px 0 0;
-  color: var(--muted);
-  font-size: 13.5px;
-  line-height: 1.7;
-}
-
-/* 记忆卡片徽记：唯一的视觉记忆点，用三条记录线表达「档案索引」 */
-.page-hero-mark {
-  position: relative;
-  flex: none;
-  width: 92px;
-  height: 64px;
-  margin-bottom: 4px;
-  opacity: 0.92;
-}
-
-.page-hero-mark::before,
-.page-hero-mark span {
-  content: '';
-  position: absolute;
-  width: 56px;
-  height: 40px;
-  border: 1px solid var(--accent-line);
-  border-radius: 8px;
-}
-
-.page-hero-mark::before {
-  top: 2px;
-  right: 4px;
-  background: var(--accent-soft);
-  transform: rotate(-7deg);
-}
-
-.page-hero-mark span {
-  top: 14px;
-  right: 16px;
-  background-color: var(--surface);
-  background-image:
-    linear-gradient(var(--line-strong), var(--line-strong)),
-    linear-gradient(var(--line-strong), var(--line-strong)),
-    linear-gradient(var(--accent), var(--accent));
-  background-size: 28px 1.5px, 22px 1.5px, 14px 1.5px;
-  background-position: 11px 10px, 11px 18px, 11px 26px;
-  background-repeat: no-repeat;
-  border-color: var(--line-strong);
-  box-shadow: 0 4px 12px var(--ring);
-}
-
-.page-hero-mark::after {
-  content: '';
-  position: absolute;
-  top: 17px;
-  right: 20px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-
 /* ---- 指标卡：只用一条语义细线区分含义，不再铺彩色渐变 ---- */
 
 .stats {
@@ -7062,22 +6949,6 @@ textarea {
   background: var(--accent);
 }
 
-@media (max-width: 768px) {
-  .page-hero,
-  .page-hero.wide {
-    width: calc(100% - 32px);
-    padding-top: 24px;
-  }
-
-  .page-hero h1 {
-    font-size: 28px;
-  }
-
-  .page-hero-mark {
-    display: none;
-  }
-}
-
 /* 模型表：8 列在 1120 宽度内重新分配，单行省略，不再把模型名挤成竖排。 */
 .config-rows-table td,
 .config-rows-table th {
@@ -7124,18 +6995,7 @@ textarea {
   width: 230px;
 }
 
-/* ---- 页面标题分隔与空态 ---- */
-
-.page-hero::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  bottom: -12px;
-  left: 0;
-  height: 1px;
-  background: linear-gradient(90deg, var(--accent) 0, var(--accent-line) 12%, var(--line) 38%, var(--line) 100%);
-  opacity: 0.75;
-}
+/* ---- 空态 ---- */
 
 .page h3 {
   font-size: 15px;
@@ -7447,17 +7307,6 @@ button.refresh:hover:not(:disabled) {
   color: var(--accent);
   transform: none;
   box-shadow: none;
-}
-
-/* 宽页面的标题区跟随页面宽度，避免标题比内容窄 18px 看起来像缩进 */
-.main:has(.page.wide) .page-hero {
-  width: min(1400px, calc(100% - 48px));
-}
-
-@media (max-width: 768px) {
-  .main:has(.page.wide) .page-hero {
-    width: calc(100% - 32px);
-  }
 }
 
 /* ---- 顶部导航：默认只显示模块，悬停/点击浮出页面菜单 ---- */
@@ -8636,39 +8485,6 @@ html[data-theme] .chrome-side .nav-sub[aria-current='page']::before {
 
 html[data-theme] .chrome-brand .brand-mark {
   filter: none;
-}
-
-/* 标题区：纯色文字、主题色索引徽记与分隔线 */
-html[data-theme] .page-hero h1 {
-  background: none;
-  background-clip: border-box;
-  -webkit-background-clip: border-box;
-  color: var(--ink-strong);
-}
-
-html[data-theme] .page-hero-dot {
-  background: var(--accent);
-  box-shadow: none;
-}
-
-html[data-theme] .page-hero-mark::before {
-  background: var(--accent-soft);
-  border-color: var(--accent-line);
-}
-
-html[data-theme] .page-hero-mark span {
-  background-color: var(--surface);
-  border-color: var(--line-strong);
-  box-shadow: 0 4px 12px var(--ring);
-}
-
-html[data-theme] .page-hero-mark::after {
-  background: var(--accent);
-}
-
-html[data-theme] .page-hero::after {
-  background: linear-gradient(90deg, var(--accent) 0, var(--accent-line) 12%, var(--line) 38%, var(--line) 100%);
-  opacity: 0.75;
 }
 
 /* 卡片、表单面板、表格与分页：全部走变量 */

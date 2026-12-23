@@ -39,21 +39,6 @@ const NAV_GROUPS = Array.from(new Set(ROUTES.map((item) => item.group))).map((na
   entries: ROUTES.filter((item) => item.group === name) as RouteEntry[],
 }))
 
-/** 每个页面的标题和一句用途；智能诊断页由页面自己的标签栏开场，不再加页头。 */
-const PAGE_META: Partial<Record<RouteId, string>> = {
-  overview: '请求、服务依赖与备份状态的实时看板。',
-  activity: '按天回看每一次工具调用，快速定位慢请求和失败。',
-  memories: '浏览、筛选和维护记忆条目，核心槽与健康状态都在这里。',
-  'review-queue': '处理待审条目、技能草稿和归档记录。',
-  search: '调试检索链、查看图谱关系和记忆演化时间线。',
-  maintenance: '备份、恢复、迁移与清理，所有高风险操作集中在这里。',
-  'config-services': '模型、向量库、图库、缓存与队列的服务配置。',
-  'config-parser': '扫描目录、解析文档并查看每次入库记录。',
-  'config-system': '加密、字典、定时任务和应用级开关。',
-}
-
-const WIDE_ROUTES = new Set<RouteId>(['memories', 'search', 'config-parser'])
-
 function useNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 768px)').matches)
   useEffect(() => {
@@ -156,34 +141,6 @@ function writeOpenGroups(open: Record<string, boolean>) {
   } catch {
     // 隐私模式写不进时，这一次会话里的展开状态仍然有效。
   }
-}
-
-function PageHero({
-  group,
-  title,
-  tagline,
-  wide,
-}: {
-  group: string
-  title: string
-  tagline: string
-  wide?: boolean
-}) {
-  return (
-    <section className={wide ? 'page-hero wide' : 'page-hero'}>
-      <div className="page-hero-copy">
-        <p className="page-hero-crumb">
-          <span className="page-hero-dot" aria-hidden="true" />
-          {group}
-        </p>
-        <h1>{title}</h1>
-        <p className="page-hero-sub">{tagline}</p>
-      </div>
-      <span className="page-hero-mark" aria-hidden="true">
-        <span />
-      </span>
-    </section>
-  )
 }
 
 function Brand() {
@@ -868,7 +825,7 @@ function Shell() {
         </nav>
       ) : null}
 
-      <main className={PAGE_META[route] ? 'main has-hero' : 'main'}>
+      <main className="main">
         {hidden && layout === 'left' ? (
           <button
             type="button"
@@ -881,16 +838,7 @@ function Shell() {
             显示导航
           </button>
         ) : null}
-        {PAGE_META[route] ? (
-          <PageHero
-            group={activeGroup}
-            title={current?.label ?? 'ai-memory'}
-            tagline={PAGE_META[route] ?? ''}
-            wide={WIDE_ROUTES.has(route)}
-          />
-        ) : (
-          <h1 className="sr-only">{current?.label ?? 'ai-memory'}</h1>
-        )}
+        <h1 className="sr-only">{current?.label ?? 'ai-memory'}</h1>
         {route === 'overview' ? <OverviewPage /> : null}
         {route === 'activity' ? <ActivityPage /> : null}
         {route === 'memories' ? <MemoryPage /> : null}
