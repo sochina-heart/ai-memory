@@ -8983,6 +8983,16 @@ html[data-theme] .theme-menu {
   border-color: var(--chrome-line);
 }
 
+/* 登录按钮：圆角跟随主题控件，顶栏入口固定宽度以免登录前后跳宽 */
+html[data-theme] .login-trigger {
+  border-radius: var(--radius-control);
+}
+
+html[data-theme] .chrome-top .login-trigger {
+  min-width: 88px;
+  justify-content: center;
+}
+
 html[data-theme] .theme-option[aria-checked='true'] {
   background: var(--chrome-active-bg);
   color: var(--chrome-active-ink);
