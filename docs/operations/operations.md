@@ -55,7 +55,7 @@ python -m app.relink --dead-letter
 
 | 用途 | 模型目录及文件 | 默认环境变量 |
 |---|---|---|
-| 融合后重排 | 本地 ONNX：`bge-reranker-v2-m3-int8/`（`model_int8.onnx`、`tokenizer.json`、`config.json`）；或远程档案：`provider=moark`（模力方舟 `/v1/rerank`）或 `provider=dashscope`（阿里云百炼 `qwen3.7-text-rerank` 的 `https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank`） | `AI_MEMORY_ONNX_RERANK=false`、`AI_MEMORY_RERANK_PROVIDER=onnx`（`onnx` / `moark` / `dashscope`）、`AI_MEMORY_ONNX_RERANK_DIR=<app-dir>/models/bge-reranker-v2-m3-int8`、`AI_MEMORY_RERANK_TIMEOUT_MS=15000` |
+| 融合后重排 | 本地 ONNX：`bge-reranker-v2-m3-int8/`（`model_int8.onnx`、`tokenizer.json`、`config.json`）；或远程档案：`provider=moark`（模力方舟 `/v1/rerank`）或 `provider=dashscope`（阿里云百炼 `qwen3.7-text-rerank` 的 `https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank`） | `AI_MEMORY_ONNX_RERANK=false`、`AI_MEMORY_RERANK_PROVIDER=onnx`（`onnx` / `moark` / `dashscope`）、`AI_MEMORY_ONNX_RERANK_DIR=<app-dir>/models/bge-reranker-v2-m3-int8`、`AI_MEMORY_RERANK_TIMEOUT_MS=3000` |
 | 注入检测（只标记） | `prompt-injection-guard-small/`：`model_quantized.onnx`（约 268 MB）、`tokenizer.json`、`config.json` | `AI_MEMORY_INJECTION_WRITE=false`、`AI_MEMORY_INJECTION_SEARCH=false`、`AI_MEMORY_INJECTION_DIR=<app-dir>/models/prompt-injection-guard-small` |
 
 模型文件放在 `<app-dir>/models/`（或任意 `AI_MEMORY_*_DIR` 指向的目录）。从 U 盘拷贝分片时先拼回：
@@ -255,6 +255,19 @@ curl -sk -X POST https://<memory-host>:8765/mcp \
 - S3 用 SigV4，默认 path-style，填 `AI_MEMORY_S3_ENDPOINT`、`AI_MEMORY_S3_BUCKET`、`AI_MEMORY_S3_ACCESS_KEY`、`AI_MEMORY_S3_SECRET_KEY`，区域默认 `us-east-1`。FTP 填 `AI_MEMORY_FTP_HOST`、`AI_MEMORY_FTP_USER`、`AI_MEMORY_FTP_PASSWORD`、`AI_MEMORY_FTP_DIR`，默认被动模式端口 21。WebDAV 填 `AI_MEMORY_WEBDAV_URL`、`AI_MEMORY_WEBDAV_USER`、`AI_MEMORY_WEBDAV_PASSWORD`，上传前对目录发 MKCOL。
 - `AI_MEMORY_BACKUP_INTERVAL` 大于 0 时按秒数后台重复，0 表示只在调用 `memory_backup` 时跑；`AI_MEMORY_BACKUP_AT=01:00` 按本地时刻每天跑一次，优先于间隔。距上次成功满 24 小时且 CPU / 内存低于 `AI_MEMORY_BACKUP_MAX_CPU` / `AI_MEMORY_BACKUP_MAX_MEM`（默认各 50%）时提前补跑；满 48 小时不再看负载立刻备份。成功才更新 `data/backup-state.json` 的 `last_ok`，上传失败只留本地归档，15 分钟后重试。
 - 只支持 `AI_MEMORY_VECTOR_STORE=qdrant`，核心记忆版本回退也依赖 Qdrant。
+
+### Graphiti 图库备份
+
+Qdrant 正文仍是真相源。`memory_backup` 不替代图库副本。线上 Graphiti 在 VPS `bolt://10.147.17.150:7688`，数据目录 `/opt/neo4j-graphiti/data`。Community 版 `neo4j-admin database dump` 不能对正在挂载的库执行，所以 [`scripts/backup-graphiti.sh`](../../scripts/backup-graphiti.sh) 在 VPS 上把数据目录复制到工作目录。热拷贝会留下活动事务日志，脚本先在工作目录用 Bolt `27688` 拉起副本并干净停掉，再校验和 dump。备份和演练期间不停止 `neo4j-graphiti.service`，线上 `7688` 保持可连。
+
+```bash
+# 在 VPS 上以 root 执行。脚本不装 cron，也不删 2026-12-06 / 12-13 的旧包。
+./scripts/backup-graphiti.sh backup
+./scripts/backup-graphiti.sh latest
+NEO4J_PASSWORD=... ./scripts/backup-graphiti.sh drill
+```
+
+归档落在 `/opt/graphiti-backups/<时间戳>/neo4j.dump`，默认保留 7 份、目录上限 8 GiB。演练把 dump 装到 `/opt/neo4j-graphiti-drill`，Bolt `17688` / HTTP `17475`，并拷贝线上 `system` 库以便用同一账号核对节点和关系计数，然后停掉演练实例。禁止把任何旧包或新 dump 恢复到正在服务的 `/opt/neo4j-graphiti`。定期跑需要另装 cron 或 systemd timer，须当次同意后再装。2026-12-24 的当前库归档是 `/opt/graphiti-backups/20261224-181037/neo4j.dump`（146753198 字节）；同日演练读到节点 6034、关系 11268。
 
 ## 指标与告警
 

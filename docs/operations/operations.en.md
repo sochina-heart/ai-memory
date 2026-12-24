@@ -55,7 +55,7 @@ Reranking and injection detection both use local `onnxruntime`, never download w
 
 | Purpose | Model directory and files | Default environment variables |
 |---|---|---|
-| Post-fusion rerank | local ONNX: `bge-reranker-v2-m3-int8/` (`model_int8.onnx`, `tokenizer.json`, `config.json`); or remote profile: `provider=moark` (Modu Ark `/v1/rerank`) or `provider=dashscope` (Alibaba Bailian `qwen3.7-text-rerank` at `https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank`) | `AI_MEMORY_ONNX_RERANK=false`, `AI_MEMORY_RERANK_PROVIDER=onnx` (`onnx` / `moark` / `dashscope`), `AI_MEMORY_ONNX_RERANK_DIR=<app-dir>/models/bge-reranker-v2-m3-int8`, `AI_MEMORY_RERANK_TIMEOUT_MS=15000` |
+| Post-fusion rerank | local ONNX: `bge-reranker-v2-m3-int8/` (`model_int8.onnx`, `tokenizer.json`, `config.json`); or remote profile: `provider=moark` (Modu Ark `/v1/rerank`) or `provider=dashscope` (Alibaba Bailian `qwen3.7-text-rerank` at `https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank`) | `AI_MEMORY_ONNX_RERANK=false`, `AI_MEMORY_RERANK_PROVIDER=onnx` (`onnx` / `moark` / `dashscope`), `AI_MEMORY_ONNX_RERANK_DIR=<app-dir>/models/bge-reranker-v2-m3-int8`, `AI_MEMORY_RERANK_TIMEOUT_MS=3000` |
 | Injection detection (mark only) | `prompt-injection-guard-small/`: `model_quantized.onnx` (~268 MB), `tokenizer.json`, `config.json` | `AI_MEMORY_INJECTION_WRITE=false`, `AI_MEMORY_INJECTION_SEARCH=false`, `AI_MEMORY_INJECTION_DIR=<app-dir>/models/prompt-injection-guard-small` |
 
 Place model files in `<app-dir>/models/` (or any directory pointed to by `AI_MEMORY_*_DIR`). When copying split parts from a USB drive, reassemble first:
@@ -255,6 +255,19 @@ The offline bundle contains Python 3.14, uv and wheels; `./install.sh <target di
 - S3 uses SigV4 with path-style by default: set `AI_MEMORY_S3_ENDPOINT`, `AI_MEMORY_S3_BUCKET`, `AI_MEMORY_S3_ACCESS_KEY`, `AI_MEMORY_S3_SECRET_KEY`, region defaults to `us-east-1`. FTP uses `AI_MEMORY_FTP_HOST`, `AI_MEMORY_FTP_USER`, `AI_MEMORY_FTP_PASSWORD`, `AI_MEMORY_FTP_DIR`, passive mode on port 21 by default. WebDAV uses `AI_MEMORY_WEBDAV_URL`, `AI_MEMORY_WEBDAV_USER`, `AI_MEMORY_WEBDAV_PASSWORD`, issuing MKCOL on the directory before upload.
 - With `AI_MEMORY_BACKUP_INTERVAL > 0` backups repeat every N seconds in the background; `0` runs only on `memory_backup` calls. `AI_MEMORY_BACKUP_AT=01:00` runs once daily at that local time and takes precedence over the interval. If 24 hours have passed since the last success and CPU / memory are below `AI_MEMORY_BACKUP_MAX_CPU` / `AI_MEMORY_BACKUP_MAX_MEM` (default 50% each), an early catch-up run triggers; at 48 hours it backs up immediately regardless of load. Only success updates `last_ok` in `data/backup-state.json`; upload failure keeps the local archive and retries in 15 minutes.
 - Only `AI_MEMORY_VECTOR_STORE=qdrant` is supported; core memory version rollback also relies on Qdrant.
+
+### Graphiti graph backup
+
+Qdrant bodies remain the source of truth. `memory_backup` does not replace a graph copy. Live Graphiti is VPS `bolt://10.147.17.150:7688`, data directory `/opt/neo4j-graphiti/data`. Community `neo4j-admin database dump` cannot dump a mounted database, so [`scripts/backup-graphiti.sh`](../../scripts/backup-graphiti.sh) copies the data directory. A hot copy keeps an active transaction log, so the script starts that copy on Bolt `27688`, shuts it down cleanly, then checks and dumps it. Backup and drill do not stop `neo4j-graphiti.service`; live `7688` stays reachable.
+
+```bash
+# Run as root on the VPS. The script does not install cron and does not delete the 2026-12-06 / 12-13 tarballs.
+./scripts/backup-graphiti.sh backup
+./scripts/backup-graphiti.sh latest
+NEO4J_PASSWORD=... ./scripts/backup-graphiti.sh drill
+```
+
+Archives land in `/opt/graphiti-backups/<timestamp>/neo4j.dump`, keeping 7 copies and an 8 GiB directory cap by default. A drill loads the dump into `/opt/neo4j-graphiti-drill` on Bolt `17688` / HTTP `17475`, copies the live `system` store so the same account can read node and relationship counts, then stops the drill instance. Do not restore any old tarball or new dump onto the live `/opt/neo4j-graphiti`. A cron job or systemd timer needs a separate go-ahead. The 2026-12-24 current-store archive is `/opt/graphiti-backups/20261224-181037/neo4j.dump` (146753198 bytes); the same-day drill read 6034 nodes and 11268 relationships.
 
 ## Metrics and alerts
 

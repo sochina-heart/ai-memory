@@ -16,8 +16,16 @@
     .runtime/venv/bin/python scripts/eval-recall.py ablate \\
         --questions <本地目录>/questions.json \\
         --variant baseline: --variant no_mmr:mmr_lambda=1.0
+    .runtime/venv/bin/python scripts/eval-recall.py inspect \\
+        --questions <本地目录>/questions.json \\
+        --out data/eval-gold-inspect.json
+    .runtime/venv/bin/python scripts/eval-recall.py repair \\
+        --questions <本地目录>/questions.json \\
+        --out data/eval-gold-repair.json
 
 `ablate` 在同一个进程里扫多组 RRF/MMR 参数，只比 top1/recall@5，不写回默认值。
+`inspect` 只读核对每条 gold 是否仍可见。`repair` 默认只出对照；
+加上 `--apply` 才改题面里的 gold id 和 project，问句不动。
 
 题面由记忆正文反向生成，所以召回天然偏高：这是回归标尺，不是绝对质量分。
 报告里同时记集合条数、模型名和 git 版本，跨版本比较前先看这三项是否一致。
@@ -43,6 +51,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from app import ai_memory_runtime as rt  # noqa: E402
+from app import policy  # noqa: E402
 
 _MIN_CHARS = 30
 _MAX_CHARS = 600
@@ -163,6 +172,133 @@ def _searchable(row: dict[str, Any]) -> bool:
     if not isinstance(payload, dict):
         payload = row
     return not rt._skip_for_retrieval(payload, memory_id=str(row.get("id") or ""))
+
+
+def _can_retrieve() -> bool:
+    client = getattr(rt, "QDRANT_CLIENT", None)
+    return client is not None and callable(getattr(client, "retrieve", None))
+
+
+def _retrieve_gold(memory_id: str) -> tuple[str, dict[str, Any] | None]:
+    """Load one gold payload. unavailable means the store cannot be asked."""
+    wanted = str(memory_id or "").strip()
+    if not wanted or not _can_retrieve():
+        return "unavailable", None
+    try:
+        points = rt.QDRANT_CLIENT.retrieve(
+            collection_name=rt.COLLECTION,
+            ids=[wanted],
+            with_payload=True,
+            with_vectors=False,
+        )
+    except Exception:
+        rt.logger.warning("eval gold retrieve failed for %s", wanted, exc_info=True)
+        return "unavailable", None
+    if not points:
+        return "missing", None
+    point = points[0]
+    payload = dict(getattr(point, "payload", None) or {})
+    return "ok", {"id": str(point.id), "payload": payload, "project": payload.get("project")}
+
+
+def _follow_keep(start_id: str, payload: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    """Walk superseded_by to a still-searchable keep id.
+
+    Returns ("followed", row), ("invalid", None), or ("unavailable", None).
+    """
+    seen = {start_id}
+    current = payload
+    for _ in range(32):
+        nxt = policy.link_id(current.get("superseded_by"))
+        if nxt is None or nxt in seen:
+            return "invalid", None
+        seen.add(nxt)
+        state, row = _retrieve_gold(nxt)
+        if state == "unavailable":
+            return "unavailable", None
+        if state != "ok" or row is None:
+            return "invalid", None
+        if _searchable(row):
+            return "followed", row
+        current = row["payload"]
+    return "invalid", None
+
+
+def _live_project(row: dict[str, Any], fallback: Any) -> Any:
+    project = row.get("project")
+    if isinstance(project, str) and project.strip():
+        return project.strip()
+    if project is None:
+        return fallback
+    return fallback
+
+
+def resolve_gold(item: dict[str, Any]) -> dict[str, Any]:
+    """Resolve a frozen gold id and project against the live store.
+
+    Hidden gold with a searchable keep side is followed. Hidden gold with no
+    keep side is invalid and must leave the recall denominator. When the store
+    cannot be read, scoring stays on the frozen id and project.
+    """
+    original_id = str(item.get("id") or "")
+    frozen_project = item.get("project")
+    unresolved = {
+        "original_id": original_id,
+        "gold": original_id,
+        "project": frozen_project,
+        "status": "unchecked",
+        "reason": "",
+        "user_id": "",
+        "keep_id": "",
+    }
+    state, row = _retrieve_gold(original_id)
+    if state == "unavailable":
+        return unresolved
+    if state != "ok" or row is None:
+        unresolved["status"] = "invalid"
+        unresolved["reason"] = "missing"
+        return unresolved
+    payload = row["payload"]
+    user_id = str(payload.get("user_id") or "")
+    if _searchable(row):
+        live_project = _live_project(row, frozen_project)
+        status = "ok"
+        reason = ""
+        if live_project != frozen_project:
+            status = "project_stale"
+            reason = "project"
+        return {
+            "original_id": original_id,
+            "gold": original_id,
+            "project": live_project,
+            "status": status,
+            "reason": reason,
+            "user_id": user_id,
+            "keep_id": "",
+        }
+    follow_state, keep = _follow_keep(original_id, payload)
+    if follow_state == "unavailable":
+        return unresolved
+    if follow_state != "followed" or keep is None:
+        return {
+            "original_id": original_id,
+            "gold": original_id,
+            "project": frozen_project,
+            "status": "invalid",
+            "reason": "hidden",
+            "user_id": user_id,
+            "keep_id": policy.link_id(payload.get("superseded_by")) or "",
+        }
+    keep_payload = keep["payload"]
+    return {
+        "original_id": original_id,
+        "gold": keep["id"],
+        "project": _live_project(keep, frozen_project),
+        "status": "followed",
+        "reason": "superseded",
+        "user_id": str(keep_payload.get("user_id") or ""),
+        "keep_id": keep["id"],
+    }
 
 
 def _candidates(rows: list[dict[str, Any]]) -> dict[str | None, list[dict[str, Any]]]:
@@ -415,18 +551,37 @@ def _evaluate(
     token = rt.QUIET_READ.set(True)
     try:
         for item in items:
-            payload, elapsed = _search(item["question"], item.get("project"), limit, mode, params)
+            resolved = resolve_gold(item)
+            gold = str(resolved["gold"])
+            if resolved["status"] == "invalid":
+                hits.append(
+                    {
+                        "id": gold,
+                        "original_id": resolved["original_id"],
+                        "question": item["question"],
+                        "project": item.get("project"),
+                        "ok": True,
+                        "rank": 0,
+                        "found": 0,
+                        "gold_status": "invalid",
+                        "gold_reason": resolved["reason"],
+                    }
+                )
+                continue
+            payload, elapsed = _search(item["question"], resolved["project"], limit, mode, params)
             latencies.append(elapsed)
             found = _ids(payload)
-            gold = str(item["id"])
             hits.append(
                 {
                     "id": gold,
+                    "original_id": resolved["original_id"],
                     "question": item["question"],
-                    "project": item.get("project"),
+                    "project": resolved["project"],
                     "ok": payload.get("ok") is True,
                     "rank": found.index(gold) + 1 if gold in found else 0,
                     "found": len(found),
+                    "gold_status": resolved["status"],
+                    "gold_reason": resolved["reason"],
                 }
             )
         for question in abstain:
@@ -445,10 +600,23 @@ def _evaluate(
 def _metrics(
     hits: list[dict[str, Any]], latencies: list[float]
 ) -> tuple[list[dict[str, Any]], float, float]:
-    answered = [hit for hit in hits if hit["ok"]]
+    answered = [hit for hit in hits if hit["ok"] and hit.get("gold_status") != "invalid"]
     recall = sum(1 for hit in answered if hit["rank"]) / len(answered) if answered else 0.0
     top1 = sum(1 for hit in answered if hit["rank"] == 1) / len(answered) if answered else 0.0
     return answered, recall, top1
+
+
+def _gold_counts(hits: list[dict[str, Any]]) -> dict[str, int]:
+    counts = {"gold_invalid": 0, "gold_followed": 0, "gold_project_stale": 0}
+    for hit in hits:
+        status = hit.get("gold_status")
+        if status == "invalid":
+            counts["gold_invalid"] += 1
+        elif status == "followed":
+            counts["gold_followed"] += 1
+        elif status == "project_stale":
+            counts["gold_project_stale"] += 1
+    return counts
 
 
 def run(questions: Path, report: Path, limit: int, mode: str) -> int:
@@ -468,6 +636,7 @@ def run(questions: Path, report: Path, limit: int, mode: str) -> int:
 
     hits, latencies, empty, no_hit = _evaluate(items, abstain, limit, mode)
     answered, recall, top1 = _metrics(hits, latencies)
+    gold_counts = _gold_counts(hits)
     summary = {
         "ran_at": _now(),
         "git": _git_rev(),
@@ -482,6 +651,8 @@ def run(questions: Path, report: Path, limit: int, mode: str) -> int:
         "limit": limit,
         "queries": len(items),
         "answered": len(answered),
+        "gold_checked": _can_retrieve(),
+        **gold_counts,
         "recall_at_5": round(recall, 4),
         "top1": round(top1, 4),
         "misses": len(answered) - sum(1 for hit in answered if hit["rank"]),
@@ -497,6 +668,11 @@ def run(questions: Path, report: Path, limit: int, mode: str) -> int:
 
     print(f"题数 {len(items)}，模式 {mode}，成功 {len(answered)}，集合 {live} 条")
     print(f"recall@5 = {recall:.3f}   top1 = {top1:.3f}   未命中 {summary['misses']}")
+    print(
+        f"gold 失效 {gold_counts['gold_invalid']}，"
+        f"跟随保留侧 {gold_counts['gold_followed']}，"
+        f"project 已改 {gold_counts['gold_project_stale']}"
+    )
     print(
         f"弃答集 {len(abstain)} 题：返回空 {empty}，检索失败 {no_hit}（近似指标，不是模型弃答率）"
     )
@@ -583,11 +759,129 @@ def ablate(questions: Path, report: Path, limit: int, mode: str, specs: list[str
             "mode": mode,
             "limit": limit,
             "queries": len(items),
+            "gold_checked": _can_retrieve(),
             "abstain_queries": len(abstain),
             "configs": rows,
         },
     )
     print(f"报告已写入 {report}")
+    return 0
+
+
+def _inspect_rows(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in items:
+        resolved = resolve_gold(item)
+        rows.append(
+            {
+                "original_id": resolved["original_id"],
+                "gold": resolved["gold"],
+                "frozen_project": item.get("project"),
+                "project": resolved["project"],
+                "user_id": resolved["user_id"],
+                "status": resolved["status"],
+                "reason": resolved["reason"],
+                "keep_id": resolved["keep_id"],
+                "changed": resolved["gold"] != resolved["original_id"]
+                or resolved["project"] != item.get("project"),
+            }
+        )
+    return rows
+
+
+def inspect(questions: Path, out: Path) -> int:
+    """Read-only gold对照. Does not rewrite the question file."""
+    body = json.loads(questions.read_text(encoding="utf-8"))
+    items = [item for item in body.get("items") or [] if item.get("question")]
+    if not items:
+        print("题面文件里没有可用问题", file=sys.stderr)
+        return 1
+    rt._connect_memory()
+    rows = _inspect_rows(items)
+    counts = Counter(str(row["status"]) for row in rows)
+    report = {
+        "inspected_at": _now(),
+        "questions_file": str(questions),
+        "collection": rt.COLLECTION,
+        "gold_checked": _can_retrieve(),
+        "queries": len(items),
+        "counts": dict(counts),
+        "changed": sum(1 for row in rows if row["changed"] and row["status"] != "invalid"),
+        "invalid": sum(1 for row in rows if row["status"] == "invalid"),
+        "results": rows,
+    }
+    _write(out, report)
+    print(
+        f"题数 {len(items)}，可见 {counts.get('ok', 0)}，"
+        f"project 过期 {counts.get('project_stale', 0)}，"
+        f"跟随保留侧 {counts.get('followed', 0)}，"
+        f"失效 {counts.get('invalid', 0)}，"
+        f"未核对 {counts.get('unchecked', 0)}"
+    )
+    print(f"对照已写入 {out}")
+    return 0 if _can_retrieve() else 1
+
+
+def repair(questions: Path, out: Path, *, apply: bool) -> int:
+    """Rewrite only gold id and project. Questions stay frozen.
+
+    Default is a dry run. `--apply` writes the question file.
+    """
+    body = json.loads(questions.read_text(encoding="utf-8"))
+    items = [item for item in body.get("items") or [] if isinstance(item, dict)]
+    usable = [item for item in items if item.get("question")]
+    if not usable:
+        print("题面文件里没有可用问题", file=sys.stderr)
+        return 1
+    rt._connect_memory()
+    if not _can_retrieve():
+        print("读不到向量库，不能修订题面", file=sys.stderr)
+        return 1
+    rows = _inspect_rows(usable)
+    by_original = {row["original_id"]: row for row in rows}
+    changed = 0
+    skipped_invalid = 0
+    repaired_items: list[dict[str, Any]] = []
+    for item in items:
+        clone = dict(item)
+        row = by_original.get(str(item.get("id") or ""))
+        if row is None:
+            repaired_items.append(clone)
+            continue
+        if row["status"] == "invalid":
+            skipped_invalid += 1
+            repaired_items.append(clone)
+            continue
+        if row["changed"]:
+            clone["id"] = row["gold"]
+            clone["project"] = row["project"]
+            changed += 1
+        repaired_items.append(clone)
+    report = {
+        "repaired_at": _now(),
+        "questions_file": str(questions),
+        "applied": apply,
+        "changed": changed,
+        "invalid_left": skipped_invalid,
+        "results": rows,
+    }
+    _write(out, report)
+    if apply and changed:
+        body["items"] = repaired_items
+        body["repaired_at"] = report["repaired_at"]
+        body["repair"] = {
+            "changed": changed,
+            "invalid_left": skipped_invalid,
+            "reason": "gold id / project only; questions unchanged",
+        }
+        _write(questions, body)
+        print(f"题面已修订 {changed} 条，失效未改 {skipped_invalid} 条，写入 {questions}")
+    else:
+        print(
+            f"对照：将改 {changed} 条 gold id/project，失效 {skipped_invalid} 条保持原样"
+            + ("；未加 --apply，题面未写" if not apply else "")
+        )
+    print(f"修订对照已写入 {out}")
     return 0
 
 
@@ -618,11 +912,24 @@ def main(argv: list[str] | None = None) -> int:
         help="name:key=value,key=value，可重复；不给则只跑 baseline。可用键见 --help 说明",
     )
 
+    look = sub.add_parser("inspect", help="只读核对冻结题面的 gold 是否仍可见")
+    look.add_argument("--questions", type=Path, required=True)
+    look.add_argument("--out", type=Path, default=Path("data/eval-gold-inspect.json"))
+
+    fix = sub.add_parser("repair", help="只改题面 gold id 和 project，默认不写回")
+    fix.add_argument("--questions", type=Path, required=True)
+    fix.add_argument("--out", type=Path, default=Path("data/eval-gold-repair.json"))
+    fix.add_argument("--apply", action="store_true", help="写回题面；不加则只出对照")
+
     args = parser.parse_args(argv)
     if args.command == "generate":
         return generate(args.limit, args.seed, args.out)
     if args.command == "ablate":
         return ablate(args.questions, args.report, args.limit, args.mode, args.variant)
+    if args.command == "inspect":
+        return inspect(args.questions, args.out)
+    if args.command == "repair":
+        return repair(args.questions, args.out, apply=args.apply)
     return run(args.questions, args.report, args.limit, args.mode)
 
 

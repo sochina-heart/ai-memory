@@ -22,6 +22,9 @@
 | 2026-12-19 | 200 + 30 | 0.950 | 0.635 | 24/30 | 1194.8ms | 2697 | 集合 `ai-memory-v5`。嵌入 `qwen3-embedding-0.6b`，造题 `deepseek-v4.1-flash-1214`。题面 2026-12-19T07:24:41+08，跑分 07:28:49+08。缺口在第一名，不据此重调 RRF 或弃答门槛。与上一行的嵌入模型和题面都不同，不能逐题对比 |
 | 2026-12-21 | 200 + 30 | 0.945 | 0.790 | 25/30 | 2236.5ms | 2891 | 同一套 2026-12-19 题面。跑分 07:49:30+08。当时 DashScope `qwen3.7-text-rerank` 已打开，中位 1020.6 ms。报告未记重排开关。与上一行检索路径不同，不能逐题对比 |
 | 2026-12-21 20:40 | 200 + 30 | 0.945 | 0.805 | 25/30 | 1960.5ms | 3009 | 同一套题面，部署收尾后重跑。报告记录 `query_rewrite=false`、`query_rewrite_mode=rewrite`、`onnx_rerank=true`、`rerank_provider=dashscope`。p50 517.0ms；相对上一行 top1 +0.015，回归门禁 `eval_recall` 无告警 |
+| 2026-12-24 18:08 | 200 + 30 | 0.965 | 0.844 | 25/30 | 1380.1ms | 3527 | 同一套 2026-12-19 问句，只改了 gold id 和 project。分母 199，失效 gold 1 条未计入。报告 `gold_checked=true`、`gold_invalid=1`、`query_rewrite=false`、`onnx_rerank=true`、`rerank_provider=dashscope`。p50 519.1ms。与 12-21 的分母和 gold 不同，不能逐题对比 |
+
+2026-12-22 与 12-23 的定时重跑得到 `recall@5 0.900 / top1 0.795`，未命中 20。这不是检索回退：其中 7 条 gold 已在 12-19、12-20 近重合并后对默认检索不可见，12-21 的 11 条未命中里已经包含这 7 条；另外一批题面仍指向已迁走的旧路径 project。所以上表不补 12-22、12-23 的分数行，也不把 `0.900` 和 12-21 的 `0.945` 直接比。2026-12-24 修订正式题面 16 条后重跑，见上表 18:08 行。失效那条的保留侧仍是 staging，默认检索看不到。
 
 重跑（题面 JSON 由生产记忆生成、含内部数据，只留本地、不进仓库；路径自行指定）：
 
@@ -30,6 +33,19 @@
     --questions <本地目录>/questions.json \
     --report data/eval-recall-report.json
 ```
+
+打分前会核对 gold 是否仍可见。只读对照和题面修订：
+
+```
+.runtime/venv/bin/python scripts/eval-recall.py inspect \
+    --questions <本地目录>/questions.json \
+    --out data/eval-gold-inspect.json
+.runtime/venv/bin/python scripts/eval-recall.py repair \
+    --questions <本地目录>/questions.json \
+    --out data/eval-gold-repair.json
+```
+
+`repair` 默认不写回；确认后加 `--apply` 才改 gold id 和 project。
 
 参数消融用 `ablate`（同一进程扫多组 RRF/MMR，只比 top1/recall@5，不写回默认值）：
 

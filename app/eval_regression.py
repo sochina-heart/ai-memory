@@ -308,6 +308,15 @@ def _switches(report: Any) -> dict[str, Any]:
     return {}
 
 
+def _gold_checked(report: Any) -> bool:
+    if not isinstance(report, dict):
+        return False
+    if report.get("gold_checked") is True:
+        return True
+    summary = report.get("summary")
+    return isinstance(summary, dict) and summary.get("gold_checked") is True
+
+
 def check(
     kind: str,
     current: dict[str, Any],
@@ -341,6 +350,8 @@ def check(
                 skip_reason = "config_missing"
             elif current_switches != reference_switches:
                 skip_reason = "config_mismatch"
+            elif kind == "eval_recall" and _gold_checked(current) != _gold_checked(reference):
+                skip_reason = "ruler_mismatch"
             else:
                 compatible = True
                 compared = True

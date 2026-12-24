@@ -25,6 +25,7 @@
 - 缺口聚类、冲突建议、近重预审、注入评测、安全扫描：`tests/test_gap_clusters.py`、`tests/test_conflict_review.py`、`tests/test_dedupe_review.py`、`tests/test_dedupe_review_schedule.py`、`tests/test_injection_eval.py`、`tests/test_semgrep_rules.py`、`tests/test_security_scan_fixes.py`。
 - 本地小模型与 ONNX：`tests/test_small_llm.py`、`tests/test_onnx_observability.py`、`tests/test_query_rewrite.py`、`tests/test_brief_compress.py`、`tests/test_skill_drafts_llm.py`。
 - 健康检查与服务诊断：`tests/test_cli.py`、`tests/test_memory_health.py`、`tests/test_health_check.py`、`tests/test_env_map.py`。
+- Graphiti 图库备份脚本：`tests/test_backup_graphiti_script.py`（临时目录 + 假命令，不连真 Neo4j）。覆盖已有 conf 键、避免同名键写两次的用例还没生成，见 [2026-12-24-pending-graphiti-backup-conf.md](2026-12-24-pending-graphiti-backup-conf.md)。
 
 ## 测试数据的标记
 

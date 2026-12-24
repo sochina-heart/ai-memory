@@ -58,7 +58,7 @@ def _provider() -> str:
 
 def _provider_timeout_ms() -> int:
     if _provider() in {"moark", "dashscope"}:
-        return int(getattr(rt, "RERANK_TIMEOUT_MS", 15000))
+        return int(getattr(rt, "RERANK_TIMEOUT_MS", 3000))
     return int(getattr(rt, "ONNX_RERANK_TIMEOUT_MS", 1500))
 
 
@@ -124,7 +124,7 @@ class MoArkRerankModel:
         base_url: str,
         api_key: str,
         model: str,
-        timeout_ms: int = 15000,
+        timeout_ms: int = 3000,
     ) -> None:
         model_name = (model or "").strip()
         if not (base_url or "").strip() or not model_name:
@@ -211,7 +211,7 @@ class DashScopeRerankModel:
         base_url: str,
         api_key: str,
         model: str,
-        timeout_ms: int = 15000,
+        timeout_ms: int = 3000,
     ) -> None:
         model_name = (model or "").strip()
         api_key = (api_key or "").strip()

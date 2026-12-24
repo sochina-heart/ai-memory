@@ -1198,7 +1198,7 @@ KINDS: dict[str, KindSpec] = {
             ),
             FieldSpec(
                 "rerank_timeout_ms",
-                "远程重排超时毫秒（默认 15000）",
+                "远程重排超时毫秒（默认 3000）",
                 "AI_MEMORY_RERANK_TIMEOUT_MS",
                 input="int",
                 low=100,
