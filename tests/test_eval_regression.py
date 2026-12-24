@@ -972,3 +972,52 @@ def test_guard_reads_flat_recall_switches_and_brief_eval_needs_none(
     assert brief["skip_reason"] == ""
     assert brief["issues"]
     assert capture.calls and capture.calls[0][0] == "eval_regression:brief_eval"
+
+
+def test_guard_skips_mismatched_gold_ruler_and_compares_checked_reports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Capture:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict[str, Any]]] = []
+
+        def submit(self, name: str, **fields: Any) -> None:
+            self.calls.append((name, fields))
+
+    capture = Capture()
+    monkeypatch.setattr(metrics, "_alerter", capture)
+
+    def report(ran_at: str, recall: float, *, gold_checked: bool | None = None) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "meta": {"ran_at": ran_at},
+            "summary": {"recall_at_5": recall, "top1": recall},
+        }
+        if gold_checked is not None:
+            body["gold_checked"] = gold_checked
+        return _switched(body)
+
+    unchecked = report("2026-12-22T00:00:00+08:00", 0.9)
+    checked = report("2026-12-24T00:00:00+08:00", 0.5, gold_checked=True)
+    mismatch = eval_regression.check("eval_recall", checked, unchecked)
+    assert mismatch["ok"] is True
+    assert mismatch["compared"] is False and mismatch["compatible"] is False
+    assert mismatch["skip_reason"] == "ruler_mismatch"
+    assert mismatch["issues"] == []
+    assert capture.calls == []
+
+    checked_old = report("2026-12-22T00:00:00+08:00", 0.9, gold_checked=True)
+    compared = eval_regression.check("eval_recall", checked, checked_old)
+    assert compared["ok"] is True
+    assert compared["compared"] is True and compared["compatible"] is True
+    assert compared["skip_reason"] == ""
+    assert {
+        (item["kind"], item["metric"]) for item in compared["issues"]
+    } == {("score_regression", "recall_at_5"), ("score_regression", "top1")}
+    assert capture.calls and capture.calls[0][0] == "eval_regression:eval_recall"
+
+    summary_report = {
+        "meta": {"ran_at": "2026-12-24T01:00:00+08:00"},
+        "summary": {"recall_at_5": 0.9, "top1": 0.9, "gold_checked": True},
+    }
+    via_summary = eval_regression.check("eval_recall", _switched(summary_report), checked_old)
+    assert via_summary["compared"] is True and via_summary["issues"] == []

@@ -1004,3 +1004,31 @@ def test_env_draft_lifts_the_new_knobs_and_drops_bad_ones() -> None:
     assert drafts["ingest"][2] == {"dedupe_enabled": False, "dedupe_cosine": pytest.approx(0.8)}
     assert "AI_MEMORY_HYBRID_TTL" in drafts["hybrid"][4]
     assert "AI_MEMORY_CORE_MAX_CHARS" in drafts["ingest"][4]
+
+
+def test_rerank_timeout_field_label_shows_new_default_and_bounds() -> None:
+    fields = {
+        field["name"]: field
+        for field in secret_store.field_views("runtime", ["rerank_timeout_ms"])
+    }
+
+    field = fields["rerank_timeout_ms"]
+    assert "默认 3000" in field["label"]
+    assert field["low"] == 100 and field["high"] == 60000
+
+
+def test_saved_runtime_rerank_timeout_15000_survives_hot_reload(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, live: None
+) -> None:
+    monkeypatch.delenv("AI_MEMORY_RERANK_TIMEOUT_MS", raising=False)
+    monkeypatch.setattr(rt, "RERANK_TIMEOUT_MS", 3000)
+    store = _store(monkeypatch, tmp_path)
+    try:
+        store.save("runtime", "default", {"rerank_timeout_ms": 15000}, {}, select=True)
+    finally:
+        store.close()
+
+    applied, error = ai_memory_background.apply_live_config("runtime")
+
+    assert applied is True and error is None
+    assert rt.RERANK_TIMEOUT_MS == 15000

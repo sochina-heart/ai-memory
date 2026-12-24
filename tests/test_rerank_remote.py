@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import time
 import urllib.error
 from pathlib import Path
 from typing import Any
@@ -410,3 +411,134 @@ def test_remote_rerank_http_failures_fall_back_to_rrf_order(
         result = ai_memory_mcp.memory_search("qdrant 6333", mode="hybrid", limit=2)
         assert result["ok"] is True
         assert [item["id"] for item in result["results"]] == ["p1", "p2"]
+
+
+# --- 远程重排默认超时 -----------------------------------------------------
+
+
+def _configure_remote(
+    monkeypatch: pytest.MonkeyPatch, *, timeout_ms: int = 3000, provider: str = "moark"
+) -> None:
+    monkeypatch.setattr(rt, "ONNX_RERANK", True)
+    monkeypatch.setattr(rt, "RERANK_PROVIDER", provider)
+    monkeypatch.setattr(rt, "RERANK_BASE_URL", "https://moark.example/v1")
+    monkeypatch.setattr(rt, "RERANK_MODEL", "m")
+    monkeypatch.setattr(rt, "RERANK_API_KEY", "sk")
+    monkeypatch.setattr(rt, "RERANK_TIMEOUT_MS", timeout_ms)
+    monkeypatch.setattr(rt, "ONNX_RERANK_TIMEOUT_MS", 1500)
+    local_rerank.reset_service()
+
+
+def _reversed_urlopen(request: Any, timeout: float, *, delay: float = 0.0) -> _FakeResponse:
+    del timeout
+    payload = json.loads(request.data.decode("utf-8"))
+    docs = payload["documents"]
+    if delay:
+        time.sleep(delay)
+    rows = [{"index": i, "relevance_score": float(i + 1)} for i in range(len(docs))]
+    return _FakeResponse({"results": rows})
+
+
+def test_remote_rerank_default_timeout_is_3000(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AI_MEMORY_RERANK_TIMEOUT_MS", raising=False)
+    saved = {name: value for name, value in vars(rt).items() if name.isupper()}
+    try:
+        rt.reload_operator_switches()
+        assert rt.RERANK_TIMEOUT_MS == 3000
+        assert rt.ONNX_RERANK_TIMEOUT_MS == 1500
+    finally:
+        for name, value in saved.items():
+            setattr(rt, name, value)
+
+
+@pytest.mark.parametrize("provider", ["moark", "dashscope"])
+def test_provider_timeout_uses_remote_setting_and_onnx_stays_1500(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    _configure_remote(monkeypatch, provider=provider)
+    assert local_rerank._provider_timeout_ms() == 3000
+    monkeypatch.setattr(rt, "RERANK_TIMEOUT_MS", 8000)
+    assert local_rerank._provider_timeout_ms() == 8000
+    monkeypatch.setattr(rt, "RERANK_PROVIDER", "onnx")
+    assert local_rerank._provider_timeout_ms() == 1500
+
+
+def test_remote_timeout_falls_back_to_rrf_order(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import ai_memory_mcp
+
+    world.add("p1", "qdrant listens on 6333", score=0.9)
+    world.add("p2", "qdrant backup target", score=0.5)
+    monkeypatch.setattr(rt, "ONNX_RERANK", False)
+    baseline = ai_memory_mcp.memory_search("qdrant 6333", mode="hybrid", limit=2)
+    assert baseline["ok"] is True
+    baseline_ids = [item["id"] for item in baseline["results"]]
+    assert baseline_ids == ["p1", "p2"]
+
+    monkeypatch.setattr(
+        local_rerank.urllib.request,
+        "urlopen",
+        lambda request, timeout: _reversed_urlopen(request, timeout, delay=0.3),
+    )
+    _configure_remote(monkeypatch, timeout_ms=100)
+    result = ai_memory_mcp.memory_search("qdrant 6333", mode="hybrid", limit=2)
+
+    assert result["ok"] is True
+    assert [item["id"] for item in result["results"]] == baseline_ids
+    assert local_rerank.status()["stats"]["timeout"] >= 1
+
+
+def test_remote_success_keeps_top_limit_across_timeout_change(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import ai_memory_mcp
+
+    world.add("p1", "qdrant listens on 6333", score=0.9)
+    world.add("p2", "qdrant backup target", score=0.5)
+    monkeypatch.setattr(local_rerank.urllib.request, "urlopen", _reversed_urlopen)
+    _configure_remote(monkeypatch, timeout_ms=3000)
+    before = ai_memory_mcp.memory_search("qdrant 6333", mode="hybrid", limit=2)
+    assert before["ok"] is True
+    before_ids = [item["id"] for item in before["results"]][:2]
+    assert before_ids == ["p2", "p1"]
+
+    monkeypatch.setattr(rt, "RERANK_TIMEOUT_MS", 15000)
+    local_rerank.reset_service()
+    after = ai_memory_mcp.memory_search("qdrant 6333", mode="hybrid", limit=2)
+
+    assert after["ok"] is True
+    assert [item["id"] for item in after["results"]][:2] == before_ids
+    assert local_rerank.status()["timeout_ms"] == 15000
+
+
+def test_timeout_fallback_still_records_rerank_ms_timing(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import re
+
+    from app import ai_memory_mcp
+
+    world.add("p1", "qdrant listens on 6333", score=0.9)
+    world.add("p2", "qdrant backup target", score=0.5)
+    logged: list[str] = []
+
+    def capture_info(message: Any, *args: Any, **kwargs: Any) -> None:
+        del kwargs
+        logged.append(str(message) % args if args else str(message))
+
+    monkeypatch.setattr(rt.logger, "info", capture_info)
+    monkeypatch.setattr(
+        local_rerank.urllib.request,
+        "urlopen",
+        lambda request, timeout: _reversed_urlopen(request, timeout, delay=0.25),
+    )
+    _configure_remote(monkeypatch, timeout_ms=100)
+    result = ai_memory_mcp.memory_search("qdrant 6333", mode="hybrid", limit=2)
+
+    assert result["ok"] is True
+    assert [item["id"] for item in result["results"]] == ["p1", "p2"]
+    timing_lines = [line for line in logged if "timing" in line and "rerank_ms=" in line]
+    assert timing_lines
+    values = [float(match) for line in timing_lines for match in re.findall(r"rerank_ms=([0-9.]+)", line)]
+    assert max(values) > 0
