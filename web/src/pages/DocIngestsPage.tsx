@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { errorText, isAbort, loadDocIngest, loadDocIngests } from '../api.ts'
 import { Banner } from '../components/Banner.tsx'
-import { Pager } from '../components/Pager.tsx'
+import { Pager, useLocalPagination } from '../components/Pager.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Modal } from '../components/ui/Modal.tsx'
 import { SearchInput } from '../components/ui/SearchInput.tsx'
@@ -389,6 +389,14 @@ function DocIngestDetailDialog({
   strategyLabel: string
   onClose: () => void
 }) {
+  const detailItems = record?.items ?? []
+  const {
+    start: itemStart,
+    pageSize: itemPageSize,
+    pager: itemPager,
+  } = useLocalPagination({ total: detailItems.length, resetKey: String(id) })
+  const visibleItems = detailItems.slice(itemStart, itemStart + itemPageSize)
+
   return (
     <Modal
       title={`解析记录 #${id}`}
@@ -452,7 +460,7 @@ function DocIngestDetailDialog({
                 <dd className={record.error ? 'bad' : undefined}>{record.error || '—'}</dd>
               </div>
             </dl>
-            {record.items.length === 0 ? (
+            {detailItems.length === 0 ? (
               <p className="empty">这次扫描没有条目。</p>
             ) : (
               <div className="table-wrap-new">
@@ -468,7 +476,7 @@ function DocIngestDetailDialog({
                     </tr>
                   </thead>
                   <tbody>
-                    {record.items.map((item) => {
+                    {visibleItems.map((item) => {
                       const action = actionOf(item.action)
                       return (
                         <tr key={item.id}>
@@ -499,6 +507,7 @@ function DocIngestDetailDialog({
                 </table>
               </div>
             )}
+            {detailItems.length > 0 ? <Pager {...itemPager} /> : null}
           </div>
         </>
       ) : null}

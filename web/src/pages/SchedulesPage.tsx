@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   errorText,
   isAbort,
@@ -13,6 +13,7 @@ import {
   type SchedulesView,
 } from "../api.ts";
 import { Banner, FlashBanner } from "../components/Banner.tsx";
+import { Pager, useLocalPagination } from "../components/Pager.tsx";
 import { HoverText } from "../components/HoverText.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Modal } from "../components/ui/Modal.tsx";
@@ -443,6 +444,7 @@ export function SchedulesPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const awaitingScan = useRef<string | null>(null);
 
   useEffect(() => {
@@ -555,6 +557,21 @@ export function SchedulesPage() {
     }
   }
 
+  const filteredJobs = useMemo(() => {
+    const jobs = view?.jobs ?? [];
+    const needle = query.trim().toLowerCase();
+    if (!needle) return jobs;
+    return jobs.filter((item) =>
+      `${item.label} ${item.key} ${item.cadence}`.toLowerCase().includes(needle),
+    );
+  }, [view, query]);
+
+  const { start, pageSize, pager } = useLocalPagination({
+    total: filteredJobs.length,
+    resetKey: query,
+  });
+  const visibleJobs = filteredJobs.slice(start, start + pageSize);
+
   return (
     <div className="page wide">
       {error ? <Banner tone="bad" text={error} /> : null}
@@ -577,6 +594,17 @@ export function SchedulesPage() {
             </Button>
           </div>
         </header>
+        <div className="fields">
+          <label className="grow">
+            筛选
+            <input
+              value={query}
+              placeholder="按任务名、标识或节奏筛选"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <span className="help">显示 {filteredJobs.length} 项</span>
+        </div>
         <div className="table-wrap-new">
           <table className="models-table schedules-table">
             <thead>
@@ -596,7 +624,7 @@ export function SchedulesPage() {
                   </td>
                 </tr>
               ) : (
-                view.jobs.map((item) => (
+                visibleJobs.map((item) => (
                   <tr key={item.key}>
                     <td>
                       {item.label}
@@ -648,6 +676,7 @@ export function SchedulesPage() {
             </tbody>
           </table>
         </div>
+        <Pager {...pager} />
       </section>
 
       {job ? (

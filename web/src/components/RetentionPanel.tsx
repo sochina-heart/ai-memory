@@ -10,6 +10,7 @@ import {
 } from '../api.ts'
 import { Banner, FlashBanner } from './Banner.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
+import { Pager, useLocalPagination } from './Pager.tsx'
 import { Button } from './ui/Button.tsx'
 import { Select } from './ui/Select.tsx'
 import { useSession } from '../session.tsx'
@@ -53,6 +54,12 @@ export function RetentionPanel() {
   const [pass, setPass] = useState<RetentionPass | null>(null)
   const [draft, setDraft] = useState({ project: '', userId: '', category: '', ttl: '90' })
   const [reloadKey, setReloadKey] = useState(0)
+  const candidates = pass?.candidates ?? []
+  const { start, pageSize, pager } = useLocalPagination({
+    total: candidates.length,
+    resetKey: `${pass?.examined ?? 0}:${candidates.length}:${candidates[0]?.id ?? ''}`,
+  })
+  const visibleCandidates = candidates.slice(start, start + pageSize)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -300,33 +307,36 @@ export function RetentionPanel() {
                 {pass.truncated ? ' 这一轮没有看完。' : ''}
                 {pass.dry_run === false ? ` 已标记 ${pass.invalidated ?? 0} 条。` : ''}
               </p>
-              {(pass.candidates ?? []).length === 0 ? (
+              {candidates.length === 0 ? (
                 <p className="empty">这一轮没有命中。</p>
               ) : (
-                <div className="table-wrap-new">
-                  <table className="models-table retention-preview-table">
-                    <thead>
-                      <tr>
-                        <th>原因</th>
-                        <th>正文</th>
-                        <th>类别</th>
-                        <th>天数</th>
-                        <th>处理</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(pass.candidates ?? []).map((row) => (
-                        <tr key={`${row.reason}-${row.id}`}>
-                          <td>{reasonText(row)}</td>
-                          <td className="clip" title={row.excerpt}>{row.excerpt || '—'}</td>
-                          <td>{row.category || '—'}</td>
-                          <td>{row.age_days ?? '—'}</td>
-                          <td>{actionText(row)}</td>
+                <>
+                  <div className="table-wrap-new">
+                    <table className="models-table retention-preview-table">
+                      <thead>
+                        <tr>
+                          <th>原因</th>
+                          <th>正文</th>
+                          <th>类别</th>
+                          <th>天数</th>
+                          <th>处理</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {visibleCandidates.map((row) => (
+                          <tr key={`${row.reason}-${row.id}`}>
+                            <td>{reasonText(row)}</td>
+                            <td className="clip" title={row.excerpt}>{row.excerpt || '—'}</td>
+                            <td>{row.category || '—'}</td>
+                            <td>{row.age_days ?? '—'}</td>
+                            <td>{actionText(row)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <Pager {...pager} />
+                </>
               )}
             </>
           ) : null}

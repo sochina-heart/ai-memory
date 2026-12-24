@@ -169,28 +169,34 @@ function Side({
   return (
     <div className={suggested ? 'dedupe-side is-suggested' : 'dedupe-side'}>
       <div className="dedupe-side-head">
-        <span>{title}</span>
-        {layer ? <Tag>{layer}</Tag> : null}
-        {memory?.protected ? <Tag tone="warning">受保护</Tag> : null}
-        {suggested ? <Tag tone="success">建议保留</Tag> : null}
+        <span className="dedupe-side-title">{title}</span>
+        <div className="dedupe-side-tags">
+          {layer ? <Tag>{layer}</Tag> : null}
+          {memory?.protected ? <Tag tone="warning">受保护</Tag> : null}
+          {suggested ? <Tag tone="success">建议保留</Tag> : null}
+        </div>
       </div>
       <p className="dedupe-text">
         {missing ? '这条记忆已经不在库里。' : memory?.memory || '正在读取正文…'}
       </p>
-      {chain ? <p className="help">{chain}</p> : null}
-      <p className="mono scope">{memoryId}</p>
+      <div className="dedupe-side-meta">
+        {chain ? <p className="help">{chain}</p> : null}
+        <p className="mono scope">{memoryId}</p>
+      </div>
       {pending ? (
-        <Button
-          size="sm"
-          variant={suggested ? 'primary' : 'default'}
-          disabled={busy || missing || dropBlocked}
-          onClick={onKeep}
-        >
-          保留这条
-        </Button>
-      ) : null}
-      {pending && dropBlocked ? (
-        <p className="help">另一条是核心槽或受保护记忆，不能合并掉。</p>
+        <div className="dedupe-side-foot">
+          {dropBlocked ? (
+            <p className="help">另一条是核心槽或受保护记忆，不能合并掉。</p>
+          ) : null}
+          <Button
+            size="sm"
+            variant={suggested ? 'primary' : 'default'}
+            disabled={busy || missing || dropBlocked}
+            onClick={onKeep}
+          >
+            保留这条
+          </Button>
+        </div>
       ) : null}
     </div>
   )
@@ -358,54 +364,76 @@ export function DedupePanel() {
     <section className="config-block">
       {error ? <Banner tone="bad" text={error} onClose={() => setError(null)} /> : null}
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
-      <div className="dedupe-scan">
-        <p className="help">{scanText(scan)}</p>
-        {scan.report ? <p className="mono scope">{scan.report}</p> : null}
-        <div className="row-actions">
-          <Button size="sm" variant="primary" disabled={scanning} onClick={() => void startScan()}>
-            扫描存量
-          </Button>
-          <Button size="sm" disabled={scanning || !scan.can_store} onClick={() => void storeScan()}>
-            写入候选表
-          </Button>
+      <div className="dedupe-toolbar">
+        <section className="dedupe-tool-card">
+          <div className="dedupe-tool-head">
+            <span className="dedupe-tool-dot" />
+            <h2>存量扫描</h2>
+            <Tag tone={scan.running ? 'warning' : scan.error ? 'danger' : scan.report ? 'success' : 'info'}>
+              {scan.running ? '进行中' : scan.error ? '异常' : scan.report ? '已出报告' : '未扫描'}
+            </Tag>
+          </div>
+          <div className="dedupe-tool-body">
+            <p className="dedupe-tool-summary">{scanText(scan)}</p>
+            {scan.report ? <p className="mono scope dedupe-tool-report">{scan.report}</p> : null}
+          </div>
+          <div className="dedupe-tool-actions">
+            <Button size="sm" variant="primary" disabled={scanning} onClick={() => void startScan()}>
+              扫描存量
+            </Button>
+            <Button size="sm" disabled={scanning || !scan.can_store} onClick={() => void storeScan()}>
+              写入候选表
+            </Button>
+          </div>
+        </section>
+        <section className="dedupe-tool-card">
+          <div className="dedupe-tool-head">
+            <span className="dedupe-tool-dot is-accent" />
+            <h2>AI 预审</h2>
+            <Tag tone={preReview.running ? 'warning' : preReview.error ? 'danger' : preReview.meta?.ran_at ? 'success' : 'info'}>
+              {preReview.running ? '进行中' : preReview.error ? '异常' : preReview.meta?.ran_at ? '有建议' : '未运行'}
+            </Tag>
+          </div>
+          <div className="dedupe-tool-body">
+            <p className="dedupe-tool-summary">{preReviewText(preReview)}</p>
+            <p className="muted-hint">
+              定时：{preReview.enabled ? '开' : '关'}
+              {preReview.enabled ? ` · 每 ${durationText(preReview.interval)}` : ''} · 在「定时任务 → 近重
+              AI 预审」修改开关和频率，只生成建议，不自动合并。
+            </p>
+            {preReview.report ? <p className="mono scope dedupe-tool-report">{preReview.report}</p> : null}
+          </div>
+          <div className="dedupe-tool-actions">
+            <Button
+              size="sm"
+              disabled={preReview.running || preReviewBusy}
+              onClick={() => void startPreReview()}
+            >
+              运行预审
+            </Button>
+            <Button size="sm" onClick={() => setLogsOpen(true)}>
+              预审记录
+            </Button>
+          </div>
+        </section>
+      </div>
+      <div className="dedupe-control-bar">
+        <div className="fields review-filters">
+          <label>
+            状态
+            <Select
+              value={status}
+              ariaLabel="候选状态"
+              onChange={(next) => {
+                setStatus(next)
+                setPage(1)
+              }}
+              options={STATUSES}
+            />
+          </label>
         </div>
+        <p className="help">合并只把没被选中的那条标成失效，不从库里删掉。受保护的记忆和核心槽不能被合并掉。定时任务「存量近重」默认每天扫一次并写入候选，不自动合并。</p>
       </div>
-      <div className="dedupe-scan">
-        <p className="help">{preReviewText(preReview)}</p>
-        <p className="muted-hint">
-          定时：{preReview.enabled ? '开' : '关'}
-          {preReview.enabled ? ` · 每 ${durationText(preReview.interval)}` : ''} · 在「定时任务 → 近重
-          AI 预审」修改开关和频率，只生成建议，不自动合并。
-        </p>
-        {preReview.report ? <p className="mono scope">{preReview.report}</p> : null}
-        <div className="row-actions">
-          <Button
-            size="sm"
-            disabled={preReview.running || preReviewBusy}
-            onClick={() => void startPreReview()}
-          >
-            AI 预审
-          </Button>
-          <Button size="sm" onClick={() => setLogsOpen(true)}>
-            预审记录
-          </Button>
-        </div>
-      </div>
-      <div className="fields review-filters">
-        <label>
-          状态
-          <Select
-            value={status}
-            ariaLabel="候选状态"
-            onChange={(next) => {
-              setStatus(next)
-              setPage(1)
-            }}
-            options={STATUSES}
-          />
-        </label>
-      </div>
-      <p className="help">合并只把没被选中的那条标成失效，不从库里删掉。受保护的记忆和核心槽不能被合并掉。定时任务「存量近重」默认每天扫一次并写入候选，不自动合并。</p>
       {!records || records.length === 0 ? (
         <p className="empty">
           {loading ? '正在读取…' : error ? '读取失败。' : '没有候选对。先扫描存量，确认报告后再写入候选表。'}
@@ -419,17 +447,32 @@ export function DedupePanel() {
             const right = memories[row.right_id] ?? undefined
             const suggestion =
               pending && preReview.suggestions ? preReview.suggestions[String(row.id)] : undefined
+            const adviceTone =
+              suggestion?.action === 'merge'
+                ? 'merge'
+                : suggestion?.action === 'dismiss'
+                  ? 'dismiss'
+                  : 'review'
             return (
               <article key={row.id} className="dedupe-pair">
                 <header className="dedupe-pair-head">
-                  <Tag tone={row.relation === 'contains' ? 'warning' : 'info'}>{relationLabel(row.relation)}</Tag>
-                  <span>相似度 {row.cosine.toFixed(2)}</span>
-                  <span>{row.project || '全局'}</span>
-                  <span className="mono scope">{row.user_id || '—'}</span>
-                  <span>{formatStamp(row.updated_at)}</span>
+                  <div className="dedupe-pair-main">
+                    <Tag tone={row.relation === 'contains' ? 'warning' : 'info'}>{relationLabel(row.relation)}</Tag>
+                    <span className="dedupe-score" title="余弦相似度">
+                      相似度 <strong>{row.cosine.toFixed(2)}</strong>
+                    </span>
+                    <span className="dedupe-pair-project">{row.project || '全局'}</span>
+                  </div>
+                  <div className="dedupe-pair-meta">
+                    <span className="mono scope">{row.user_id || '—'}</span>
+                    <span>{formatStamp(row.updated_at)}</span>
+                  </div>
                 </header>
                 {suggestion ? (
-                  <p className="help">{suggestionText(row, suggestion)}</p>
+                  <div className={`dedupe-advice is-${adviceTone}`}>
+                    <span className="dedupe-advice-label">AI 建议</span>
+                    <span>{suggestionText(row, suggestion)}</span>
+                  </div>
                 ) : null}
                 <div className="dedupe-sides">
                   <Side
@@ -455,15 +498,15 @@ export function DedupePanel() {
                     onKeep={() => void keep(row, row.right_id)}
                   />
                 </div>
-                {pending ? (
-                  <div className="row-actions">
+                <footer className="dedupe-pair-foot">
+                  {pending ? (
                     <Button size="sm" disabled={busy} onClick={() => void dismiss(row)}>
                       不是重复
                     </Button>
-                  </div>
-                ) : (
-                  <p className="help">{row.status === 'merged' ? '已经合并。' : '已经驳回。'}</p>
-                )}
+                  ) : (
+                    <p className="help">{row.status === 'merged' ? '已经合并。' : '已经驳回。'}</p>
+                  )}
+                </footer>
               </article>
             )
           })}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { errorText, isAbort, loadEnvMap, type EnvMapField, type EnvMapView } from '../api.ts'
 import { Banner } from '../components/Banner.tsx'
+import { Pager, useLocalPagination } from '../components/Pager.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Card } from '../components/ui/Card.tsx'
 import { Tag, type TagTone } from '../components/ui/Tag.tsx'
@@ -79,6 +80,12 @@ export function EnvMapPage() {
     return found
   }, [view, query])
 
+  const { start, pageSize, pager } = useLocalPagination({
+    total: rows.length,
+    resetKey: query,
+  })
+  const visibleRows = rows.slice(start, start + pageSize)
+
   return (
     <div className="page">
       <div className="page-actions">
@@ -130,7 +137,7 @@ export function EnvMapPage() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ kindLabel, field }) => {
+                {visibleRows.map(({ kindLabel, field }) => {
                   const text = valueText(field)
                   return (
                     <tr key={`${kindLabel}:${field.name}:${field.env}:${field.secret ? 's' : 'p'}`}>
@@ -174,6 +181,7 @@ export function EnvMapPage() {
               </tbody>
             </table>
           </div>
+          <Pager {...pager} />
         </Card>
       ) : null}
     </div>
