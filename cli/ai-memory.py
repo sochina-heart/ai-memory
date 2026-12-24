@@ -1719,7 +1719,18 @@ def cmd_install_hooks(
         if not isinstance(hooks, dict):
             hooks = {}
         wrapper = _wrapper_path(name if name != "custom" else "custom")
-        command = str(wrapper).replace("\\", "/")
+        wrapper_name = wrapper.name.lower()
+        # Windows 上有 hidden-hook.ps1 时新装也走隐藏窗口，避免 cmd.exe 黑窗；
+        # WSL / 无该脚本的平台保持原样（.sh 或裸 .cmd）。
+        hidden = HOME / ".codebuddy" / "hidden-hook.ps1"
+        if os.name == "nt" and hidden.is_file():
+            command = (
+                "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass"
+                f' -File "{hidden}" "{wrapper}"'
+            )
+        else:
+            command = str(wrapper).replace("\\", "/")
+        expected = command.replace("\\", "/")
         added: list[str] = []
         for event in wanted:
             entries = list(hooks.get(event) or [])
@@ -1727,7 +1738,15 @@ def cmd_install_hooks(
             if existing:
                 # 已有 ai-memory hook：同一个包装脚本就跳过，换了客户端名就原地改写，
                 # 不叠加第二条（否则同一个事件会跑两遍 brief）。
-                if all(str(h.get("command") or "").replace("\\", "/") == command for h in existing):
+                # 经 hidden-hook.ps1 隐藏窗口包装过的也算有效，别改回裸 .cmd（会弹黑窗）。
+                if all(
+                    str(h.get("command") or "").replace("\\", "/") == expected
+                    or (
+                        "hidden-hook.ps1" in str(h.get("command") or "").lower()
+                        and wrapper_name in str(h.get("command") or "").lower()
+                    )
+                    for h in existing
+                ):
                     continue
                 for hook in existing:
                     hook["command"] = command
