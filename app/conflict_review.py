@@ -746,12 +746,54 @@ def run(*, llm: Any | None = None) -> dict[str, Any]:
         counts.get("review", 0),
         elapsed_ms,
     )
-    return {
+    result = {
         "ok": True,
         "report": str(path) if path is not None else "",
         "meta": report["meta"],
         "suggestions": suggestions,
     }
+    from app import auto_apply
+
+    if bool(getattr(rt, "AUTO_APPLY_CONFLICT", False)):
+        threshold = float(getattr(rt, "AUTO_APPLY_CONFLICT_CONFIDENCE", 0.8))
+
+        def _safe(item: dict[str, Any]) -> bool:
+            if str(item.get("action") or "") not in {"supersede", "stale"}:
+                return False
+            try:
+                score = float(item.get("score"))
+            except (TypeError, ValueError):
+                return False
+            if score < threshold:
+                return False
+            drop_id = str(item.get("drop_id") or "")
+            if not drop_id:
+                return False
+            point = rt._load_point(drop_id)
+            if point is None:
+                return False
+            payload = point.payload or {}
+            return not (
+                policy.is_core(payload)
+                or policy.is_protected(payload)
+                or policy.is_private(payload)
+            )
+
+        def _suggestions() -> dict[str, Any]:
+            found: dict[str, Any] = {}
+            for item in suggestions:
+                if isinstance(item, dict) and item.get("suggestion_id"):
+                    found[str(item["suggestion_id"])] = item
+            return found
+
+        result["auto_apply"] = auto_apply.apply_pending(
+            read_suggestions=_suggestions,
+            read_decisions=_read_decisions,
+            decide=decide,
+            safe=_safe,
+            on=True,
+        )
+    return result
 
 
 def snapshot(report_name: str | None = None) -> dict[str, Any]:

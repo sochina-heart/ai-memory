@@ -49,8 +49,20 @@ def _confidence(payload: Mapping[str, Any]) -> float | None:
 
 def _suggest_auto_ok(row: Mapping[str, Any], threshold: float) -> bool:
     """Whether one `suggest` row may be accepted without a person."""
+    if row.get("core") or row.get("protected") or row.get("private"):
+        return False
     if str(row.get("tool") or "") in _AUTO_ACCEPT_TOOLS:
         return True
+    confidence = row.get("confidence")
+    return confidence is not None and float(confidence) >= threshold
+
+
+def _llm_auto_ok(row: Mapping[str, Any], threshold: float) -> bool:
+    """LLM-reviewed accept/reject/suggest needs the same confidence bar."""
+    if row.get("confidence_source") != "llm":
+        return True
+    if row.get("core") or row.get("protected") or row.get("private"):
+        return False
     confidence = row.get("confidence")
     return confidence is not None and float(confidence) >= threshold
 
@@ -199,6 +211,12 @@ def evaluate(rows: Iterable[sqlite3.Row]) -> tuple[list[dict[str, Any]], dict[st
                 "duplicate_of": verdict.duplicate_of,
                 "score": round(verdict.score, 4),
                 "confidence": _confidence(payload),
+                "confidence_source": "provenance" if _confidence(payload) is not None else "",
+                "rule_bucket": verdict.bucket,
+                "rule_reason": verdict.reason,
+                "core": policy.is_core(payload),
+                "protected": policy.is_protected(payload),
+                "private": policy.is_private(payload),
                 "text": " ".join(text.split())[:_TEXT_CHARS],
             }
         )
@@ -226,13 +244,16 @@ def markdown(records: list[dict[str, Any]], meta: dict[str, Any]) -> str:
             lines.append("_无_")
             lines.append("")
             continue
-        lines.append("| 项目 | 原因 | 重复于 | 分 | 正文 |")
-        lines.append("| --- | --- | --- | --- | --- |")
+        lines.append("| 项目 | 原因 | 置信度 | 来源 | 重复于 | 分 | 正文 |")
+        lines.append("| --- | --- | --- | --- | --- | --- | --- |")
         for row in rows:
             text = row["text"].replace("|", "\\|")
+            confidence = row.get("confidence")
+            source = row.get("confidence_source") or ""
+            shown = confidence if confidence is not None else ""
             lines.append(
-                f"| {row['project']} | {row['reason']} | {row['duplicate_of'][:8]} "
-                f"| {row['score']} | {text} |"
+                f"| {row['project']} | {row['reason']} | {shown} "
+                f"| {source} | {row['duplicate_of'][:8]} | {row['score']} | {text} |"
             )
         lines.append("")
     return "\n".join(lines)
@@ -251,6 +272,7 @@ def apply(records: list[dict[str, Any]], buckets: Sequence[str], limit: int = 0)
         if bucket not in buckets:
             continue
         rows = [item for item in records if item["bucket"] == bucket]
+        rows = [item for item in rows if _llm_auto_ok(item, threshold)]
         if bucket == "suggest":
             # Accepting a novel fact clears staging into ranked search, so only
             # safe-tool or high-confidence rows go through without a person.
@@ -263,6 +285,19 @@ def apply(records: list[dict[str, Any]], buckets: Sequence[str], limit: int = 0)
             )
             if code == 200 and body.get("ok"):
                 outcomes["accepted" if wanted[bucket] == "accept" else "rejected"] += 1
+                if row.get("confidence_source") == "llm":
+                    try:
+                        from app import memory_audit
+
+                        memory_audit.remember(
+                            "triage_llm_accepted"
+                            if wanted[bucket] == "accept"
+                            else "triage_llm_rejected",
+                            [str(row["memory_id"])],
+                            tool="triage",
+                        )
+                    except Exception:
+                        rt.logger.warning("triage llm audit failed", exc_info=True)
             else:
                 outcomes["failed"] += 1
                 rt.logger.warning(
@@ -288,6 +323,10 @@ def run(
     if not rows:
         return {"pending": 0, "counts": {}, "applied": {}, "report": None}
     records, meta = evaluate(rows)
+    from app import triage_llm
+
+    llm_stats = triage_llm.review_records(records)
+    meta = {**meta, "llm": llm_stats}
     counts = triage.tally([triage.Verdict(r["bucket"], r["reason"]) for r in records])
 
     target = directory if directory is not None else report_dir()

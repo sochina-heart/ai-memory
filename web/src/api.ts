@@ -1692,6 +1692,61 @@ export function startCrossScope(token: string): Promise<CrossScopeView> {
   )
 }
 
+export type AiDecisionItem = {
+  item_id: string
+  source: string
+  source_id: string
+  action: string
+  impact: string
+  confidence: number | null
+  reason: string
+  memory_ids: string[]
+  report: string
+  applied: boolean
+  held: boolean
+  error?: string
+}
+
+export type AiDecisionView = {
+  ok: boolean
+  enabled: boolean
+  interval: number
+  limit: number
+  running: boolean
+  error: string
+  meta: Record<string, unknown>
+  items: AiDecisionItem[]
+  failures: { item_id?: string; error: string }[]
+  reports: { name: string; ran_at: string | null; items?: number; latest: boolean }[]
+  selected_report: string
+  report_error: string
+  history: ScheduleRun[]
+  last: ScheduleRun | null
+  text?: string
+  restart_required?: boolean
+  apply_error?: string
+}
+
+export function loadAiDecision(
+  token: string,
+  signal?: AbortSignal,
+  report?: string,
+): Promise<AiDecisionView> {
+  const suffix = report ? `?report=${encodeURIComponent(report)}` : ''
+  return expectOk(send(`/dashboard/ai-decision${suffix}`, { token, signal, timeoutMs: 20_000 }))
+}
+
+export function startAiDecision(token: string): Promise<AiDecisionView> {
+  return expectOk(
+    send('/dashboard/ai-decision', {
+      method: 'POST',
+      body: { action: 'run' },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
 export function decideCrossScope(
   suggestionId: string,
   decision: 'accepted' | 'dismissed' | 'revoked',

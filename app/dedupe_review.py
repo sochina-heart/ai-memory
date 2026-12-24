@@ -2,8 +2,9 @@
 
 Reads pending `dedupe_candidate` rows, loads both memory texts from Qdrant,
 asks the configured chat model for one suggestion per pair, and writes the
-suggestions under `data/dedupe/`. It never changes a memory or a candidate row:
-a person still confirms every merge or dismiss in the dashboard.
+suggestions under `data/dedupe/`. A scheduled pass only writes suggestions
+unless `AI_MEMORY_AUTO_APPLY_DEDUPE` is on; then a high-cosine `merge` whose
+sides are not core, protected, or private may go through `decide()`.
 """
 
 from __future__ import annotations
@@ -373,17 +374,130 @@ def _read_latest() -> dict[str, Any]:
     return body if isinstance(body, dict) else {}
 
 
+def _decisions_path() -> Path:
+    return directory() / "pre-review-decisions.json"
+
+
+def _read_decisions() -> dict[str, Any]:
+    try:
+        body = json.loads(_decisions_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _write_decisions(body: dict[str, Any]) -> None:
+    path = _decisions_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(
+            json.dumps(body, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    except OSError:
+        rt.logger.warning("dedupe pre-review decisions write failed", exc_info=True)
+
+
+def _find_suggestion(suggestion_id: str) -> dict[str, Any] | None:
+    body = _read_latest()
+    raw = body.get("suggestions")
+    if not isinstance(raw, list):
+        return None
+    wanted = (suggestion_id or "").strip()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("suggestion_id") or item.get("candidate_id") or "") == wanted:
+            return item
+    return None
+
+
+def decide(suggestion_id: str, decision: str) -> dict[str, Any]:
+    """Record one decision. Accept on merge hides the unkept side via dedupe_backfill.merge."""
+    wanted = (suggestion_id or "").strip()
+    verdict = (decision or "").strip().lower()
+    if verdict not in {"accepted", "dismissed", "revoked"}:
+        return {"ok": False, "error": "decision must be accepted, dismissed, or revoked"}
+    if not wanted:
+        return {"ok": False, "error": "suggestion_id is required"}
+    suggestion = _find_suggestion(wanted)
+    if suggestion is None:
+        return {"ok": False, "error": "没有这条建议"}
+    decisions = _read_decisions()
+    if verdict == "revoked":
+        return {"ok": False, "error": "近重预审合并请在可合并页处理撤回"}
+    applied = False
+    if verdict == "accepted":
+        if str(suggestion.get("action") or "") != "merge":
+            return {"ok": False, "error": "只有建议合并的预审可以自动确认"}
+        keep_id = str(suggestion.get("keep_id") or "")
+        try:
+            candidate_id = int(suggestion.get("candidate_id"))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "建议缺少候选编号"}
+        merged = dedupe_backfill.merge(candidate_id, keep_id)
+        if not merged.get("ok"):
+            return {"ok": False, "error": str(merged.get("error") or "合并失败")}
+        applied = True
+    elif verdict == "dismissed":
+        try:
+            candidate_id = int(suggestion.get("candidate_id"))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "建议缺少候选编号"}
+        dismissed = dedupe_backfill.dismiss(candidate_id)
+        if not dismissed.get("ok"):
+            return {"ok": False, "error": str(dismissed.get("error") or "忽略失败")}
+    record = {
+        "decision": verdict,
+        "decided_at": _now(),
+        "candidate_id": suggestion.get("candidate_id"),
+        "keep_id": suggestion.get("keep_id"),
+        "applied": applied,
+    }
+    decisions[wanted] = record
+    _write_decisions(decisions)
+    try:
+        from app import memory_audit
+
+        ids = [
+            str(value)
+            for value in (
+                suggestion.get("left_id"),
+                suggestion.get("right_id"),
+                suggestion.get("keep_id"),
+            )
+            if value
+        ]
+        memory_audit.remember(
+            "dedupe_review_merged" if applied else f"dedupe_review_{verdict}",
+            ids,
+            tool="dedupe_review",
+        )
+    except Exception:
+        rt.logger.warning("dedupe pre-review decision audit failed", exc_info=True)
+    updated = dict(suggestion)
+    updated["decision"] = record
+    return {"ok": True, "suggestion": updated, "applied": applied}
+
+
 def snapshot() -> dict[str, Any]:
     """Latest saved suggestions plus the live background state."""
     body = _read_latest()
     with _LOCK:
         state = dict(_LAST)
+    decisions = _read_decisions()
     suggestions: dict[str, dict[str, Any]] = {}
     raw_items = body.get("suggestions")
     if isinstance(raw_items, list):
         for item in raw_items:
             if isinstance(item, dict) and item.get("candidate_id") is not None:
-                suggestions[str(item["candidate_id"])] = item
+                row = dict(item)
+                decision = decisions.get(str(item.get("suggestion_id") or item["candidate_id"]))
+                if isinstance(decision, dict):
+                    row["decision"] = decision
+                suggestions[str(item["candidate_id"])] = row
     meta = body.get("meta")
     if not isinstance(meta, dict):
         meta = state.get("meta") if isinstance(state.get("meta"), dict) else {}
@@ -470,6 +584,15 @@ def run(*, llm: Any | None = None) -> dict[str, Any]:
             item, chars = _review_one(row, left_payload, right_payload, client_llm)
             prompt_chars += chars
             suggestions.append(item)
+        by_id = {int(row["id"]): row for row in rows}
+        for item in suggestions:
+            row = by_id.get(int(item.get("candidate_id") or 0))
+            if row is None:
+                continue
+            item["suggestion_id"] = str(item.get("candidate_id"))
+            item["left_id"] = str(row.get("left_id") or "")
+            item["right_id"] = str(row.get("right_id") or "")
+            item["cosine"] = row.get("cosine")
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     merge = sum(1 for item in suggestions if item["action"] == "merge")
     dismiss = sum(1 for item in suggestions if item["action"] == "dismiss")
@@ -502,12 +625,56 @@ def run(*, llm: Any | None = None) -> dict[str, Any]:
         elapsed_ms,
         model,
     )
-    return {
+    result = {
         "ok": True,
         "report": str(path) if path is not None else "",
         "meta": report["meta"],
         "suggestions": suggestions,
     }
+    from app import auto_apply
+
+    if bool(getattr(rt, "AUTO_APPLY_DEDUPE", False)):
+        threshold = float(getattr(rt, "AUTO_APPLY_DEDUPE_COSINE", 0.92))
+
+        def _safe(item: dict[str, Any]) -> bool:
+            if str(item.get("action") or "") != "merge":
+                return False
+            if not str(item.get("keep_id") or ""):
+                return False
+            try:
+                cosine = float(item.get("cosine"))
+            except (TypeError, ValueError):
+                return False
+            if cosine < threshold:
+                return False
+            for memory_id in (item.get("left_id"), item.get("right_id")):
+                point = rt._load_point(str(memory_id or ""))
+                if point is None:
+                    return False
+                payload = point.payload or {}
+                if (
+                    policy.is_core(payload)
+                    or policy.is_protected(payload)
+                    or policy.is_private(payload)
+                ):
+                    return False
+            return True
+
+        def _suggestions() -> dict[str, Any]:
+            found: dict[str, Any] = {}
+            for item in suggestions:
+                if isinstance(item, dict) and item.get("suggestion_id"):
+                    found[str(item["suggestion_id"])] = item
+            return found
+
+        result["auto_apply"] = auto_apply.apply_pending(
+            read_suggestions=_suggestions,
+            read_decisions=_read_decisions,
+            decide=decide,
+            safe=_safe,
+            on=True,
+        )
+    return result
 
 
 def _worker() -> None:

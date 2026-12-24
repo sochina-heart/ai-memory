@@ -229,6 +229,22 @@ _RUNTIME_KEYS = frozenset(
         "AI_MEMORY_TRIAGE_LIMIT",
         "AI_MEMORY_TRIAGE_SUGGEST_CONFIDENCE",
         "AI_MEMORY_ADVISORY_AUTO_APPLY",
+        "AI_MEMORY_TRIAGE_LLM_REVIEW",
+        "AI_MEMORY_TRIAGE_LLM_LIMIT",
+        "AI_MEMORY_TRIAGE_LLM_BATCH",
+        "AI_MEMORY_TRIAGE_LLM_TIMEOUT_MS",
+        "AI_MEMORY_AUTO_APPLY_CROSS_SCOPE",
+        "AI_MEMORY_AUTO_APPLY_CROSS_SCOPE_CONFIDENCE",
+        "AI_MEMORY_AUTO_APPLY_DEDUPE",
+        "AI_MEMORY_AUTO_APPLY_DEDUPE_COSINE",
+        "AI_MEMORY_AUTO_APPLY_CONFLICT",
+        "AI_MEMORY_AUTO_APPLY_CONFLICT_CONFIDENCE",
+        "AI_MEMORY_AUTO_APPLY_ENTITY_REVIEW",
+        "AI_MEMORY_AUTO_APPLY_ENTITY_REVIEW_CONFIDENCE",
+        "AI_MEMORY_AI_DECISION",
+        "AI_MEMORY_AI_DECISION_INTERVAL",
+        "AI_MEMORY_AI_DECISION_LIMIT",
+        "AI_MEMORY_AI_DECISION_CONFIDENCE",
         "AI_MEMORY_RERANK_BUCKET_LEARN",
         "AI_MEMORY_TRUST_DEFAULT",
         "AI_MEMORY_TRUST_LOW",
@@ -351,6 +367,12 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
         ("AI_MEMORY_DEDUPE_SCAN", "dedupe_scan"),
         ("AI_MEMORY_DEDUPE_AUTO_MERGE", "dedupe_auto_merge"),
         ("AI_MEMORY_ADVISORY_AUTO_APPLY", "advisory_auto_apply"),
+        ("AI_MEMORY_TRIAGE_LLM_REVIEW", "triage_llm_review"),
+        ("AI_MEMORY_AUTO_APPLY_CROSS_SCOPE", "auto_apply_cross_scope"),
+        ("AI_MEMORY_AUTO_APPLY_DEDUPE", "auto_apply_dedupe"),
+        ("AI_MEMORY_AUTO_APPLY_CONFLICT", "auto_apply_conflict"),
+        ("AI_MEMORY_AUTO_APPLY_ENTITY_REVIEW", "auto_apply_entity_review"),
+        ("AI_MEMORY_AI_DECISION", "ai_decision"),
     ):
         if key not in env:
             continue
@@ -388,6 +410,38 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
         else:
             if 0.0 <= confidence <= 1.0:
                 public["triage_suggest_confidence"] = confidence
+    for key, field, low, high in (
+        ("AI_MEMORY_TRIAGE_LLM_LIMIT", "triage_llm_limit", 1, 200),
+        ("AI_MEMORY_TRIAGE_LLM_BATCH", "triage_llm_batch", 1, 20),
+        ("AI_MEMORY_TRIAGE_LLM_TIMEOUT_MS", "triage_llm_timeout_ms", 100, 120000),
+        ("AI_MEMORY_AI_DECISION_INTERVAL", "ai_decision_interval", 3600, 31622400),
+        ("AI_MEMORY_AI_DECISION_LIMIT", "ai_decision_limit", 1, 200),
+    ):
+        raw = _text(env, key)
+        if not raw:
+            continue
+        try:
+            number = int(raw)
+        except ValueError:
+            continue
+        if low <= number <= high:
+            public[field] = number
+    for key, field in (
+        ("AI_MEMORY_AUTO_APPLY_CROSS_SCOPE_CONFIDENCE", "auto_apply_cross_scope_confidence"),
+        ("AI_MEMORY_AUTO_APPLY_DEDUPE_COSINE", "auto_apply_dedupe_cosine"),
+        ("AI_MEMORY_AUTO_APPLY_CONFLICT_CONFIDENCE", "auto_apply_conflict_confidence"),
+        ("AI_MEMORY_AUTO_APPLY_ENTITY_REVIEW_CONFIDENCE", "auto_apply_entity_review_confidence"),
+        ("AI_MEMORY_AI_DECISION_CONFIDENCE", "ai_decision_confidence"),
+    ):
+        raw = _text(env, key)
+        if not raw:
+            continue
+        try:
+            number = float(raw)
+        except ValueError:
+            continue
+        if 0.0 <= number <= 1.0:
+            public[field] = number
     trust_default = _text(env, "AI_MEMORY_TRUST_DEFAULT")
     if trust_default in policy.TRUST_TIERS:
         public["trust_default"] = trust_default

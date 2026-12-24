@@ -335,6 +335,7 @@ def methods_for(path: str) -> str | None:
         "/dashboard/tuning-suggest",
         "/dashboard/gap-questions",
         "/dashboard/cross-scope",
+        "/dashboard/ai-decision",
     }:
         return "GET, POST, OPTIONS"
     if path == "/dashboard/cross-scope/decide":
@@ -632,6 +633,10 @@ def handle(
         return _cross_scope_read(query)
     if path == "/dashboard/cross-scope/decide":
         return _cross_scope_decide(body or {})
+    if path == "/dashboard/ai-decision":
+        if _method == "POST":
+            return _ai_decision_post(body or {})
+        return _ai_decision_read(query)
     if path == "/dashboard/retention" or path.startswith("/dashboard/retention/"):
         from app import retention_api
 
@@ -1074,6 +1079,10 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
             "triage_buckets",
             "triage_limit",
             "triage_suggest_confidence",
+            "triage_llm_review",
+            "triage_llm_limit",
+            "triage_llm_batch",
+            "triage_llm_timeout_ms",
         ),
     },
     {
@@ -1217,6 +1226,17 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
             "conflict_review_limit",
         ),
     },
+    {
+        "key": "ai_decision",
+        "label": "AI 决策汇总",
+        "group": "审核",
+        "switch": "ai_decision",
+        "fields": (
+            "ai_decision_interval",
+            "ai_decision_limit",
+            "ai_decision_confidence",
+        ),
+    },
 )
 _SCHEDULE_BY_KEY = {job["key"]: job for job in _SCHEDULE_JOBS}
 
@@ -1281,6 +1301,10 @@ def _schedule_values(key: str) -> dict[str, Any]:
             "triage_buckets": ",".join(rt.TRIAGE_BUCKETS),
             "triage_limit": rt.TRIAGE_LIMIT,
             "triage_suggest_confidence": rt.TRIAGE_SUGGEST_CONFIDENCE,
+            "triage_llm_review": rt.TRIAGE_LLM_REVIEW,
+            "triage_llm_limit": rt.TRIAGE_LLM_LIMIT,
+            "triage_llm_batch": rt.TRIAGE_LLM_BATCH,
+            "triage_llm_timeout_ms": rt.TRIAGE_LLM_TIMEOUT_MS,
         }
     if key == "dedupe_scan":
         return {
@@ -1361,6 +1385,12 @@ def _schedule_values(key: str) -> dict[str, Any]:
             "conflict_review_interval": rt.CONFLICT_REVIEW_INTERVAL,
             "conflict_review_limit": rt.CONFLICT_REVIEW_LIMIT,
         }
+    if key == "ai_decision":
+        return {
+            "ai_decision_interval": rt.AI_DECISION_INTERVAL,
+            "ai_decision_limit": rt.AI_DECISION_LIMIT,
+            "ai_decision_confidence": rt.AI_DECISION_CONFIDENCE,
+        }
     return {}
 
 
@@ -1423,6 +1453,8 @@ def _schedule_enabled(key: str) -> bool:
         return bool(rt.GAP_CLUSTER)
     if key == "conflict_review":
         return bool(rt.CONFLICT_REVIEW)
+    if key == "ai_decision":
+        return bool(rt.AI_DECISION)
     return False
 
 
@@ -1454,7 +1486,8 @@ def _schedule_cadence(key: str) -> str:
             return "已关闭"
         return f"超 {_duration(rt.REVIEW_TTL_HOURS * 3600)} · 每 5 分钟扫"
     if key == "triage":
-        return f"每 {_duration(rt.TRIAGE_INTERVAL)} · {','.join(rt.TRIAGE_BUCKETS)}"
+        llm = " · LLM 复核" if rt.TRIAGE_LLM_REVIEW else ""
+        return f"每 {_duration(rt.TRIAGE_INTERVAL)} · {','.join(rt.TRIAGE_BUCKETS)}{llm}"
     if key == "dedupe_scan":
         merge = "自动合并包含对" if rt.DEDUPE_AUTO_MERGE else "不自动合并"
         return f"每 {_duration(rt.DEDUPE_SCAN_INTERVAL)} · 写入候选 · {merge}"
@@ -1528,6 +1561,11 @@ def _schedule_cadence(key: str) -> str:
             f"每 {_duration(rt.CONFLICT_REVIEW_INTERVAL)} · 最多 {rt.CONFLICT_REVIEW_LIMIT} 对"
             " · 只出建议"
         )
+    if key == "ai_decision":
+        return (
+            f"每 {_duration(rt.AI_DECISION_INTERVAL)} · 每轮最多 {rt.AI_DECISION_LIMIT} 条"
+            f" · 置信度 ≥ {rt.AI_DECISION_CONFIDENCE:g} · 高影响项只进待复核清单"
+        )
     return ""
 
 
@@ -1560,6 +1598,7 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
             "injection_eval",
             "gap_cluster",
             "conflict_review",
+            "ai_decision",
         }
         and not last_at
     ):
@@ -1593,6 +1632,7 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "injection_eval": rt.INJECTION_EVAL_INTERVAL,
         "gap_cluster": rt.GAP_CLUSTER_INTERVAL,
         "conflict_review": rt.CONFLICT_REVIEW_INTERVAL,
+        "ai_decision": rt.AI_DECISION_INTERVAL,
     }.get(key, 0)
     if interval <= 0:
         return ""
@@ -1643,6 +1683,7 @@ def _dedupe_next_times(jobs: list[dict[str, Any]]) -> None:
 def _schedules_payload() -> dict[str, Any]:
     """One row per periodic job: switch, knobs, cadence, next run, last runs."""
     from app import (
+        ai_decision,
         conflict_review,
         cross_scope,
         dedupe_backfill,
@@ -1704,7 +1745,8 @@ def _schedules_payload() -> dict[str, Any]:
                 or (key == "eval_answer" and eval_answer.running())
                 or (key == "injection_eval" and injection_eval.running())
                 or (key == "gap_cluster" and gap_clusters.running())
-                or (key == "conflict_review" and conflict_review.running()),
+                or (key == "conflict_review" and conflict_review.running())
+                or (key == "ai_decision" and ai_decision.running()),
             }
         )
     _dedupe_next_times(jobs)
@@ -2422,6 +2464,18 @@ def _cross_scope_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     from app import cross_scope
 
     return _advisory_post(cross_scope, "cross_scope", body, failure_text="跨项目迁移建议失败")
+
+
+def _ai_decision_read(query: Mapping[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    from app import ai_decision
+
+    return _advisory_read(ai_decision, query)
+
+
+def _ai_decision_post(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import ai_decision
+
+    return _advisory_post(ai_decision, "ai_decision", body, failure_text="AI 决策汇总失败")
 
 
 def _cross_scope_decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:

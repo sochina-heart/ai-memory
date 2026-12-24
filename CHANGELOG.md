@@ -1,5 +1,16 @@
 # 变更
 
+## 未发布 — 2026-12-24
+
+- 定时结果 AI 自动化四项能力开发并部署到 NAS（均默认关闭、可审计可回滚，详见 [ai-automation-requirements.md](docs/plans/ai-automation-requirements.md)）：
+  - 审核队列语义疑难项 LLM 复核与置信度打分：`app/triage_llm.py`，规则先分桶，仅 `hold` 与非安全工具低置信 `suggest` 批量送模型；新增 `AI_MEMORY_TRIAGE_LLM_REVIEW` / `TRIAGE_LLM_LIMIT` / `TRIAGE_LLM_BATCH` / `TRIAGE_LLM_TIMEOUT_MS`，模型失败、超时或解析失败回退规则结论，自动接受 / 驳回写 `triage_llm_accepted` / `triage_llm_rejected` 审计。
+  - 建议自动应用扩展：`app/auto_apply.py` 共享入口，新增总开关 `AI_MEMORY_ADVISORY_AUTO_APPLY` 与 `cross_scope` / `dedupe_review` / `conflict_review` / `entity_align` 四类独立开关及门槛，核心槽 / 受保护 / 私密记忆受护栏保护，失败保持 pending；实体对齐 `review` 行补 `alias_name` / `canonical_name` 与相似度分数，冲突建议支持 `decision=revoked` 撤回失效。
+  - 统一「AI 决策汇总」定时任务：`app/ai_decision.py`，汇总审核分类、标签、实体对齐、跨项目、近重预审与冲突建议的最新结果；只有低影响、达 `AI_MEMORY_AI_DECISION_CONFIDENCE`、未决定且非受保护项才自动处理，高影响项只进只读清单；`GET/POST /dashboard/ai-decision`，页面「智能诊断 → AI 决策汇总」只读展示来源、动作、影响、置信度和理由。
+  - 定时报告改滚动归档 `app/report_archive.py`（append-only JSONL + `latest.json`，保留历史并支持存量迁移）。
+- `app/secret_store.py` / `app/migrate_secrets.py` 扩展密钥档案与迁移；`GET /dashboard/schedules` 含 `ai_decision` 与新的自动分类 / 自动应用字段，`schedule_plan.PRIORITY` 在 `cross_scope` 后插入 `ai_decision`，运行时开关「审核队列」支持保存并热生效。
+- 22:28 前后端整包部署到 NAS 正式环境（第 1–4 项 AI 自动化能力随之上线，默认关闭）：后端备份 `app.bak-20261224-222814` / `data.bak-20261224-222814`，`ai-memory-mcp.service` active，Qdrant `ai-memory-v5` 就绪；前端产物 `index-yQ4_VoY2.js` + `index-DFw1kwMX.css`，备份 `index.html.bak-20261224-222910`，8443 入口 200，本地与远端 `app/` 文件哈希逐一比对一致。
+- 文档清理：以 2026-12-24 部署状态为准更新计划文档的状态与排期描述，清理已关闭的审计结论、过期评测基线说明与 README 中英双语的智能诊断页清单；新增待生成用例清单 `docs/testing/2026-12-24-pending-ai-automation.md` 与 `docs/testing/2026-12-24-pending-graphiti-backup-conf.md`，并同步 [tests.md](docs/testing/tests.md) 的落点。
+
 ## 未发布 — 2026-12-23
 
 - 定时任务错峰改为约 10 分钟一档，错峰偏移从 web 配置读取并热生效：`app/schedule_plan.py` 不再硬编码偏移表，按优先级序号 × 运行时开关 `AI_MEMORY_STAGGER_MINUTES`（默认 10 分钟，范围 0–1440，定时任务页顶部与运行时配置均可改，保存后 reload 立即生效）计算；`GET /dashboard/schedules` 返回 `stagger.value` / `stagger.field`，`POST /dashboard/schedules` 支持 `key=stagger`，分钟级冲突按同一步长顺延；`_duration` 对非整小时改为「X 小时 Y 分钟」显示。日终总结与每日备份仍按固定钟点。

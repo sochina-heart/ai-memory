@@ -13,6 +13,7 @@ import {
   loadCrossScope,
   loadFactAudit,
   loadGapQuestions,
+  loadAiDecision,
   loadTuningSuggest,
   loadConflictReview,
   loadEvalAnswer,
@@ -30,6 +31,7 @@ import {
   startCrossScope,
   startFactAudit,
   startGapQuestions,
+  startAiDecision,
   startRewriteEval,
   startTagSuggest,
   revertTuningSuggest,
@@ -48,6 +50,8 @@ import {
   type GapCluster,
   type GapQuestionItem,
   type GapQuestionsView,
+  type AiDecisionItem,
+  type AiDecisionView,
   type TuningRow,
   type TuningSuggestView,
   type GapClusterDraft,
@@ -79,6 +83,7 @@ const VIEWS = [
   { value: 'gap-questions', label: '缺口提问' },
   { value: 'conflicts', label: '冲突建议' },
   { value: 'cross-scope', label: '跨项目迁移' },
+  { value: 'ai-decision', label: 'AI 决策汇总' },
   { value: 'tags', label: '标签建议' },
   { value: 'fact-audit', label: '事实校验' },
   { value: 'tuning', label: '参数调优' },
@@ -104,6 +109,7 @@ const TAB_GROUPS: { label: string; tabs: string[] }[] = [
       'gap-questions',
       'conflicts',
       'cross-scope',
+      'ai-decision',
       'tags',
       'fact-audit',
       'tuning',
@@ -3736,6 +3742,184 @@ function CrossScopePanel() {
   )
 }
 
+function AiDecisionPanel() {
+  const { token } = useSession()
+  const [view, setView] = useState<AiDecisionView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [detail, setDetail] = useState<AiDecisionItem | null>(null)
+  const [report, setReport] = useState('')
+
+  const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
+  usePoll(view?.running, refresh)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    loadAiDecision(token, controller.signal, report || undefined)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setView(next)
+        setError(null)
+        setLoading(false)
+      })
+      .catch((reason: unknown) => {
+        if (isAbort(reason) || controller.signal.aborted) return
+        setError(errorText(reason))
+        setLoading(false)
+      })
+    return () => controller.abort()
+  }, [token, reloadKey, report])
+
+  const itemPage = useLocalPagination({
+    total: view?.items.length ?? 0,
+    resetKey: report + ':' + textOf(view?.meta?.ran_at),
+  })
+
+  async function run() {
+    setBusy(true)
+    try {
+      const next = await startAiDecision(token)
+      setView(next)
+      setError(null)
+      setNotice(next.text ?? 'AI 决策汇总已开始')
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (error) return <Banner tone="bad" text={error} />
+  if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有 AI 决策汇总。'}</p>
+
+  const meta = view.meta
+  return (
+    <div className="diag-panel">
+      {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
+      <DiagHead
+        title="AI 决策汇总"
+        hint="汇总各诊断任务的最新报告。低影响且高置信的项可自动处理；清 staging、失效和合并只进待复核清单。"
+      >
+        {view.reports.length > 1 ? (
+          <label className="diag-select">
+            历史报告
+            <select value={report} onChange={(event) => setReport(event.target.value)}>
+              {view.reports.map((item) => (
+                <option key={item.name} value={item.latest ? '' : item.name}>
+                  {item.latest ? '最新' : '历史'} · {formatDateTime(item.ran_at)} · {item.items ?? 0}{' '}
+                  条
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <Button variant="primary" disabled={busy || view.running} onClick={run}>
+          {view.running ? '汇总中…' : '立即汇总'}
+        </Button>
+      </DiagHead>
+      {view.report_error ? <Banner tone="bad" text={view.report_error} /> : null}
+      <DiagStats
+        label="AI 决策汇总摘要"
+        items={[
+          { label: '条目', value: countOf(meta.items) },
+          { label: '自动处理', value: countOf(meta.applied) },
+          {
+            label: '待复核',
+            value: countOf(meta.held),
+            tone: countOf(meta.held) > 0 ? 'warn' : undefined,
+          },
+        ]}
+      />
+      <DiagMeta>
+        {textOf(meta.ran_at) ? '上次运行 ' + formatDateTime(textOf(meta.ran_at)) + ' · ' : ''}
+        置信度门槛 {typeof meta.threshold === 'number' ? meta.threshold : '—'} · 本页只读，不新建写入通道。
+      </DiagMeta>
+      <Card
+        title="待复核清单"
+        className="diag-card"
+        actions={<span className="diag-count">{view.items.length} 条</span>}
+      >
+        {view.items.length === 0 ? (
+          <DiagEmpty title="还没有汇总" hint="打开定时任务「AI 决策汇总」或点立即汇总。" />
+        ) : (
+          <>
+            <div className="diag-table">
+              <table className="diag-table-inner">
+                <colgroup>
+                  <col style={{ width: '14%' }} />
+                  <col style={{ width: '12%' }} />
+                  <col style={{ width: '10%' }} />
+                  <col style={{ width: '10%' }} />
+                  <col />
+                  <col style={{ width: '76px' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>来源</th>
+                    <th>动作</th>
+                    <th>影响</th>
+                    <th>置信度</th>
+                    <th>理由</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.items.slice(itemPage.start, itemPage.start + itemPage.pageSize).map((item) => (
+                    <tr key={item.item_id}>
+                      <td>
+                        <Ellipsis text={item.source} />
+                      </td>
+                      <td>
+                        <Ellipsis text={item.action} />
+                      </td>
+                      <td>
+                        <Tag tone={item.impact === 'high' ? 'warning' : 'info'}>
+                          {item.impact === 'high' ? '高影响' : '低影响'}
+                        </Tag>
+                      </td>
+                      <td>{item.confidence == null ? '—' : item.confidence}</td>
+                      <td>
+                        <Ellipsis text={item.reason || (item.applied ? '已自动处理' : '待复核')} />
+                      </td>
+                      <td>
+                        <Button size="sm" onClick={() => setDetail(item)}>
+                          查看
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pager {...itemPage.pager} />
+          </>
+        )}
+      </Card>
+      {detail ? (
+        <DetailDialog
+          title="决策明细"
+          items={[
+            { label: '来源', value: detail.source },
+            { label: '源 id', value: detail.source_id, copy: detail.source_id },
+            { label: '动作', value: detail.action },
+            { label: '影响', value: detail.impact === 'high' ? '高影响' : '低影响' },
+            { label: '置信度', value: detail.confidence == null ? '—' : String(detail.confidence) },
+            { label: '记忆 id', value: detail.memory_ids.join(', ') || '—', wide: true },
+            { label: '源报告', value: detail.report, wide: true },
+            { label: '状态', value: detail.applied ? '已自动处理' : '待复核' },
+          ]}
+          sections={[{ label: '理由', text: detail.reason }]}
+          onClose={() => setDetail(null)}
+        />
+      ) : null}
+    </div>
+  )
+}
+
 export function DiagnosticsPage() {
   const { params, setQuery } = useRoute()
   const tab = readEnum(params, 'tab', VALUES, 'answer')
@@ -3751,6 +3935,7 @@ export function DiagnosticsPage() {
       {tab === 'gap-questions' ? <GapQuestionsPanel /> : null}
       {tab === 'conflicts' ? <ConflictPanel /> : null}
       {tab === 'cross-scope' ? <CrossScopePanel /> : null}
+      {tab === 'ai-decision' ? <AiDecisionPanel /> : null}
       {tab === 'tags' ? <TagSuggestPanel /> : null}
       {tab === 'fact-audit' ? <FactAuditPanel /> : null}
       {tab === 'tuning' ? <TuningSuggestPanel /> : null}

@@ -1,11 +1,13 @@
 """Auto-apply safe advisory suggestions through each task's own ``decide``.
 
-Gated by the master switch ``ADVISORY_AUTO_APPLY`` (default off). An advisory
-task calls ``apply_pending`` at the end of a pass, handing over its own loaders
-and ``decide``; only suggestions with no recorded decision that also pass the
-optional safety predicate are accepted. ``decide`` keeps its own guards, and a
-failed apply leaves the suggestion pending. Nothing here deletes a memory,
-rewrites a body, or bypasses a task's safety checks.
+Gated by the master switch ``ADVISORY_AUTO_APPLY`` (default off). Per-class
+callers pass ``on=`` so their own switch can run without turning the
+master switch on. An advisory task calls ``apply_pending`` at the end of a
+pass, handing over its own loaders and ``decide``; only suggestions with no
+recorded decision that also pass the optional safety predicate are accepted.
+``decide`` keeps its own guards, and a failed apply leaves the suggestion
+pending. Nothing here deletes a memory, rewrites a body, or bypasses a
+task's safety checks.
 """
 
 from __future__ import annotations
@@ -31,15 +33,18 @@ def apply_pending(
     read_decisions: ReadDecisions,
     decide: Decide,
     safe: Safe | None = None,
+    on: bool | None = None,
 ) -> dict[str, int]:
     """Accept undecided, safe suggestions via the task's ``decide``.
 
     Returns counts of applied / failed / skipped. Already-decided suggestions and
     ones failing the safety predicate are skipped, not retried. When the master
-    switch is off this is a no-op that reports zero.
+    switch is off this is a no-op that reports zero, unless ``on`` is set by a
+    per-class caller.
     """
     counts = {"applied": 0, "failed": 0, "skipped": 0}
-    if not enabled():
+    active = enabled() if on is None else bool(on)
+    if not active:
         return counts
     decisions = read_decisions()
     for suggestion_id, suggestion in read_suggestions().items():

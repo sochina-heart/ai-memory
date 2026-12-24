@@ -1,6 +1,6 @@
 # AI 能力开发计划
 
-截至 2026-12-23（2026-12-21 的排期结论之后新增的第 6、7、8 项及第 1–6 项 AI 候选能力，均已开发并部署到 NAS 正式环境，默认关闭）。按可行性结论排期，一次只做一项。落地前确认默认开关、兼容性和评测方案。明确先不做的项在 [remaining.md](remaining.md)。未排期功能与后续方向在 [new-features.md](new-features.md)。
+截至 2026-12-24：2026-12-21 排期结论之后新增的第 6、7、8 项、第 1–6 项 AI 候选能力，以及 2026-12-24 的 4 项定时结果 AI 自动化能力，均已开发并部署到 NAS 正式环境，默认关闭（详见 [ai-automation-requirements.md](ai-automation-requirements.md)）。按可行性结论排期，一次只做一项；落地前确认默认开关、兼容性和评测方案。明确先不做的项在 [remaining.md](remaining.md)，尚未落地的功能与后续核对项在 [new-features.md](new-features.md)。
 
 ## 前置
 
@@ -79,13 +79,11 @@
 
 > 2026-12-23 的三项已排期项（第 6、7、8 项）至此全部开发并部署完成，当前没有待排期项。
 
-## 后面再排
+## 已完成并保留在历史记录里的
 
-这些项可以做，但不进本轮：
+查询改写、技能草稿增强、`memory_brief` 压缩、本地小模型 provider（见上方已落地说明和 [usage.md](../guides/usage.md)）。本地小模型已支持 `provider=onnx` 的进程内解码（100–200MB 级 int8 模型无需 llama.cpp/Ollama）和 `provider=openai` 的本地 OpenAI 兼容端点，后台任务按比例分流并支持失败回退。
 
-1. **多模态文档**：现网还没配 parser 档案和 `doc_dir`。Markdown 增量同步已经可用。以后按格式逐类接入 PDF、Word、HTML、代码和 OCR；`source=document` 仍不蒸馏，文档块不走版本链；单文件失败不影响其他文件。
-
-已完成并保留在历史记录里的：查询改写、技能草稿增强、`memory_brief` 压缩、本地小模型 provider（见上方已落地说明和 [usage.md](../guides/usage.md)）。本地小模型已支持 `provider=onnx` 的进程内解码（100–200MB 级 int8 模型无需 llama.cpp/Ollama）和 `provider=openai` 的本地 OpenAI 兼容端点，后台任务按比例分流并支持失败回退。
+多模态文档接入不在考虑范围（2026-12-23 确认）。
 
 ## 本轮不做
 

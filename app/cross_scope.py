@@ -425,13 +425,33 @@ def run(*, llm: Any | None = None) -> dict[str, Any]:
         len(failures),
         elapsed,
     )
-    return {
+    result = {
         "ok": True,
         "report": str(path) if path is not None else "",
         "meta": report["meta"],
         "suggestions": suggestions,
         "failures": failures,
     }
+    from app import auto_apply
+
+    if bool(getattr(rt, "AUTO_APPLY_CROSS_SCOPE", False)):
+        threshold = float(getattr(rt, "AUTO_APPLY_CROSS_SCOPE_CONFIDENCE", 0.6))
+
+        def _safe(item: dict[str, Any]) -> bool:
+            try:
+                score = float(item.get("score"))
+            except (TypeError, ValueError):
+                return False
+            return score >= threshold
+
+        result["auto_apply"] = auto_apply.apply_pending(
+            read_suggestions=_read_suggestions,
+            read_decisions=_read_decisions,
+            decide=decide,
+            safe=_safe,
+            on=True,
+        )
+    return result
 
 
 def _find_suggestion(suggestion_id: str, report: str | None = None) -> dict[str, Any] | None:

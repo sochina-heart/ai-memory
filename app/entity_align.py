@@ -411,13 +411,21 @@ def _ask_one(
         return None, len(prompt), "ignored"
     canonical_name = ""
     alias_name = ""
-    if action == "alias":
-        if side == "left":
+    if action in {"alias", "review"}:
+        if action == "alias" and side == "right":
+            canonical_name, alias_name = right_name, left_name
+        elif action == "alias":
+            canonical_name, alias_name = left_name, right_name
+        elif len(left_name) >= len(right_name):
             canonical_name, alias_name = left_name, right_name
         else:
             canonical_name, alias_name = right_name, left_name
         if canonical_name.casefold() == alias_name.casefold():
             return None, len(prompt), "ignored"
+    score = round(
+        difflib.SequenceMatcher(None, left_name.casefold(), right_name.casefold()).ratio(),
+        4,
+    )
     suggestion = {
         "suggestion_id": suggestion_id,
         "action": action,
@@ -429,6 +437,7 @@ def _ask_one(
         "right_summary": str(right.get("summary") or ""),
         "alias_name": alias_name,
         "canonical_name": canonical_name,
+        "score": score,
         "reason": reason,
         "signature": signature,
         "elapsed_ms": round(elapsed, 1),
@@ -543,13 +552,44 @@ def run(*, llm: Any | None = None) -> dict[str, Any]:
 
     if auto_apply.enabled():
         # Only alias suggestions are safe to apply unread; review ones stay for a
-        # person. decide enforces the same alias-only guard.
+        # person unless the per-class review switch is on.
         result["auto_apply"] = auto_apply.apply_pending(
             read_suggestions=_read_suggestions,
             read_decisions=_read_decisions,
             decide=decide,
             safe=lambda item: str(item.get("action") or "") == "alias",
         )
+    if bool(getattr(rt, "AUTO_APPLY_ENTITY_REVIEW", False)):
+        threshold = float(getattr(rt, "AUTO_APPLY_ENTITY_REVIEW_CONFIDENCE", 0.8))
+
+        def _safe_review(item: dict[str, Any]) -> bool:
+            if str(item.get("action") or "") != "review":
+                return False
+            alias_name = str(item.get("alias_name") or "")
+            canonical_name = str(item.get("canonical_name") or "")
+            if not alias_name or not canonical_name:
+                return False
+            try:
+                score = float(item.get("score"))
+            except (TypeError, ValueError):
+                return False
+            return score >= threshold
+
+        review_apply = auto_apply.apply_pending(
+            read_suggestions=_read_suggestions,
+            read_decisions=_read_decisions,
+            decide=decide,
+            safe=_safe_review,
+            on=True,
+        )
+        previous = result.get("auto_apply")
+        if isinstance(previous, dict):
+            result["auto_apply"] = {
+                key: int(previous.get(key) or 0) + int(review_apply.get(key) or 0)
+                for key in ("applied", "failed", "skipped")
+            }
+        else:
+            result["auto_apply"] = review_apply
     return result
 
 
@@ -673,7 +713,7 @@ def decide(suggestion_id: str, decision: str, *, report: str | None = None) -> d
         updated["decision"] = record
         return {"ok": True, "suggestion": updated, "applied": False, "revoked": True}
     if verdict == "accepted":
-        if str(suggestion.get("action") or "") != "alias":
+        if str(suggestion.get("action") or "") not in {"alias", "review"}:
             return {"ok": False, "error": "这条建议无需人工确认别名"}
         alias_name = str(suggestion.get("alias_name") or "")
         canonical_name = str(suggestion.get("canonical_name") or "")

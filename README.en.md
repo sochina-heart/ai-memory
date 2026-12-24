@@ -48,12 +48,15 @@ multi-tenant SaaS.
   question file and report under `data/`; execution logs are in the task's "execution records"
   and the results are available from `/dashboard/eval-recall`. Questions are reverse-generated
   from stored memories and never enter the repo.
-- **Evaluation and background observability**: the smart diagnostics page offers answer eval,
-  gap clustering, conflict suggestions, tag suggestions, injection marks, rerank eval, injection
-  eval, rewrite eval and brief compression. Recall, answer, rewrite and brief-compression runs are compared
-  against the previous report or a saved baseline; regressions are written to the health report
-  and sent through the existing alert webhook. Background LLM calls record outcome, latency,
-  reported tokens and fallbacks per task.
+- **Evaluation and background observability**: the smart diagnostics section has 15 pages —
+  answer eval, diagnosis detail, gap clustering, gap questions, conflict suggestions, cross-scope
+  migration, AI decision digest, tag suggestions, fact audit, tuning suggestions, injection marks,
+  rerank eval, injection eval, rewrite eval and brief compression. Scheduled-task results can
+  also go through LLM triage review, per-category auto-apply and a unified AI decision digest
+  (all disabled by default, auditable and reversible). Recall, answer, rewrite and brief-compression
+  runs are compared against the previous report or a saved baseline; regressions are written to
+  the health report and sent through the existing alert webhook. Background LLM calls record
+  outcome, latency, reported tokens and fallbacks per task.
 
 See [docs/guides/usage.en.md](docs/guides/usage.en.md) for the full tool list and field conventions.
 
@@ -166,8 +169,9 @@ drawer.
 - **Memory and retrieval**: memory management (list / three core slots / memory health), review
   (pending queue / merge candidates with AI pre-review / archived / skill drafts), retrieval and
   graph (smart search / knowledge graph / evolution timeline), smart diagnostics (answer eval /
-  diagnosis detail / gap clustering / conflict review / tag suggestions / injection marks / rerank
-  eval / injection eval / rewrite eval / brief compression).
+  diagnosis detail / gap clustering / gap questions / conflict review / cross-scope migration /
+  AI decision digest / tag suggestions / fact audit / tuning suggestions / injection marks /
+  rerank eval / injection eval / rewrite eval / brief compression).
 - **History and maintenance**: data maintenance (backup and restore / project migration and purge / retention).
 - **Service configuration**: models and storage (models, vectors, Graphiti, object storage, cache,
   queues), document parsing (config / records), system settings (encryption, dictionaries,

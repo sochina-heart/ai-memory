@@ -557,6 +557,18 @@ def _conflict_review(manual: bool) -> Outcome:
     return Outcome(text=str(result.get("text") or "冲突巡检已开始"), record=False)
 
 
+def _ai_decision(manual: bool) -> Outcome:
+    from app import ai_decision
+
+    if not manual:
+        ai_decision.maybe_due()
+        return Outcome(record=False)
+    result = ai_decision.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "AI 决策汇总失败"), record=False)
+    return Outcome(text=str(result.get("text") or "AI 决策汇总已开始"), record=False)
+
+
 def _backup(_manual: bool) -> Outcome:
     # The backup loop records its own sentence. The button only needs a short result.
     ok = bool(_bg()._scheduled_backup("manual"))
@@ -611,6 +623,7 @@ JOBS: dict[str, Job] = {
         Job("injection_eval", _injection_eval),
         Job("gap_cluster", _gap_cluster),
         Job("conflict_review", _conflict_review),
+        Job("ai_decision", _ai_decision, enabled=_flag("AI_DECISION")),
     )
 }
 
@@ -830,6 +843,12 @@ def run_due(
         cross_scope.maybe_due()
     except Exception:
         rt.logger.exception("cross scope pass failed")
+    try:
+        from app import ai_decision
+
+        ai_decision.maybe_due()
+    except Exception:
+        rt.logger.exception("ai decision pass failed")
     return (
         deadlines["backfill"],
         deadlines["evolve"],
