@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app import advisory_task, policy, review_queue
+from app import advisory_task, policy, report_archive, review_queue
 from app import ai_diagnostics as diag
 from app import ai_memory_runtime as rt
 
@@ -434,23 +434,16 @@ def run(*, llm: Any | None = None) -> dict[str, Any]:
     }
 
 
-def _report_path(name: str | None) -> Path | None:
-    return _TASK.report_path(name)
-
-
 def _find_suggestion(suggestion_id: str, report: str | None = None) -> dict[str, Any] | None:
     stored = _read_suggestions().get(suggestion_id)
     if isinstance(stored, dict):
         return stored
-    paths: list[Path] = []
     if report:
-        path = _report_path(report)
-        if path is not None:
-            paths.append(path)
-    if not paths:
-        paths = _TASK.overall_report_paths()
-    for path in paths:
-        body = advisory_task.read_json(path)
+        bodies = [_TASK.read_report(report)]
+    else:
+        bodies = [advisory_task.read_json(_TASK.latest_path())]
+        bodies.extend(report_archive.records(_TASK.directory(), _TASK.report_prefix))
+    for body in bodies:
         raw = body.get("suggestions")
         if not isinstance(raw, list):
             continue
@@ -463,8 +456,7 @@ def _find_suggestion(suggestion_id: str, report: str | None = None) -> dict[str,
 def snapshot(report_name: str | None = None) -> dict[str, Any]:
     view = _TASK.snapshot(report_name)
     report = (report_name or "").strip()
-    path = _report_path(report) if report else None
-    body = advisory_task.read_json(path) if path is not None else {}
+    body = _TASK.read_report(report) if report else {}
     if report:
         raw = body.get("suggestions")
         items = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []

@@ -14,15 +14,18 @@ import json
 import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from app import ai_diagnostics as diag
 from app import ai_memory_runtime as rt
-from app import schedule_plan
+from app import report_archive, schedule_plan
 
 _REPORT_LOCK = threading.Lock()
+# Advisory diagnostics run about once a day, so a rolling file spanning ~100
+# days keeps a year of history in a handful of files instead of 365.
+_ARCHIVE_MAX_AGE_DAYS = 100.0
 
 
 def now_text() -> str:
@@ -101,78 +104,46 @@ class AdvisoryTask:
     def _state_path(self) -> Path:
         return self.directory() / "state.json"
 
-    def _archive_paths(self) -> list[Path]:
-        try:
-            files = [
-                path
-                for path in self.directory().glob(f"{self.report_prefix}-*.json")
-                if path.is_file()
-            ]
-        except OSError:
-            files = []
-        return sorted(files, key=lambda path: path.name, reverse=True)
-
-    def overall_report_paths(self) -> list[Path]:
-        paths: list[Path] = []
-        if self.latest_path().is_file():
-            paths.append(self.latest_path())
-        paths.extend(self._archive_paths())
-        return paths
-
     def reports(self) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
-        for path in self.overall_report_paths():
-            body = read_json(path)
-            if not body:
-                continue
-            meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
-            items = body.get(self.items_key)
-            rows.append(
-                {
-                    "name": path.name,
-                    "ran_at": meta.get("ran_at"),
-                    self.items_key: len(items) if isinstance(items, list) else 0,
-                    "latest": path.name == "latest.json",
-                }
-            )
-        return rows
+        return report_archive.report_rows(self.directory(), self.report_prefix, self.items_key)
+
+    def read_report(self, name: str | None) -> dict[str, Any]:
+        """The live latest report, or one archived report selected by id."""
+        return report_archive.read_report(self.directory(), self.report_prefix, name)
 
     def report_path(self, name: str | None) -> Path | None:
+        # Only the live latest copy is a standalone file now; archived reports
+        # are records inside the rolling archive, read via read_report.
         wanted = (name or "").strip()
         if not wanted or wanted == "latest.json":
             return self.latest_path() if self.latest_path().is_file() else None
-        if Path(wanted).name != wanted:
-            return None
-        folder = self.directory()
-        candidate = folder / wanted
-        try:
-            resolved = candidate.resolve()
-            if resolved.parent != folder.resolve() or not resolved.is_file():
-                return None
-        except OSError:
-            return None
-        return candidate
+        return None
 
     def write_report(self, report: dict[str, Any]) -> Path | None:
         root = self.directory()
         try:
             with _REPORT_LOCK:
                 root.mkdir(parents=True, exist_ok=True)
-                stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+                report_archive.append(
+                    root, self.report_prefix, report, max_age_days=_ARCHIVE_MAX_AGE_DAYS
+                )
                 payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
-                path = root / f"{self.report_prefix}-{stamp}.json"
-                suffix = 2
-                while path.exists():
-                    path = root / f"{self.report_prefix}-{stamp}-{suffix}.json"
-                    suffix += 1
-                path.write_text(payload, encoding="utf-8")
                 temporary = self.latest_path().with_suffix(".json.tmp")
                 temporary.write_text(payload, encoding="utf-8")
                 temporary.replace(self.latest_path())
         except OSError:
             rt.logger.warning("%s report write failed", self.job, exc_info=True)
             return None
-        return path
+        return self.latest_path()
+
+    def migrate_legacy_reports(self, *, remove: bool = True) -> int:
+        """Fold old one-file-per-pass archives into the rolling archive."""
+        return report_archive.migrate_legacy(
+            self.directory(),
+            self.report_prefix,
+            max_age_days=_ARCHIVE_MAX_AGE_DAYS,
+            remove=remove,
+        )
 
     # -- seen state --------------------------------------------------------
     def read_state(self) -> dict[str, Any]:
@@ -288,9 +259,8 @@ class AdvisoryTask:
         """Latest (or one archived) report plus live state and schedule history."""
         report = (report_name or "").strip()
         selected = report or "latest.json"
-        path = self.report_path(selected) if report else self.latest_path()
-        body = read_json(path) if path is not None else {}
-        report_error = "没有这份报告" if report and path is None else ""
+        body = self.read_report(selected)
+        report_error = "没有这份报告" if report and not body else ""
         with self._lock:
             state = dict(self._last)
         try:
@@ -317,7 +287,7 @@ class AdvisoryTask:
             self.items_key: items if isinstance(items, list) else [],
             self.failures_key: failures if isinstance(failures, list) else [],
             "reports": self.reports(),
-            "selected_report": selected if report and path is not None else "",
+            "selected_report": selected if report and body else "",
             "report_error": report_error,
             "enabled": bool(getattr(rt, self.flag_attr, False)),
             "interval": int(getattr(rt, self.interval_attr, 0)),

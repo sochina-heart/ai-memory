@@ -899,35 +899,36 @@ def _make_super(world: World, left: str, right: str, action: str = "supersede") 
     return str(suggestion["suggestion_id"])
 
 
-def _write_archive_file(name: str, suggestions: list[dict[str, Any]]) -> Path:
-    folder = conflict_review.directory()
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / name
-    path.write_text(
-        json.dumps(
-            {
-                "meta": {
-                    "ran_at": "2026-12-20T10:00:00+08:00",
-                    "elapsed_ms": 1.0,
-                    "pairs": len(suggestions),
-                    "reviewed": len(suggestions),
-                    "supersede": 0,
-                    "stale": 0,
-                    "conflict": len(suggestions),
-                    "duplicate": 0,
-                    "ignore": 0,
-                    "review": 0,
-                    "failed": 0,
-                    "model": "m",
-                    "limit": 20,
-                },
-                "suggestions": suggestions,
+def _write_archive_file(name: str, suggestions: list[dict[str, Any]]) -> str:
+    """Append one archived report to the rolling archive; return its record id."""
+    from app import report_archive
+
+    stamp = name[len("conflict-") : -len(".json")]
+    rid = report_archive.append(
+        conflict_review.directory(),
+        "conflict",
+        {
+            "meta": {
+                "ran_at": "2026-12-20T10:00:00+08:00",
+                "elapsed_ms": 1.0,
+                "pairs": len(suggestions),
+                "reviewed": len(suggestions),
+                "supersede": 0,
+                "stale": 0,
+                "conflict": len(suggestions),
+                "duplicate": 0,
+                "ignore": 0,
+                "review": 0,
+                "failed": 0,
+                "model": "m",
+                "limit": 20,
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+            "suggestions": suggestions,
+        },
+        record_id=stamp,
     )
-    return path
+    assert rid is not None
+    return rid
 
 
 def test_conflict_route_selects_archived_report_and_reports_missing_or_unsafe_name(
@@ -941,8 +942,7 @@ def test_conflict_route_selects_archived_report_and_reports_missing_or_unsafe_na
         reason="两边有矛盾",
         suggested="人工判断",
     )
-    archive_name = "conflict-20261220T010000Z.json"
-    _write_archive_file(archive_name, [archived])
+    archive_name = _write_archive_file("conflict-20261220T010000Z.json", [archived])
     dismissed = conflict_review.decide(str(archived["suggestion_id"]), "dismissed")
     assert dismissed["ok"] is True
 

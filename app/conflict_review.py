@@ -20,7 +20,7 @@ from typing import Any
 
 from app import ai_diagnostics as diag
 from app import ai_memory_runtime as rt
-from app import dedupe_candidates, policy, schedule_plan
+from app import dedupe_candidates, policy, report_archive, schedule_plan
 
 _LOCK = threading.Lock()
 _BUSY = False
@@ -82,64 +82,23 @@ def _read_report_file(path: Path) -> dict[str, Any]:
     return body if isinstance(body, dict) else {}
 
 
-def _archive_paths() -> list[Path]:
-    try:
-        files = [path for path in directory().glob("conflict-*.json") if path.is_file()]
-    except OSError:
-        files = []
-    return sorted(files, key=lambda path: path.name, reverse=True)
-
-
-def overall_report_paths() -> list[Path]:
-    """Latest report first, then every archived report newest first."""
-    paths: list[Path] = []
-    if latest_path().is_file():
-        paths.append(latest_path())
-    paths.extend(_archive_paths())
-    return paths
-
-
 def reports() -> list[dict[str, Any]]:
     """Report choices for the page; archived runs survive a newer latest.json."""
-    rows: list[dict[str, Any]] = []
-    for path in overall_report_paths():
-        body = _read_report_file(path)
-        if not body:
-            continue
-        meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
-        suggestions = body.get("suggestions") if isinstance(body.get("suggestions"), list) else []
-        rows.append(
-            {
-                "name": path.name,
-                "ran_at": meta.get("ran_at"),
-                "suggestions": len(suggestions),
-                "latest": path.name == "latest.json",
-            }
-        )
-    return rows
+    return report_archive.report_rows(directory(), "conflict", "suggestions")
 
 
 def _report_path(name: str | None) -> Path | None:
     wanted = (name or "").strip()
     if not wanted or wanted == "latest.json":
         return latest_path() if latest_path().is_file() else None
-    if Path(wanted).name != wanted:
-        return None
-    folder = directory()
-    candidate = folder / wanted
-    try:
-        resolved = candidate.resolve()
-        if resolved.parent != folder.resolve() or not resolved.is_file():
-            return None
-    except OSError:
-        return None
-    return candidate
+    return None
 
 
 def _find_suggestion(suggestion_id: str) -> dict[str, Any] | None:
     """Find one suggestion in the latest report or any archived report."""
-    for path in overall_report_paths():
-        body = _read_report_file(path)
+    bodies = [_read_report_file(latest_path())]
+    bodies.extend(report_archive.records(directory(), "conflict"))
+    for body in bodies:
         raw = body.get("suggestions")
         if not isinstance(raw, list):
             continue
@@ -799,9 +758,8 @@ def snapshot(report_name: str | None = None) -> dict[str, Any]:
     """Latest (or one archived) report with decisions merged in, plus live state."""
     selected = (report_name or "").strip() or "latest.json"
     explicit = bool((report_name or "").strip())
-    path = _report_path(selected)
-    body = _read_report_file(path) if path is not None else {}
-    report_error = "没有这份报告" if explicit and path is None else ""
+    body = report_archive.read_report(directory(), "conflict", selected)
+    report_error = "没有这份报告" if explicit and not body else ""
     with _LOCK:
         state = dict(_LAST)
     decisions = _read_decisions()
@@ -831,7 +789,7 @@ def snapshot(report_name: str | None = None) -> dict[str, Any]:
         "meta": meta,
         "suggestions": suggestions,
         "reports": reports(),
-        "selected_report": selected if path is not None else "",
+        "selected_report": selected if body else "",
         "report_error": report_error,
         "enabled": bool(rt.CONFLICT_REVIEW),
         "interval": int(rt.CONFLICT_REVIEW_INTERVAL),

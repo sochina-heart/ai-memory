@@ -249,9 +249,7 @@ def test_source_with_empty_text_flags_without_model(world: World) -> None:
 
 
 @pytest.mark.parametrize("response", ["not json", ""])
-def test_parse_failure_records_failure_without_seen_or_marker(
-    world: World, response: str
-) -> None:
+def test_parse_failure_records_failure_without_seen_or_marker(world: World, response: str) -> None:
     _source(world)
     _fact(world, "m1", "部署使用 Redis 作为缓存")
     result = fact_audit.run(llm=_llm(response))
@@ -349,14 +347,18 @@ def test_report_archive_latest_snapshot_and_report_name(world: World) -> None:
     _source(world)
     _fact(world, "m1", "部署使用 Redis 作为缓存")
     result = fact_audit.run(llm=_llm(_answer("unsupported", 0.2, "不一致")))
-    archive = Path(result["report"])
-    assert archive.is_file()
-    assert archive.parent == fact_audit.directory()
-    assert archive.name.startswith("fact-audit-")
+    latest = Path(result["report"])
+    assert latest.is_file()
+    assert latest.parent == fact_audit.directory()
+    assert latest.name == "latest.json"
     assert fact_audit.latest_path().is_file()
-    assert json.loads(fact_audit.latest_path().read_text(encoding="utf-8"))["findings"] == (
-        result["findings"]
+    assert (
+        json.loads(fact_audit.latest_path().read_text(encoding="utf-8"))["findings"]
+        == (result["findings"])
     )
+    # History lives in a rolling archive, not one file per pass.
+    assert not list(fact_audit.directory().glob("fact-audit-*.json"))
+    assert list(fact_audit.directory().glob("fact-audit-*.jsonl"))
 
     snap = fact_audit.snapshot()
     assert snap["findings"] == result["findings"]
@@ -364,7 +366,11 @@ def test_report_archive_latest_snapshot_and_report_name(world: World) -> None:
     assert snap["meta"]["suspect"] == 1
     assert any(item["latest"] for item in snap["reports"])
     assert fact_audit.reports()[0]["findings"] == 1
-    assert fact_audit.snapshot(archive.name)["selected_report"] == archive.name
+    archived = [row for row in fact_audit.reports() if not row["latest"]]
+    assert len(archived) == 1
+    rid = archived[0]["name"]
+    assert fact_audit.snapshot(rid)["selected_report"] == rid
+    assert fact_audit.snapshot(rid)["findings"] == result["findings"]
     assert fact_audit.snapshot("../ai-memory.sqlite")["report_error"] == "没有这份报告"
 
 

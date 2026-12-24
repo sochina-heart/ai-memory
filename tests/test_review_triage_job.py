@@ -82,8 +82,9 @@ def test_exact_duplicate_of_a_visible_memory_rejects(world: World) -> None:
     result = job.run(dry_run=True, directory=Path(rt.BACKUP_HISTORY_DB).parent / "reports")
 
     assert result["counts"] == {"accept": 0, "reject": 1, "suggest": 0, "hold": 0}
-    records = (Path(rt.BACKUP_HISTORY_DB).parent / "reports").glob("triage-*.json")
-    payload = next(iter(records)).read_text(encoding="utf-8")
+    payload = (Path(rt.BACKUP_HISTORY_DB).parent / "reports" / "latest.json").read_text(
+        encoding="utf-8"
+    )
     assert "duplicate_exact" in payload
 
 
@@ -131,3 +132,130 @@ def test_parse_clock_and_buckets_fall_back_instead_of_raising() -> None:
     assert policy.parse_triage_buckets("reject, accept ,bogus") == ("reject", "accept")
     assert policy.parse_triage_buckets("") == ("reject", "accept")
     assert policy.parse_triage_buckets("suggest") == ("suggest",)
+
+
+def test_suggest_auto_ok_safe_tools_ignore_confidence() -> None:
+    # absorb / pii / fact_audit accept is safe unread, so confidence is irrelevant.
+    for tool in ("absorb", "pii", "fact_audit"):
+        assert job._suggest_auto_ok({"tool": tool, "confidence": None}, 0.6)
+        assert job._suggest_auto_ok({"tool": tool, "confidence": 0.1}, 0.6)
+
+
+def test_suggest_auto_ok_other_tools_need_confidence() -> None:
+    assert job._suggest_auto_ok({"tool": "distill", "confidence": 0.6}, 0.6)
+    assert job._suggest_auto_ok({"tool": "distill", "confidence": 0.9}, 0.6)
+    assert not job._suggest_auto_ok({"tool": "distill", "confidence": 0.59}, 0.6)
+    assert not job._suggest_auto_ok({"tool": "distill", "confidence": None}, 0.6)
+
+
+def _record(memory_id: str, tool: str, confidence: float | None) -> dict:
+    return {
+        "memory_id": memory_id,
+        "bucket": "suggest",
+        "tool": tool,
+        "confidence": confidence,
+    }
+
+
+def test_apply_suggest_accepts_only_safe_or_high_confidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def fake_decide(body: dict) -> tuple[int, dict]:
+        calls.append(body["memory_id"])
+        return 200, {"ok": True}
+
+    monkeypatch.setattr(job.review_api, "decide", fake_decide)
+    monkeypatch.setattr(rt, "TRIAGE_SUGGEST_CONFIDENCE", 0.6)
+    records = [
+        _record("a", "absorb", None),
+        _record("b", "distill", 0.8),
+        _record("c", "distill", 0.4),
+        _record("d", "distill", None),
+        _record("e", "pii", None),
+    ]
+
+    outcomes = job.apply(records, ("suggest",))
+
+    assert set(calls) == {"a", "b", "e"}
+    assert outcomes["accepted"] == 3
+    assert outcomes["failed"] == 0
+
+
+def test_apply_suggest_threshold_is_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def fake_decide(body: dict) -> tuple[int, dict]:
+        calls.append(body["memory_id"])
+        return 200, {"ok": True}
+
+    monkeypatch.setattr(job.review_api, "decide", fake_decide)
+    monkeypatch.setattr(rt, "TRIAGE_SUGGEST_CONFIDENCE", 0.9)
+
+    outcomes = job.apply([_record("b", "distill", 0.8)], ("suggest",))
+
+    assert calls == []
+    assert outcomes["accepted"] == 0
+
+
+def test_apply_default_buckets_never_touch_suggest(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def fake_decide(body: dict) -> tuple[int, dict]:
+        calls.append(body["memory_id"])
+        return 200, {"ok": True}
+
+    monkeypatch.setattr(job.review_api, "decide", fake_decide)
+
+    outcomes = job.apply([_record("a", "absorb", None)], ("reject", "accept"))
+
+    assert calls == []
+    assert outcomes["accepted"] == 0
+
+
+def test_evaluate_records_provenance_confidence(world: World) -> None:
+    _queue("f1", payload={"category": "fact", "data": FACT, "provenance_confidence": 0.7})
+    _queue("f2", payload={"category": "fact", "data": FACT + " 另一条不同的事实内容"})
+
+    records, _ = job.evaluate(job.pending_rows(rt.BACKUP_HISTORY_DB))
+
+    by_id = {record["memory_id"]: record for record in records}
+    assert by_id["f1"]["confidence"] == 0.7
+    assert by_id["f2"]["confidence"] is None
+
+
+def test_run_appends_to_rolling_archive_and_keeps_latest(world: World, tmp_path: Path) -> None:
+    from app import report_archive
+
+    _queue("f1", payload={"category": "fact", "data": FACT})
+    directory = tmp_path / "reports"
+
+    job.run(dry_run=True, directory=directory)
+    _queue("f2", payload={"category": "fact", "data": FACT + " 又一条不同的事实"})
+    job.run(dry_run=True, directory=directory)
+
+    assert (directory / "latest.json").is_file()
+    assert (directory / "latest.md").is_file()
+    assert not list(directory.glob("triage-*.json"))  # no one-file-per-pass anymore
+    assert len(report_archive.records(directory, "triage")) == 2
+
+
+def test_migrate_legacy_reports_folds_and_removes_originals(world: World, tmp_path: Path) -> None:
+    from app import report_archive
+
+    directory = tmp_path / "reports"
+    directory.mkdir(parents=True)
+    (directory / "triage-20261201T000000Z.json").write_text('{"counts": {"reject": 1}}')
+    (directory / "triage-20261201T000000Z.md").write_text("# old")
+    (directory / "triage-20261202T000000Z.json").write_text('{"counts": {"reject": 2}}')
+    (directory / "latest.json").write_text('{"counts": {}}')
+
+    folded = job.migrate_legacy_reports(directory)
+
+    assert folded == 2
+    assert not list(directory.glob("triage-*.json"))
+    assert not list(directory.glob("triage-*.md"))
+    assert (directory / "latest.json").is_file()
+    rows = report_archive.records(directory, "triage")
+    assert {r["_archive"]["id"] for r in rows} == {"20261201T000000Z", "20261202T000000Z"}

@@ -116,6 +116,38 @@ def test_run_writes_report_and_suggestions_and_skips_existing_aliases(
     assert entity_admin.aliases() == {"向量数据库": "人工规范名"}
 
 
+def test_auto_apply_writes_alias_when_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rt, "ADVISORY_AUTO_APPLY", True)
+    graph = _Graph([["u1", "Qdrant向量库", "向量数据库"], ["u2", "Qdrant", "搜索引擎"]])
+    _install(monkeypatch, graph)
+    llm = FakeLLM()
+    llm.responses = [_answer("alias", "left")]
+
+    result = entity_align.run(llm=llm)
+
+    assert result["ok"] is True
+    assert result["auto_apply"]["applied"] == 1
+    suggestion = result["suggestions"][0]
+    assert suggestion["action"] == "alias"
+    assert entity_admin.aliases().get(suggestion["alias_name"]) == suggestion["canonical_name"]
+
+
+def test_auto_apply_leaves_review_suggestions_pending(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rt, "ADVISORY_AUTO_APPLY", True)
+    graph = _Graph([["u1", "Qdrant向量库", "向量数据库"], ["u2", "Qdrant", "搜索引擎"]])
+    _install(monkeypatch, graph)
+    llm = FakeLLM()
+    llm.responses = [_answer("alias", "")]  # empty canonical forces a review suggestion
+
+    result = entity_align.run(llm=llm)
+
+    assert result["ok"] is True
+    assert result["suggestions"][0]["action"] == "review"
+    assert result["auto_apply"]["applied"] == 0
+    assert result["auto_apply"]["skipped"] >= 1
+    assert entity_admin.aliases() == {}
+
+
 def test_run_parses_fenced_json_and_marks_ignored_and_review_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -212,6 +212,9 @@ DEDUPE_REVIEW_INTERVAL = 86400
 TAG_SUGGEST = _env_bool("AI_MEMORY_TAG_SUGGEST", False)
 TAG_SUGGEST_INTERVAL = 86400
 TAG_SUGGEST_LIMIT = 30
+# Master switch: auto-accept safe advisory suggestions (tags, entity alias) via
+# each task's decide. Off by default; a person still decides everything else.
+ADVISORY_AUTO_APPLY = _env_bool("AI_MEMORY_ADVISORY_AUTO_APPLY", False)
 # Scheduled entity alias suggestions. Off by default; it only writes advisory
 # suggestions and never edits or merges a graph entity on its own.
 ENTITY_ALIGN = _env_bool("AI_MEMORY_ENTITY_ALIGN", False)
@@ -369,6 +372,7 @@ def reload_operator_switches() -> None:
     """
     global REVIEW_GATE, REVIEW_SCOPE, REVIEW_TTL_HOURS, GAP_COSINE_MIN, GAP_RRF_MIN
     global TRIAGE, TRIAGE_INTERVAL, TRIAGE_BUCKETS, TRIAGE_LIMIT
+    global TRIAGE_SUGGEST_CONFIDENCE
     global GAP_KEEP_DAYS
     global TRUST_LOW, TRUST_HIGH, TRUST_DEFAULT, RERANK_BUCKET_LEARN
     global EVOLVE, DAILY_SUMMARY, COLD, PURGE, SUMMARY_AT
@@ -402,6 +406,7 @@ def reload_operator_switches() -> None:
     global DEDUPE_SCAN, DEDUPE_SCAN_INTERVAL, DEDUPE_AUTO_MERGE
     global DEDUPE_REVIEW, DEDUPE_REVIEW_INTERVAL
     global TAG_SUGGEST, TAG_SUGGEST_INTERVAL, TAG_SUGGEST_LIMIT
+    global ADVISORY_AUTO_APPLY
     global ENTITY_ALIGN, ENTITY_ALIGN_INTERVAL, ENTITY_ALIGN_LIMIT
     global PII_REDACT, PII_SUGGEST, PII_SUGGEST_INTERVAL, PII_SUGGEST_LIMIT
     global FACT_AUDIT, FACT_AUDIT_INTERVAL, FACT_AUDIT_LIMIT
@@ -430,6 +435,10 @@ def reload_operator_switches() -> None:
     TRIAGE_INTERVAL = _bounded_switch("AI_MEMORY_TRIAGE_INTERVAL", 7200, 3600, 31622400)
     TRIAGE_BUCKETS = policy.parse_triage_buckets(_env("AI_MEMORY_TRIAGE_BUCKETS", "reject,accept"))
     TRIAGE_LIMIT = max(0, _env_int("AI_MEMORY_TRIAGE_LIMIT", 0))
+    # When `suggest` is in TRIAGE_BUCKETS, a novel-fact row is auto-accepted only
+    # if its tool is safe to accept unread, or its provenance_confidence is at
+    # least this. Lower-confidence rows stay pending for a person.
+    TRIAGE_SUGGEST_CONFIDENCE = _clamp01(_env_float("AI_MEMORY_TRIAGE_SUGGEST_CONFIDENCE", 0.6))
     GAP_COSINE_MIN = _env_float("AI_MEMORY_GAP_COSINE_MIN", 0.35)
     GAP_RRF_MIN = env_config.read_optional_float("AI_MEMORY_GAP_RRF_MIN")
     GAP_KEEP_DAYS = max(1, _env_int("AI_MEMORY_GAP_KEEP_DAYS", 90))
@@ -577,6 +586,7 @@ def reload_operator_switches() -> None:
     TAG_SUGGEST = _env_bool("AI_MEMORY_TAG_SUGGEST", False)
     TAG_SUGGEST_INTERVAL = _bounded_switch("AI_MEMORY_TAG_SUGGEST_INTERVAL", 86400, 3600, 31622400)
     TAG_SUGGEST_LIMIT = _bounded_switch("AI_MEMORY_TAG_SUGGEST_LIMIT", 30, 1, 200)
+    ADVISORY_AUTO_APPLY = _env_bool("AI_MEMORY_ADVISORY_AUTO_APPLY", False)
     ENTITY_ALIGN = _env_bool("AI_MEMORY_ENTITY_ALIGN", False)
     ENTITY_ALIGN_INTERVAL = _bounded_switch(
         "AI_MEMORY_ENTITY_ALIGN_INTERVAL", 86400, 3600, 31622400
@@ -709,6 +719,8 @@ TRIAGE = True
 TRIAGE_INTERVAL = 7200
 TRIAGE_BUCKETS: tuple[str, ...] = ("reject", "accept")
 TRIAGE_LIMIT = 0
+# Minimum provenance_confidence to auto-accept a non-safe-tool `suggest` row.
+TRIAGE_SUGGEST_CONFIDENCE = 0.6
 GAP_COSINE_MIN = 0.35
 GAP_RRF_MIN: float | None = None
 GAP_KEEP_DAYS = 90
@@ -1078,6 +1090,7 @@ DEDUPE_REVIEW_INTERVAL = _bounded_switch("AI_MEMORY_DEDUPE_REVIEW_INTERVAL", 864
 TAG_SUGGEST = _env_bool("AI_MEMORY_TAG_SUGGEST", False)
 TAG_SUGGEST_INTERVAL = _bounded_switch("AI_MEMORY_TAG_SUGGEST_INTERVAL", 86400, 3600, 31622400)
 TAG_SUGGEST_LIMIT = _bounded_switch("AI_MEMORY_TAG_SUGGEST_LIMIT", 30, 1, 200)
+ADVISORY_AUTO_APPLY = _env_bool("AI_MEMORY_ADVISORY_AUTO_APPLY", False)
 ENTITY_ALIGN = _env_bool("AI_MEMORY_ENTITY_ALIGN", False)
 ENTITY_ALIGN_INTERVAL = _bounded_switch("AI_MEMORY_ENTITY_ALIGN_INTERVAL", 86400, 3600, 31622400)
 ENTITY_ALIGN_LIMIT = _bounded_switch("AI_MEMORY_ENTITY_ALIGN_LIMIT", 20, 1, 100)

@@ -227,6 +227,8 @@ _RUNTIME_KEYS = frozenset(
         "AI_MEMORY_TRIAGE_INTERVAL",
         "AI_MEMORY_TRIAGE_BUCKETS",
         "AI_MEMORY_TRIAGE_LIMIT",
+        "AI_MEMORY_TRIAGE_SUGGEST_CONFIDENCE",
+        "AI_MEMORY_ADVISORY_AUTO_APPLY",
         "AI_MEMORY_RERANK_BUCKET_LEARN",
         "AI_MEMORY_TRUST_DEFAULT",
         "AI_MEMORY_TRUST_LOW",
@@ -348,6 +350,7 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
         ("AI_MEMORY_TRIAGE", "triage"),
         ("AI_MEMORY_DEDUPE_SCAN", "dedupe_scan"),
         ("AI_MEMORY_DEDUPE_AUTO_MERGE", "dedupe_auto_merge"),
+        ("AI_MEMORY_ADVISORY_AUTO_APPLY", "advisory_auto_apply"),
     ):
         if key not in env:
             continue
@@ -376,6 +379,15 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
         else:
             if 0 <= limit <= 1000:
                 public["triage_limit"] = limit
+    raw = _text(env, "AI_MEMORY_TRIAGE_SUGGEST_CONFIDENCE")
+    if raw:
+        try:
+            confidence = float(raw)
+        except ValueError:
+            pass
+        else:
+            if 0.0 <= confidence <= 1.0:
+                public["triage_suggest_confidence"] = confidence
     trust_default = _text(env, "AI_MEMORY_TRUST_DEFAULT")
     if trust_default in policy.TRUST_TIERS:
         public["trust_default"] = trust_default

@@ -1069,7 +1069,12 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
         "label": "自动分类",
         "group": "审核",
         "switch": "triage",
-        "fields": ("triage_interval", "triage_buckets", "triage_limit"),
+        "fields": (
+            "triage_interval",
+            "triage_buckets",
+            "triage_limit",
+            "triage_suggest_confidence",
+        ),
     },
     {
         "key": "dedupe_scan",
@@ -1275,6 +1280,7 @@ def _schedule_values(key: str) -> dict[str, Any]:
             "triage_interval": rt.TRIAGE_INTERVAL,
             "triage_buckets": ",".join(rt.TRIAGE_BUCKETS),
             "triage_limit": rt.TRIAGE_LIMIT,
+            "triage_suggest_confidence": rt.TRIAGE_SUGGEST_CONFIDENCE,
         }
     if key == "dedupe_scan":
         return {
@@ -1763,9 +1769,7 @@ def _schedules_config(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     """Save one job's knobs through the runtime profile, then apply live."""
     key = body.get("key")
     values = body.get("values")
-    if not isinstance(key, str) or (
-        key not in _SCHEDULE_BY_KEY and key != _GLOBAL_SCHEDULE_KEY
-    ):
+    if not isinstance(key, str) or (key not in _SCHEDULE_BY_KEY and key != _GLOBAL_SCHEDULE_KEY):
         return 400, {"ok": False, "error": "未知任务"}
     if not isinstance(values, Mapping) or not values:
         return 400, {"ok": False, "error": "没有要保存的值"}

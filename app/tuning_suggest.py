@@ -386,8 +386,7 @@ def _write_decisions(body: dict[str, Any]) -> None:
 
 def _find_candidate(name: str, report_name: str | None) -> tuple[dict[str, Any] | None, str]:
     selected = (report_name or "").strip()
-    path = _TASK.report_path(selected) if selected else _TASK.latest_path()
-    body = advisory_task.read_json(path) if path is not None else {}
+    body = _TASK.read_report(selected)
     rows = body.get("candidates") if isinstance(body.get("candidates"), list) else []
     for row in rows:
         if isinstance(row, dict) and str(row.get("name") or "") == name:
@@ -529,8 +528,7 @@ def reports() -> list[dict[str, Any]]:
 def snapshot(report_name: str | None = None) -> dict[str, Any]:
     view = _TASK.snapshot(report_name)
     selected = (report_name or "").strip()
-    path = _TASK.report_path(selected) if selected else _TASK.latest_path()
-    body = advisory_task.read_json(path) if path is not None else {}
+    body = _TASK.read_report(selected)
     if not body:
         latest = advisory_task.read_json(_TASK.latest_path())
         body = latest if isinstance(latest, dict) else {}

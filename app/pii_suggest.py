@@ -14,13 +14,13 @@ from __future__ import annotations
 import json
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from app import ai_diagnostics as diag
 from app import ai_memory_runtime as rt
-from app import policy, review_queue, schedule_plan
+from app import policy, report_archive, review_queue, schedule_plan
 
 _LOCK = threading.Lock()
 _BUSY = False
@@ -72,56 +72,15 @@ def _read_report_file(path: Path) -> dict[str, Any]:
     return body if isinstance(body, dict) else {}
 
 
-def _archive_paths() -> list[Path]:
-    try:
-        files = [path for path in directory().glob("pii-suggest-*.json") if path.is_file()]
-    except OSError:
-        files = []
-    return sorted(files, key=lambda path: path.name, reverse=True)
-
-
-def overall_report_paths() -> list[Path]:
-    paths: list[Path] = []
-    if latest_path().is_file():
-        paths.append(latest_path())
-    paths.extend(_archive_paths())
-    return paths
-
-
 def reports() -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    for path in overall_report_paths():
-        body = _read_report_file(path)
-        if not body:
-            continue
-        meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
-        suggestions = body.get("suggestions") if isinstance(body.get("suggestions"), list) else []
-        rows.append(
-            {
-                "name": path.name,
-                "ran_at": meta.get("ran_at"),
-                "suggestions": len(suggestions),
-                "latest": path.name == "latest.json",
-            }
-        )
-    return rows
+    return report_archive.report_rows(directory(), "pii-suggest", "suggestions")
 
 
 def _report_path(name: str | None) -> Path | None:
     wanted = (name or "").strip()
     if not wanted or wanted == "latest.json":
         return latest_path() if latest_path().is_file() else None
-    if Path(wanted).name != wanted:
-        return None
-    folder = directory()
-    candidate = folder / wanted
-    try:
-        resolved = candidate.resolve()
-        if resolved.parent != folder.resolve() or not resolved.is_file():
-            return None
-    except OSError:
-        return None
-    return candidate
+    return None
 
 
 def _read_state_unlocked() -> dict[str, Any]:
@@ -253,21 +212,15 @@ def _write_report(report: dict[str, Any]) -> Path | None:
     root = directory()
     try:
         root.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        report_archive.append(root, "pii-suggest", report, max_age_days=100.0)
         payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
-        path = root / f"pii-suggest-{stamp}.json"
-        suffix = 2
-        while path.exists():
-            path = root / f"pii-suggest-{stamp}-{suffix}.json"
-            suffix += 1
-        path.write_text(payload, encoding="utf-8")
         temporary = latest_path().with_suffix(".json.tmp")
         temporary.write_text(payload, encoding="utf-8")
         temporary.replace(latest_path())
     except OSError:
         rt.logger.warning("pii suggest report write failed", exc_info=True)
         return None
-    return path
+    return latest_path()
 
 
 def run() -> dict[str, Any]:
@@ -400,9 +353,8 @@ def snapshot(report_name: str | None = None) -> dict[str, Any]:
     """Latest (or one archived) report plus live state and schedule history."""
     report = (report_name or "").strip()
     selected = report or "latest.json"
-    path = _report_path(selected) if report else latest_path()
-    body = _read_report_file(path) if path is not None else {}
-    report_error = "没有这份报告" if report and path is None else ""
+    body = report_archive.read_report(directory(), "pii-suggest", selected)
+    report_error = "没有这份报告" if report and not body else ""
     with _LOCK:
         state = dict(_LAST)
     try:
@@ -421,7 +373,7 @@ def snapshot(report_name: str | None = None) -> dict[str, Any]:
         "meta": meta,
         "suggestions": suggestions,
         "reports": reports(),
-        "selected_report": selected if report and path is not None else "",
+        "selected_report": selected if report and body else "",
         "report_error": report_error,
         "enabled": bool(getattr(rt, "PII_SUGGEST", False)),
         "interval": int(getattr(rt, "PII_SUGGEST_INTERVAL", 0)),

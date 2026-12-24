@@ -11,14 +11,17 @@ from __future__ import annotations
 import json
 import re
 import threading
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from app import ai_memory_runtime as rt
+from app import report_archive
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 _WRITE_LOCK = threading.Lock()
+# These diagnostics run about once a day; ~100 days of history per rolling file.
+_ARCHIVE_MAX_AGE_DAYS = 100.0
 
 
 def directory(name: str) -> Path:
@@ -31,15 +34,13 @@ def now() -> str:
 
 
 def write_report(name: str, body: dict[str, Any], *, prefix: str) -> Path | None:
-    """Archive a report and replace `latest.json`. A write error stays local."""
+    """Append to the rolling archive and replace `latest.json`. Errors stay local."""
     root = directory(name)
     try:
         with _WRITE_LOCK:
             root.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+            report_archive.append(root, prefix, body, max_age_days=_ARCHIVE_MAX_AGE_DAYS)
             payload = json.dumps(body, ensure_ascii=False, indent=2) + "\n"
-            path = root / f"{prefix}-{stamp}.json"
-            path.write_text(payload, encoding="utf-8")
             latest = root / "latest.json"
             temporary = latest.with_suffix(".json.tmp")
             temporary.write_text(payload, encoding="utf-8")
@@ -47,7 +48,7 @@ def write_report(name: str, body: dict[str, Any], *, prefix: str) -> Path | None
     except OSError:
         rt.logger.warning("%s report write failed", name, exc_info=True)
         return None
-    return path
+    return root / "latest.json"
 
 
 def read_latest(name: str) -> dict[str, Any]:

@@ -13,19 +13,46 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import policy, review_api
+from app import policy, report_archive, review_api
 from app import review_triage as triage
 
 _BATCH = 512
 _TEXT_CHARS = 200
+# Triage runs every couple of hours, so roll the archive by size, not by days:
+# a 100-day file would be hundreds of MB. ~20 MB keeps each file readable.
+_ARCHIVE_MAX_BYTES = 20 * 1024 * 1024
 # Order matters: junk leaves the queue before anything is accepted.
 APPLY_ORDER = ("reject", "accept", "suggest")
+# Tools whose accept is safe without reading the text, so a `suggest` row from
+# them may be auto-accepted regardless of confidence: absorb is the user's own
+# hook extraction; pii accept only marks the memory private; fact_audit accept
+# only flags a suspect. Everything else needs provenance_confidence to clear the
+# TRIAGE_SUGGEST_CONFIDENCE bar before it is accepted automatically.
+_AUTO_ACCEPT_TOOLS = frozenset({"absorb", "pii", "fact_audit"})
+
+
+def _confidence(payload: Mapping[str, Any]) -> float | None:
+    raw = payload.get("provenance_confidence")
+    if raw in (None, ""):
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _suggest_auto_ok(row: Mapping[str, Any], threshold: float) -> bool:
+    """Whether one `suggest` row may be accepted without a person."""
+    if str(row.get("tool") or "") in _AUTO_ACCEPT_TOOLS:
+        return True
+    confidence = row.get("confidence")
+    return confidence is not None and float(confidence) >= threshold
 
 
 def report_dir() -> Path:
@@ -171,6 +198,7 @@ def evaluate(rows: Iterable[sqlite3.Row]) -> tuple[list[dict[str, Any]], dict[st
                 "reason": verdict.reason,
                 "duplicate_of": verdict.duplicate_of,
                 "score": round(verdict.score, 4),
+                "confidence": _confidence(payload),
                 "text": " ".join(text.split())[:_TEXT_CHARS],
             }
         )
@@ -218,10 +246,15 @@ def apply(records: list[dict[str, Any]], buckets: Sequence[str], limit: int = 0)
     """
     outcomes = {"accepted": 0, "rejected": 0, "failed": 0}
     wanted = {"reject": "reject", "accept": "accept", "suggest": "accept"}
+    threshold = float(getattr(rt, "TRIAGE_SUGGEST_CONFIDENCE", 0.6))
     for bucket in APPLY_ORDER:
         if bucket not in buckets:
             continue
         rows = [item for item in records if item["bucket"] == bucket]
+        if bucket == "suggest":
+            # Accepting a novel fact clears staging into ranked search, so only
+            # safe-tool or high-confidence rows go through without a person.
+            rows = [item for item in rows if _suggest_auto_ok(item, threshold)]
         if limit:
             rows = rows[:limit]
         for row in rows:
@@ -259,15 +292,13 @@ def run(
 
     target = directory if directory is not None else report_dir()
     target.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    json_path = target / f"triage-{stamp}.json"
-    md_path = target / f"triage-{stamp}.md"
-    json_path.write_text(
-        json.dumps(
-            {"meta": meta, "counts": counts, "records": records}, ensure_ascii=False, indent=2
-        ),
-        encoding="utf-8",
-    )
+    body = {"meta": meta, "counts": counts, "records": records}
+    # History goes into a rolling archive (one file per ~20 MB, not per pass);
+    # latest.json / latest.md stay the fast current copy for inspection.
+    report_archive.append(target, "triage", body, max_bytes=_ARCHIVE_MAX_BYTES)
+    json_path = target / "latest.json"
+    md_path = target / "latest.md"
+    json_path.write_text(json.dumps(body, ensure_ascii=False, indent=2), encoding="utf-8")
     md_path.write_text(markdown(records, meta), encoding="utf-8")
 
     applied = {} if dry_run else apply(records, buckets, limit)
@@ -277,3 +308,26 @@ def run(
         "applied": applied,
         "report": str(md_path),
     }
+
+
+def migrate_legacy_reports(directory: Path | None = None, *, remove: bool = True) -> int:
+    """Fold old one-file-per-pass triage reports into the rolling archive.
+
+    Records are preserved (with their original stamps) before a source file is
+    removed. A legacy ``.md`` rendering is dropped only once its ``.json`` has
+    been folded away, since the data then lives in the archive. Returns the
+    number of JSON reports folded.
+    """
+    target = directory if directory is not None else report_dir()
+    folded = report_archive.migrate_legacy(
+        target, "triage", max_bytes=_ARCHIVE_MAX_BYTES, remove=remove
+    )
+    if remove:
+        for md_path in target.glob("triage-*.md"):
+            stamp = md_path.name[len("triage-") : -len(".md")]
+            if not (target / f"triage-{stamp}.json").exists():
+                try:
+                    md_path.unlink()
+                except OSError:
+                    rt.logger.warning("legacy triage md removal failed %s", md_path)
+    return folded

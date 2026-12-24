@@ -95,6 +95,26 @@ def test_run_writes_report_and_only_scans_untagged_visible_memories(world: World
     assert world.points["m1"].get("category") == "fact"
 
 
+def test_auto_apply_accepts_pending_suggestions_when_enabled(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "ADVISORY_AUTO_APPLY", True)
+    world.add("m1", "决定用 Qdrant 做向量库", user_id=USER, category="fact")
+    llm = FakeLLM()
+    llm.responses = [_answer()]
+
+    result = tag_suggest.run(llm=llm)
+
+    assert result["ok"] is True
+    assert result["auto_apply"]["applied"] == 1
+    assert world.points["m1"].get("tags") == ["qdrant", "向量库"]
+    assert world.points["m1"].get("category") == "decision"
+    # A second pass has nothing left to apply: the decision is already recorded.
+    llm.responses = [_answer()]
+    again = tag_suggest.run(llm=llm)
+    assert again["auto_apply"]["applied"] == 0
+
+
 def test_second_run_skips_seen_and_accept_then_revoke_restores_payload(world: World) -> None:
     world.add("m1", "决定用 Qdrant 做向量库", user_id=USER, category="fact")
     llm = FakeLLM()

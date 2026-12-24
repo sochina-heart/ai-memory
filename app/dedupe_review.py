@@ -12,12 +12,12 @@ import json
 import re
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import dedupe_backfill, dedupe_candidates, policy, schedule_plan
+from app import dedupe_backfill, dedupe_candidates, policy, report_archive, schedule_plan
 
 _LOCK = threading.Lock()
 _BUSY = False
@@ -354,17 +354,15 @@ def _review_one(
 def _write_report(report: dict[str, Any]) -> Path | None:
     try:
         directory().mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        report_archive.append(directory(), "pre-review", report, max_age_days=100.0)
         payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
-        path = directory() / f"pre-review-{stamp}.json"
-        path.write_text(payload, encoding="utf-8")
         temporary = latest_path().with_suffix(".json.tmp")
         temporary.write_text(payload, encoding="utf-8")
         temporary.replace(latest_path())
     except OSError:
         rt.logger.warning("dedupe pre-review report write failed", exc_info=True)
         return None
-    return path
+    return latest_path()
 
 
 def _read_latest() -> dict[str, Any]:

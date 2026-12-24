@@ -57,7 +57,12 @@ def test_each_job_carries_its_own_knobs(db: Path) -> None:
     _status, payload = dashboard._schedules_read()
     triage = next(job for job in payload["jobs"] if job["key"] == "triage")
     names = [field["name"] for field in triage["fields"]]
-    assert names == ["triage_interval", "triage_buckets", "triage_limit"]
+    assert names == [
+        "triage_interval",
+        "triage_buckets",
+        "triage_limit",
+        "triage_suggest_confidence",
+    ]
     assert triage["values"]["triage_interval"] == 7200
     assert triage["enabled"] is True
     assert "2 小时" in triage["cadence"]
