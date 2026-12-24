@@ -155,6 +155,8 @@ distill、evolve、日终摘要、absorb 新写入的点按「审核范围」决
 
 「定时任务 → AI 决策汇总」默认关（`AI_MEMORY_AI_DECISION` / `AI_MEMORY_AI_DECISION_INTERVAL` 默认 86400 秒 / `AI_MEMORY_AI_DECISION_LIMIT` 默认 30 / `AI_MEMORY_AI_DECISION_CONFIDENCE` 默认 0.8）。它读取审核分类、标签建议、实体对齐、跨项目迁移、近重预审和冲突建议的最新结果，合成一份待复核清单。只有低影响且置信度达门槛的项会经各任务自己的 `decide()` 或 `review_api.decide()` 自动处理：分类驳回、标签、实体别名、跨项目 staging。清 staging、失效和合并属于高影响，只进清单，不静默执行。它不打开各任务自己的自动应用开关。报告落 `data/ai-decision/`，页面「智能诊断 → AI 决策汇总」只读展示，接口 `GET/POST /dashboard/ai-decision`。
 
+上述四项能力（`AI_MEMORY_TRIAGE_LLM_REVIEW`、四类 `AUTO_APPLY_*`、`AI_MEMORY_AI_DECISION`）在代码里默认关闭；NAS 正式环境已于 2026-12-24 22:44 通过运行时开关全部开启并热生效，含自动合并与自动失效，护栏仍按上述条件执行。
+
 定时任务按优先级错峰：各间隔任务在配置间隔外叠加错峰偏移（`app/schedule_plan.py`），相邻任务间隔取运行时开关 `AI_MEMORY_STAGGER_MINUTES`（默认 10 分钟，可在「系统设置 → 定时任务」顶部改，保存热生效），定时任务页的 `cadence` 标「错峰 +N 分钟」，`next_at` 在分钟级冲突时按优先级以同样步长顺延低优先级任务；日终总结和每日备份仍按固定钟点。
 
 队列收谁由「审核范围」决定，对应 `AI_MEMORY_REVIEW_SCOPE`，默认 `low_trust`：只有写入时被 `staging` 拦下的产物，以及写入者在低信誉名单里的产物才排队等人工，其余产物写入后直接进检索。想看全量排队就改成 `all`，行为和 2026-12-13 之前一样。日终摘要两种口径都排队，因为它本来就不进默认检索。待审超过「审核过期小时」（`AI_MEMORY_REVIEW_TTL_HOURS`，默认 24，填 `0` 关掉）会被后台扫进归档表，审核页的「已归档」标签页能看到它们：恢复把这条放回待审并重新计时，删除只删归档记录。过期归档不等于采纳——行离开队列后门禁不再拦它，但低信任写入的 `staging` 还在，检索里依旧看不见。
@@ -207,7 +209,7 @@ brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有�
 
 ## 智能诊断
 
-仪表盘「智能诊断」（`/diagnostics`）有十五页：答案评测、诊断明细、缺口聚类、缺口提问、冲突建议、跨项目迁移、AI 决策汇总、标签建议、事实校验、参数调优、注入标记、重排评测、注入评测、改写评测、简报压缩。除人工确认/撤回、标签建议采纳、缺口聚类草稿，以及默认关闭的自动应用 / AI 决策汇总外都不改记忆；各评测页只读或只在后台/手动触发，不改默认检索链路；「注入标记」页只读展示可选的本地 ONNX 检测记录；「AI 决策汇总」只读展示统一清单。
+仪表盘「智能诊断」（`/diagnostics`）有十五页：答案评测、诊断明细、缺口聚类、缺口提问、冲突建议、跨项目迁移、AI 决策汇总、标签建议、事实校验、参数调优、注入标记、重排评测、注入评测、改写评测、简报压缩。除人工确认/撤回、标签建议采纳、缺口聚类草稿，以及代码默认关闭、NAS 正式环境已开启的自动应用 / AI 决策汇总外都不改记忆；各评测页只读或只在后台/手动触发，不改默认检索链路；「注入标记」页只读展示可选的本地 ONNX 检测记录；「AI 决策汇总」只读展示统一清单。
 
 - **答案评测**：读 `data/eval-questions.json` 的前 N 题，每题先走同一套 hybrid 检索，取前 K 条作为材料让对话模型作答，再让裁判模型对照来源记忆打 `correct` / `partial` / `wrong` / `missing`。报告写到 `data/eval-answer/answer-*.json` 和 `latest.json`，含作答、判定、理由、引用 id、检索排名和诊断项；`recall@5` / `top1` 的召回标尺不变。诊断项会把检索未命中的来源 id、答错的来源 id、低置信命中和记忆巡检（cold / expired / orphan_fact 等）标出来。开关、间隔、题数和前 K 条在「定时任务 → 答案级评测」改，默认 `AI_MEMORY_EVAL_ANSWER=false`。
 - **缺口聚类**：读取 `retrieval_gap` 里最近 `AI_MEMORY_GAP_CLUSTER_DAYS` 天、最多 `AI_MEMORY_GAP_CLUSTER_LIMIT` 条已脱敏查询，让对话模型按主题聚类，给出代表查询、来源缺口编号和建议补充的记忆方向。报告写到 `data/gap-clusters/clusters-*.json` 和 `latest.json`，可重复运行；模型失败时退回按归一化查询分组的规则结果，并标 `fallback`。默认只读，不写记忆。打开 `AI_MEMORY_GAP_CLUSTER_DRAFT`（默认关闭）后，页面每个主题簇可人工点「生成草稿」，把该簇建议作为 `source=gap_cluster` 的暂存候选记忆写入并送进审核队列（来源 `gap_cluster`），人工在审核队列采纳后才进入检索；不会自动生成或自动入库。草稿可点「撤回」删除暂存点并留下 `gap_cluster_draft` / `gap_cluster_revoke` 审计记录。

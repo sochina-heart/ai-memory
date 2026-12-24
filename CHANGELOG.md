@@ -9,7 +9,8 @@
   - 定时报告改滚动归档 `app/report_archive.py`（append-only JSONL + `latest.json`，保留历史并支持存量迁移）。
 - `app/secret_store.py` / `app/migrate_secrets.py` 扩展密钥档案与迁移；`GET /dashboard/schedules` 含 `ai_decision` 与新的自动分类 / 自动应用字段，`schedule_plan.PRIORITY` 在 `cross_scope` 后插入 `ai_decision`，运行时开关「审核队列」支持保存并热生效。
 - 22:28 前后端整包部署到 NAS 正式环境（第 1–4 项 AI 自动化能力随之上线，默认关闭）：后端备份 `app.bak-20261224-222814` / `data.bak-20261224-222814`，`ai-memory-mcp.service` active，Qdrant `ai-memory-v5` 就绪；前端产物 `index-yQ4_VoY2.js` + `index-DFw1kwMX.css`，备份 `index.html.bak-20261224-222910`，8443 入口 200，本地与远端 `app/` 文件哈希逐一比对一致。
-- 文档清理：以 2026-12-24 部署状态为准更新计划文档的状态与排期描述，清理已关闭的审计结论、过期评测基线说明与 README 中英双语的智能诊断页清单；新增待生成用例清单 `docs/testing/2026-12-24-pending-ai-automation.md` 与 `docs/testing/2026-12-24-pending-graphiti-backup-conf.md`，并同步 [tests.md](docs/testing/tests.md) 的落点。
+- 22:44 在 NAS 正式环境开启四项 AI 自动化能力的全部开关并通过配置接口热生效（`restart_required=false`）：`triage_llm_review`、`advisory_auto_apply`（原已开）、`auto_apply_cross_scope` / `dedupe` / `conflict` / `entity_review`、`ai_decision`；`ai_decision` 按间隔 86400 秒与错峰 +1 小时 50 分钟排入次日凌晨。代码默认仍关闭，文档同步标注现网状态与回滚方式。
+- 文档清理：以 2026-12-24 部署与开启状态为准更新计划文档的状态与排期描述，清理已关闭的审计结论、过期评测基线说明与 README 中英双语的智能诊断页清单；新增待生成用例清单 `docs/testing/2026-12-24-pending-ai-automation.md` 与 `docs/testing/2026-12-24-pending-graphiti-backup-conf.md`，并同步 [tests.md](docs/testing/tests.md) 的落点。
 
 ## 未发布 — 2026-12-23
 

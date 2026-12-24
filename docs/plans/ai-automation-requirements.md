@@ -1,11 +1,11 @@
 # 定时任务结果 AI 自动化需求（2026-12-24 盘点）
 
-截至 2026-12-24。承接 [ai-requirements.md](ai-requirements.md) 已上线的诊断能力，讨论「定时任务产出的结果能否更大程度交给 AI 处理」。4 项需求均已于 2026-12-24 开发并部署到 NAS（全部默认关闭），本文件保留目标、护栏与验收口径；待生成用例见 [2026-12-24-pending-ai-automation.md](../testing/2026-12-24-pending-ai-automation.md)，明确先不做的项在 [remaining.md](remaining.md)，已上线行为以代码和 [usage.md](../guides/usage.md) 为准。
+截至 2026-12-24。承接 [ai-requirements.md](ai-requirements.md) 已上线的诊断能力，讨论「定时任务产出的结果能否更大程度交给 AI 处理」。4 项需求均已于 2026-12-24 开发、部署到 NAS 并在正式环境开启（代码默认仍关闭，现网通过运行时开关打开），本文件保留目标、护栏与验收口径；待生成用例见 [2026-12-24-pending-ai-automation.md](../testing/2026-12-24-pending-ai-automation.md)，明确先不做的项在 [remaining.md](remaining.md)，已上线行为以代码和 [usage.md](../guides/usage.md) 为准。
 
 ## 已落地的基础（2026-12-24）
 
 - 审核队列自动分类（`app/review_triage_job.py`）范围扩到 `reject,accept,suggest`，新增置信度门槛 `AI_MEMORY_TRIAGE_SUGGEST_CONFIDENCE`（默认 0.6）。`absorb` / `pii` / `fact_audit` 属安全工具，直接自动接受；其他工具需 `provenance_confidence` 达门槛。
-- 建议自动应用总开关 `AI_MEMORY_ADVISORY_AUTO_APPLY`（默认关），共享入口 `app/auto_apply.py`，经各任务自己的 `decide()` 落库：标签 / 类别建议全量自动应用，实体对齐只自动应用 `action == "alias"`。
+- 建议自动应用总开关 `AI_MEMORY_ADVISORY_AUTO_APPLY`（代码默认关，NAS 正式环境已开），共享入口 `app/auto_apply.py`，经各任务自己的 `decide()` 落库：标签 / 类别建议全量自动应用，实体对齐只自动应用 `action == "alias"`。
 - 定时报告改滚动归档 `app/report_archive.py`（append-only JSONL，`latest.json` 保留当前副本），全量保留历史并支持存量迁移。
 
 ## 实测基线（NAS，2026-12-24 20:22 那轮）
@@ -35,7 +35,7 @@
 
 ## 1. 审核队列语义疑难项 LLM 复核（建议先做）
 
-**状态**：已开发并部署到 NAS（2026-12-24，默认关）。
+**状态**：已开发、部署并在 NAS 正式环境开启（2026-12-24，代码默认关）。
 
 - **目标**：把规则看不清的行交给模型判断，让 `hold` 与非白名单 `suggest` 不再只能靠人读。
 - **范围**：
@@ -48,7 +48,7 @@
 
 ## 2. 待审行 AI 置信度打分
 
-**状态**：已开发并部署到 NAS（2026-12-24，随第 1 项开关，默认关）。
+**状态**：已开发、部署并在 NAS 正式环境开启（2026-12-24，随第 1 项开关，代码默认关）。
 
 - **目标**：补上当前几乎恒为空的 `provenance_confidence`，让置信度门槛真正生效，自动化激进度可无代码调节。
 - **范围**：
@@ -61,7 +61,7 @@
 
 ## 3. 扩大建议自动应用的安全范围
 
-**状态**：已开发并部署到 NAS（2026-12-24，逐类开关，全部默认关）。
+**状态**：已开发、部署并在 NAS 正式环境开启（2026-12-24，四类逐类开关全开，代码默认关）。
 
 - **目标**：把 `app/auto_apply.py` 从标签 / 实体别名扩展到其他低风险建议，减少人工点击。
 - **范围**（每类单独开关 + 门槛，全部默认关）：
@@ -75,7 +75,7 @@
 
 ## 4. 统一「AI 决策汇总」定时任务
 
-**状态**：已开发并部署到 NAS（2026-12-24，默认关）。
+**状态**：已开发、部署并在 NAS 正式环境开启（2026-12-24，代码默认关）。
 
 - **目标**：把「逐条点」变成「一次复核几条」：一个任务汇总所有诊断结果，按统一置信度批量决策，只把低置信或高影响项留给人。
 - **范围**：
@@ -88,5 +88,6 @@
 
 ## 当前状态
 
-- 已开发并部署到 NAS（2026-12-24 22:28）：自动分类范围扩到 `suggest`、置信度门槛、建议自动应用总开关、滚动归档，以及第 1–4 项产品代码，均默认关闭。待生成用例见 [2026-12-24-pending-ai-automation.md](../testing/2026-12-24-pending-ai-automation.md)。
+- 已开发并部署到 NAS（2026-12-24 22:28）：自动分类范围扩到 `suggest`、置信度门槛、建议自动应用总开关、滚动归档，以及第 1–4 项产品代码；代码默认关闭。
+- 2026-12-24 22:44 在 NAS 正式环境开启全部开关并通过配置接口热生效：`triage_llm_review`、`advisory_auto_apply`（原已开）、`auto_apply_cross_scope` / `dedupe` / `conflict` / `entity_review`、`ai_decision`。`ai_decision` 按间隔 86400 秒与错峰 +1 小时 50 分钟排入次日凌晨。待生成用例见 [2026-12-24-pending-ai-automation.md](../testing/2026-12-24-pending-ai-automation.md)。
 - 多模态文档接入不在考虑范围；重排模型持续微调暂不排期（见 [ai-requirements.md](ai-requirements.md) 第 7 项）。

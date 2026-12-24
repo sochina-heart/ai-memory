@@ -124,6 +124,8 @@ Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选�
 - 「注入评测」：`AI_MEMORY_INJECTION_EVAL` 默认 false，间隔 `AI_MEMORY_INJECTION_EVAL_INTERVAL`（默认 86400 秒，范围 3600–31622400）；复用 `scripts/eval-injection.py`，报告落 `data/injection/`，不依赖注入写入/检索开关，也不写记忆；`GET/POST /dashboard/injection-eval`。
 - 「AI 决策汇总」：`AI_MEMORY_AI_DECISION` 默认 false，间隔 `AI_MEMORY_AI_DECISION_INTERVAL`（默认 86400 秒，范围 3600–31622400），每轮最多自动处理 `AI_MEMORY_AI_DECISION_LIMIT`（默认 30，范围 1–200）条，置信度门槛 `AI_MEMORY_AI_DECISION_CONFIDENCE`（默认 0.8）。时钟在维护 tick 里检查 `ai_decision.maybe_due()`。任务读取审核分类、标签建议、实体对齐、跨项目迁移、近重预审和冲突建议的最新结果，报告落 `data/ai-decision/`。只有低影响且达门槛的项经各任务 `decide()` 或 `review_api.decide()` 自动处理；清 staging、失效、合并只进待复核清单。不打开各任务自己的自动应用开关。`GET/POST /dashboard/ai-decision`（`action=run|save`，`?report=<归档文件名>`）。审核分类的 LLM 复核开关是 `AI_MEMORY_TRIAGE_LLM_REVIEW`（默认关），打开后规则看不清的 `hold` / 低置信 `suggest` 才调模型，失败回退规则结论。
 
+上列四项 AI 自动化能力（`AI_MEMORY_TRIAGE_LLM_REVIEW`、四类 `AUTO_APPLY_*`、`AI_MEMORY_AI_DECISION`）代码默认关闭，NAS 正式环境已于 2026-12-24 22:44 通过配置接口开启并热生效（`restart_required=false`），包含近重自动合并与冲突自动失效；回滚可在运行时开关 `default` 档案里把相应字段置回 `false` 或恢复 `data.bak-20261224-222814/secrets.sqlite`。
+
 这些任务的执行记录分别写 `data/eval_answer/`、`data/gap_cluster/`、`data/conflict_review/`、`data/rewrite/`、`data/injection/`，与其它定时任务一样每任务保留最新 2000 份。`GET /dashboard/schedules` 的 `running` 在后台任务运行期间为真。召回、答案级、查询改写、简报压缩评测完成后自动调用回归门禁（`data/eval-guard/latest.json`、`data/eval-guard/baselines.json`），阈值与告警说明见下文指标章节。
 
 ## 请求记录与审核队列

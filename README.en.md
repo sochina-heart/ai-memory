@@ -53,7 +53,7 @@ multi-tenant SaaS.
   migration, AI decision digest, tag suggestions, fact audit, tuning suggestions, injection marks,
   rerank eval, injection eval, rewrite eval and brief compression. Scheduled-task results can
   also go through LLM triage review, per-category auto-apply and a unified AI decision digest
-  (all disabled by default, auditable and reversible). Recall, answer, rewrite and brief-compression
+  (default-off in code, enabled on NAS production, auditable and reversible). Recall, answer, rewrite and brief-compression
   runs are compared against the previous report or a saved baseline; regressions are written to
   the health report and sent through the existing alert webhook. Background LLM calls record
   outcome, latency, reported tokens and fallbacks per task.
