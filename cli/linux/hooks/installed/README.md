@@ -1,6 +1,6 @@
 # 已安装 hook 的仓库副本（Linux / Git Bash）
 
-完整接法（含 Grok、Cursor、Trae CN 的第二份配置）见 [Linux 集成方案](../../../../docs/guides/client-integration-linux.md)。
+完整接法（含 Grok、Cursor、Qoder、Trae CN 的第二份配置）见 [Linux 集成方案](../../../../docs/guides/client-integration-linux.md)。
 
 这里保存 `~/.ai-memory-hook/` 下客户端在用的 hook 包装脚本，便于版本管理和迁移。
 所有脚本都调同一个入口 `ai-memory hook <client>`，事件由 stdin payload 的 `hook_event_name` 决定。
@@ -12,6 +12,9 @@
 | `ai-memory-brief-workbuddy.sh` | `~/.workbuddy/settings.json`（或 `$WORKBUDDY_DATA`） | SessionStart、SessionEnd |
 | `ai-memory-brief-codex.sh` | `~/.codex/hooks.json` → `hooks` | SessionStart、Stop |
 | `ai-memory-brief-trae.sh` | `~/.trae/hooks.json` → `hooks` | SessionStart、Stop |
+| `ai-memory-brief-grok.sh` | `~/.grok/hooks/ai-memory.json` → `hooks` | SessionStart、Stop、PreCompact |
+| `ai-memory-brief-cursor.sh` | `~/.cursor/hooks.json` → `hooks`（扁平条目） | sessionStart、stop、preCompact |
+| `ai-memory-brief-qoder.sh` | `~/.qoder/settings.json` → `hooks` | SessionStart、UserPromptSubmit、Stop、PreCompact |
 
 不要手工改这些客户端的 hook 配置，用：
 

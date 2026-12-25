@@ -5,6 +5,8 @@
 - 项目标识支持 SVN 地址（`svn://`、`svn+ssh://`）：服务端按 `host[:port]/path` 归一化并保留端口，与旧 SVN 派生路径 scope 同哈希；hook 在 git remote 取不到时读取 `.svn/wc.db` 的 `REPOSITORY.root` 作为项目地址，仍取不到才回落目录名 slug。用例见 `tests/test_policy.py`、`tests/test_cli.py`。
 - 补齐 2026-12-24 两份待生成清单的全部测试用例（Graphiti 备份 conf 键与演练库拷贝、审核 LLM 复核、四类分类自动应用、AI 决策汇总），删除已完成清单并同步 [tests.md](docs/testing/tests.md)；`tests/test_backup_graphiti_script.py`、`tests/test_review_triage_job.py` 等同步修复旧断言。
 - 新增定时任务「技能草稿」（`AI_MEMORY_SKILL_DRAFT` 默认关闭，间隔 `AI_MEMORY_SKILL_DRAFT_INTERVAL` 默认 86400 秒）：维护 tick 调用现有 `memory_skill_drafts`，只写 `data/skill-drafts/` 下未确认 Markdown；已确认文件不覆盖，不写回记忆库，也不发布成技能。开关和间隔在「系统设置 → 定时任务」与运行时开关「定时任务」分组，保存后热生效。审核页「生成草稿」和 MCP 仍可立即运行。
+- 客户端 CLI 健壮性改进：项目层 core 查询失败时降级保留 global 注入；`Client` 增加总 deadline，hook 在整次调用预算内发请求并读响应；连接超时/4xx 错误提示更明确，`call --args` 非法 JSON 或缺失 `@文件` 返回用法错误（退出码 2）；cache/state 写入改为同目录临时文件 + `os.replace` 原子替换。
+- 客户端接入补齐 Cursor 与 Qoder：`CLIENTS` 注册表新增 Cursor（扁平 `hooks.json`、camelCase 事件键、`additional_context` 输出、`workspace_roots` cwd 解析）和 Qoder（`~/.qoder/settings.json`）；`doctor` 增加 wrapper 可执行权限检查与真实 `SessionStart` 探针；补齐 `cli/{linux,windows}/hooks/` 的 grok/cursor/qoder 模板并同步中英文集成文档。用例见 `tests/test_cli.py`。
 - 12:54 前后端整包部署到 NAS 正式环境（技能草稿定时任务、SVN 项目标识与补齐测试随之上线）：后端备份 `app.bak-20261225-125438` / `data.bak-20261225-125438`，`ai-memory-mcp.service` active，/dashboard/summary 等接口返回 401（未带令牌）；前端产物 `index-uk3Tw4ie.js` + `index-DFw1kwMX.css`，备份 `index.html.bak-20261225-125542`，8443 入口 HTTP 200。
 
 ## 未发布 — 2026-12-24
@@ -17,7 +19,7 @@
 - `app/secret_store.py` / `app/migrate_secrets.py` 扩展密钥档案与迁移；`GET /dashboard/schedules` 含 `ai_decision` 与新的自动分类 / 自动应用字段，`schedule_plan.PRIORITY` 在 `cross_scope` 后插入 `ai_decision`，运行时开关「审核队列」支持保存并热生效。
 - 22:28 前后端整包部署到 NAS 正式环境（第 1–4 项 AI 自动化能力随之上线，默认关闭）：后端备份 `app.bak-20261224-222814` / `data.bak-20261224-222814`，`ai-memory-mcp.service` active，Qdrant `ai-memory-v5` 就绪；前端产物 `index-yQ4_VoY2.js` + `index-DFw1kwMX.css`，备份 `index.html.bak-20261224-222910`，8443 入口 200，本地与远端 `app/` 文件哈希逐一比对一致。
 - 22:44 在 NAS 正式环境开启四项 AI 自动化能力的全部开关并通过配置接口热生效（`restart_required=false`）：`triage_llm_review`、`advisory_auto_apply`（原已开）、`auto_apply_cross_scope` / `dedupe` / `conflict` / `entity_review`、`ai_decision`；`ai_decision` 按间隔 86400 秒与错峰 +1 小时 50 分钟排入次日凌晨。代码默认仍关闭，文档同步标注现网状态与回滚方式。
-- 文档清理：以 2026-12-24 部署与开启状态为准更新计划文档的状态与排期描述，清理已关闭的审计结论、过期评测基线说明与 README 中英双语的智能诊断页清单；新增待生成用例清单 `docs/testing/2026-12-24-pending-ai-automation.md` 与 `docs/testing/2026-12-24-pending-graphiti-backup-conf.md`，并同步 [tests.md](docs/testing/tests.md) 的落点。
+- 文档清理：以 2026-12-24 部署与开启状态为准更新计划文档的状态与排期描述，清理已关闭的审计结论、过期评测基线说明与 README 中英双语的智能诊断页清单；新增两份待生成用例清单，并同步 [tests.md](docs/testing/tests.md) 的落点。
 
 ## 未发布 — 2026-12-23
 

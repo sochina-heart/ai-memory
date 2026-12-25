@@ -129,9 +129,7 @@ def test_cmd_hook_routes_all_precompact_aliases_to_precompact_stop(
 def test_precompact_dedup_key_is_separate_from_stop_and_uses_path_without_session(
     hook_dirs: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = _run_precompact_hook(
-        monkeypatch, {"ok": True, "facts": 1}, session="s1", kind="stop"
-    )
+    fake = _run_precompact_hook(monkeypatch, {"ok": True, "facts": 1}, session="s1", kind="stop")
     assert len(fake.calls) == 1
     assert cli._already_done("stop:s1") is True
 
@@ -320,7 +318,7 @@ def test_archive_without_file_reads_stdin(monkeypatch: pytest.MonkeyPatch) -> No
     assert text == "C" * 300
 
 
-def test_default_install_events_include_precompact_only_for_claude_and_codex(
+def test_default_install_events_include_precompact_only_for_supported_clients(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert cli.CLIENTS["claude"]["events"] == (
@@ -334,6 +332,13 @@ def test_default_install_events_include_precompact_only_for_claude_and_codex(
     assert cli.CLIENTS["workbuddy"]["events"] == ("SessionStart", "SessionEnd")
     assert cli.CLIENTS["trae"]["events"] == ("SessionStart", "Stop")
     assert cli.CLIENTS["grok"]["events"] == ("SessionStart", "Stop", "PreCompact")
+    assert cli.CLIENTS["cursor"]["events"] == ("SessionStart", "Stop", "PreCompact")
+    assert cli.CLIENTS["qoder"]["events"] == (
+        "SessionStart",
+        "UserPromptSubmit",
+        "Stop",
+        "PreCompact",
+    )
 
     monkeypatch.setattr(cli, "HOOK_BASE", tmp_path / "hookbase")
     configs: dict[str, Path] = {}
@@ -346,12 +351,13 @@ def test_default_install_events_include_precompact_only_for_claude_and_codex(
     assert cli.cmd_install_hooks([]) == 0
     for name, path in configs.items():
         data = json.loads(path.read_text(encoding="utf-8"))
-        events = set((data.get("hooks") or {}).keys())
-        if name in {"claude", "codex", "grok"}:
-            assert "PreCompact" in events, name
+        hooks = data.get("hooks") or {}
+        spec = cli.CLIENTS[name]
+        if name in {"claude", "codex", "grok", "cursor", "qoder"}:
+            assert cli._event_key(spec, "PreCompact") in hooks, name
         else:
-            assert "PreCompact" not in events, name
-        if name in {"claude", "codebuddy"}:
-            assert "UserPromptSubmit" in events, name
+            assert cli._event_key(spec, "PreCompact") not in hooks, name
+        if name in {"claude", "codebuddy", "qoder"}:
+            assert cli._event_key(spec, "UserPromptSubmit") in hooks, name
         else:
-            assert "UserPromptSubmit" not in events, name
+            assert cli._event_key(spec, "UserPromptSubmit") not in hooks, name

@@ -25,7 +25,7 @@
 
 **SessionStart 只给三槽**：早期版本注入 12 条 `memory_brief`（约 1800 字符），但会话开始时不知道用户要做什么，大部分无关。现在只取 `memory_core_get` 的 who / where / task 三槽（约 700 字符），按 `session_id` 24 小时去重（state 在 `~/.ai-memory-hook/state`）。
 
-**UserPromptSubmit 按提问召回**：取 `prompt` 前 500 字做混合检索，只注入分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。Claude Code / CodeBuddy 默认注册，Grok 不注册。
+**UserPromptSubmit 按提问召回**：取 `prompt` 前 500 字做混合检索，只注入分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。Claude Code / CodeBuddy / Qoder 默认注册，Grok 不注册。
 
 **Stop / SessionEnd 写入侧**：从 payload 取 transcript 路径（兼容 10 个字段名），读文件尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`；服务端让模型抽 3–6 条跨会话事实，以 `kind=fact` 入库，原始 transcript 不落库。开启 `absorb_global` 后会再发一次不带 project 的 `memory_absorb`，把同一段对话抽出的稳定事实同时写进 global scope。正文不足 120 字符、无 transcript 或同一 session 已抽过时静默跳过；异常一律吞掉，不阻断客户端退出。
 
@@ -39,6 +39,8 @@
 | Codex CLI | `~/.codex/hooks.json` | `SessionStart`、`Stop`、`PreCompact` | 首次需在客户端里信任 hook |
 | Trae CN | `~/.trae/hooks.json` | `SessionStart`、`Stop` | |
 | Grok | `~/.grok/hooks/ai-memory.json` | `SessionStart`、`Stop`、`PreCompact` | `SessionStart` 输出顶层 `systemMessage`；`UserPromptSubmit` 不注册（stdout 会被丢弃） |
+| Cursor | `~/.cursor/hooks.json` | `sessionStart`、`stop`、`preCompact` | 扁平 `{command}` 条目；`sessionStart` 输出顶层 `additional_context` |
+| Qoder | `~/.qoder/settings.json` | `SessionStart`、`UserPromptSubmit`、`Stop`、`PreCompact` | hooks 结构与 Claude 一致 |
 
 包装脚本统一在 `~/.ai-memory-hook/ai-memory-brief-<client>.cmd`；仓库副本在 `cli/windows/hooks/`（模板）和 `cli/windows/hooks/installed/`（示例）。超时配置：
 
@@ -86,7 +88,7 @@ TLS 分两层：
 ai-memory install-hooks             # 装到全部已登记客户端
 ai-memory install-hooks --dry-run   # 只看会改什么
 ai-memory install-hooks claude trae # 只装指定的
-ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart   # 未登记的新客户端
+ai-memory install-hooks --config ~/.windsurf/hooks.json --events SessionStart  # 未登记的新客户端
 ```
 
 它做四件事：写出 `~/.ai-memory-hook/ai-memory-brief-<client>.cmd`；按注册表把事件合进对应配置（已有 ai-memory hook 就原地改写，不叠第二条）；备份原配置为 `*.bak-ai-memoryhook-<时间戳>`；摘掉该客户端不支持的事件上的错误 ai-memory hook（只摘自己写的 `ai-memory-brief-*`）。
@@ -96,14 +98,16 @@ ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart   # 
 改 `cli/ai-memory.py` 的 `CLIENTS` 注册表，加一条即可：
 
 ```python
-"cursor": {
-    "label": "Cursor",
-    "config": lambda: HOME / ".cursor" / "hooks.json",
+"windsurf": {
+    "label": "Windsurf",
+    "config": lambda: HOME / ".windsurf" / "hooks.json",
     "events": ("SessionStart", "Stop"),
 },
 ```
 
-然后 `ai-memory install-hooks cursor`，不需要新写包装脚本逻辑——所有客户端共用一个入口 `ai-memory hook <client>`，事件由 payload 里的 `hook_event_name` 决定。
+然后 `ai-memory install-hooks windsurf`，不需要新写包装脚本逻辑——所有客户端共用一个入口 `ai-memory hook <client>`，事件由 payload 里的 `hook_event_name` 决定。
+
+如果客户端像 Cursor 一样用扁平 `[{command, timeout}]` 条目和 camelCase 事件键，在注册表条目里加 `"style": "flat"` 和 `"event_names"` 映射即可，参考 `CLIENTS["cursor"]`。
 
 ## 验证
 
@@ -130,7 +134,7 @@ tail -20 ~/.ai-memory-hook/hook-trace.log
 
 ## 已知坑
 
-1. **WorkBuddy 的 `SessionStart` payload 不带 `cwd`**：CLI 会回落到 `os.getcwd()`，可能拿到客户端自己的安装目录。`_hook_cwd()` 按优先级尝试多个字段名（`cwd` / `workingDirectory` / `workspace` / `workspaceFolders` / `project_path` 等）和 4 个环境变量（`WORKBUDDY_WORKSPACE` / `CODEBUDDY_WORKSPACE` / `CLAUDE_PROJECT_DIR` / `PWD`），最后才用 `os.getcwd()`；`_project_slug()` 遇到纯版本号目录名（如 `5.12.3`、`v1.2`）折叠成 `workbuddy`，避免污染 project scope。找不到 cwd 时把 payload 快照写进 trace。
+1. **WorkBuddy 的 `SessionStart` payload 不带 `cwd`**：CLI 会回落到 `os.getcwd()`，可能拿到客户端自己的安装目录。`_hook_cwd()` 按优先级尝试多个字段名（`cwd` / `workingDirectory` / `workspace` / `workspaceFolders` / `workspace_roots` / `project_path` 等）和 4 个环境变量（`WORKBUDDY_WORKSPACE` / `CODEBUDDY_WORKSPACE` / `CLAUDE_PROJECT_DIR` / `PWD`），最后才用 `os.getcwd()`；`_project_slug()` 遇到纯版本号目录名（如 `5.12.3`、`v1.2`）折叠成 `workbuddy`，避免污染 project scope。找不到 cwd 时把 payload 快照写进 trace。
 2. **WorkBuddy 的收尾事件叫 `SessionEnd`，不是 `Stop`**：写 `Stop` 不会报错但永不触发；`install-hooks` 会顺手摘掉装错的 `Stop`。
 3. **`Stop` 的 8 秒超时不够抽事实**：模型抽取通常 3–6 秒，慢时更久。`_hook_stop` 把超时抬到 25 秒；仍超时或连不上时原始参数进 `~/.ai-memory-hook/outbox.jsonl`，下次重放。
 4. **Python 版本**：项目要求 3.14（`pyproject.toml` 限定 `>=3.14,<3.15`，代码用到 `datetime.UTC`）。修改服务端代码后可在部署目录用 `.runtime/venv/bin/python -m py_compile app/*.py` 验证。
@@ -150,7 +154,8 @@ tail -20 ~/.ai-memory-hook/hook-trace.log
 
 ## 边界
 
-- Claude Code 与 CodeBuddy 默认注册 `UserPromptSubmit` 每轮检索；Grok 不注册（stdout 会被丢弃），普通记忆在 Grok 里走 MCP 工具检索。
+- Claude Code、CodeBuddy 与 Qoder 默认注册 `UserPromptSubmit` 每轮检索；Grok 不注册（stdout 会被丢弃），普通记忆在 Grok 里走 MCP 工具检索。
+- Grok 的 `SessionStart` 输出顶层 `systemMessage`，Cursor 输出顶层 `additional_context`，其余客户端输出 `hookSpecificOutput.additionalContext`。
 - 不把原始 transcript 入库，只入抽出来的事实。
 - 不保证所有客户端都支持 hook，不支持的靠 `instructions` 通道兜底。
 - hook 不做重活，抽取都在服务端。

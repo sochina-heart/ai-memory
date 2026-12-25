@@ -165,6 +165,17 @@ class Client:
         self.timeout = float(cfg.get("timeout") or 8.0)
         self._seq = 0
         self._conn: http.client.HTTPConnection | None = None
+        # perf_counter 绝对时刻；hook 用它兜住整次调用的总时限。
+        self.deadline: float | None = None
+
+    def _remaining(self) -> float:
+        """本次 socket 操作可用秒数：单次 timeout 与总 deadline 取小。"""
+        if self.deadline is None:
+            return self.timeout
+        left = self.deadline - time.perf_counter()
+        if left <= 0:
+            raise TransportError(f"超时（本次调用时限已用完）：{self.cfg.get('url')}")
+        return min(self.timeout, left)
 
     # -- 连接 ---------------------------------------------------------------
     def _context(self) -> ssl.SSLContext | None:
@@ -181,25 +192,35 @@ class Client:
         # 内部 CA 不在系统库：跳过链校验，只认固定指纹。指纹在 _pin 里核对。
         return ssl._create_unverified_context()  # noqa: S323
 
-    def _connect(self) -> http.client.HTTPConnection:
+    def _connect(self, budget: float | None = None) -> http.client.HTTPConnection:
         if self._conn is not None:
             return self._conn
         host = self.url.hostname or ""
         port = self.url.port or (443 if self.url.scheme == "https" else 80)
+        timeout = self.timeout if budget is None else budget
         ctx = self._context()
         conn = (
-            http.client.HTTPSConnection(host, port, timeout=self.timeout, context=ctx)
+            http.client.HTTPSConnection(host, port, timeout=timeout, context=ctx)
             if ctx is not None
-            else http.client.HTTPConnection(host, port, timeout=self.timeout)
+            else http.client.HTTPConnection(host, port, timeout=timeout)
         )
         try:
             conn.connect()
+        except TimeoutError as exc:
+            conn.close()
+            raise TransportError(f"超时（{timeout:.1f}s）：{host}:{port}") from exc
         except ssl.SSLError as exc:
+            conn.close()
             raise TransportError(f"TLS 失败：{exc}（检查 {self.cfg.get('ca')} 是否存在）") from exc
         except OSError as exc:
+            conn.close()
             raise TransportError(f"连不上 {host}:{port}：{exc}") from exc
         if ctx is not None:
-            self._pin(conn, host)
+            try:
+                self._pin(conn, host)
+            except TransportError:
+                conn.close()
+                raise
         self._conn = conn
         return conn
 
@@ -237,20 +258,34 @@ class Client:
         path = self.url.path or "/mcp"
         if self.url.query:
             path += f"?{self.url.query}"
-        conn = self._connect()
+        conn = self._connect(self._remaining())
         try:
+            if conn.sock is not None:
+                conn.sock.settimeout(self._remaining())
             conn.request("POST", path, body=body, headers=headers)
+            if conn.sock is not None:
+                conn.sock.settimeout(self._remaining())
             resp = conn.getresponse()
+            if conn.sock is not None:
+                conn.sock.settimeout(self._remaining())
             raw = resp.read()
             status = resp.status
+        except TransportError:
+            self.close()
+            raise
         except TimeoutError as exc:
+            self.close()
             raise TransportError(f"超时（{self.timeout:g}s）：{self.cfg['url']}") from exc
         except (http.client.HTTPException, OSError) as exc:
+            self.close()
             raise TransportError(f"请求失败：{exc}") from exc
         if status in (401, 403):
             raise TransportError(f"鉴权失败（HTTP {status}）：检查配置里的 token")
         if status >= 500:
             raise TransportError(f"服务端错误 HTTP {status}")
+        if status >= 400:
+            hint = raw.decode("utf-8", "replace").strip().replace("\n", " ")[:120]
+            raise TransportError(f"请求被拒绝（HTTP {status}）" + (f"：{hint}" if hint else ""))
         payload = _parse_payload(raw.decode("utf-8", "replace"))
         if isinstance(payload, dict) and payload.get("error"):
             err = payload["error"]
@@ -477,6 +512,25 @@ CLIENTS: dict[str, dict] = {
         # SessionStart 读顶层 systemMessage，由 cmd_hook 单独输出。
         "events": ("SessionStart", "Stop", "PreCompact"),
     },
+    "cursor": {
+        "label": "Cursor",
+        "config": lambda: HOME / ".cursor" / "hooks.json",
+        # Cursor 的 hooks.json 是平铺 [{command, timeout}]，事件键用 camelCase，
+        # 不能套 Claude 的 {hooks: [...]} 分组；sessionStart 的输出字段是 additional_context。
+        "events": ("SessionStart", "Stop", "PreCompact"),
+        "style": "flat",
+        "event_names": {
+            "SessionStart": "sessionStart",
+            "Stop": "stop",
+            "PreCompact": "preCompact",
+        },
+    },
+    "qoder": {
+        "label": "Qoder",
+        "config": lambda: HOME / ".qoder" / "settings.json",
+        # 用户级配置 ~/.qoder/settings.json，hooks 结构与 Claude 一致。
+        "events": ("SessionStart", "UserPromptSubmit", "Stop", "PreCompact"),
+    },
 }
 
 # hook 事件 -> 超时（秒）。Stop 要读 transcript 再让服务端抽事实，给足时间。
@@ -491,6 +545,18 @@ EVENT_TIMEOUT = {
 
 def _client_spec(name: str) -> dict | None:
     return CLIENTS.get(name.strip().lower())
+
+
+def _hook_style_flat(spec: dict | None) -> bool:
+    return bool(spec and spec.get("style") == "flat")
+
+
+def _event_key(spec: dict | None, event: str) -> str:
+    """客户端配置文件里的事件键名（Cursor 用 camelCase）。"""
+    names = (spec or {}).get("event_names")
+    if isinstance(names, dict) and event in names:
+        return str(names[event])
+    return event
 
 
 def _wrapper_path(client: str) -> Path:
@@ -594,15 +660,34 @@ def _read_private(path: Path) -> str:
 
 
 def _write_private(path: Path, text: str, *, append: bool) -> None:
-    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append else os.O_TRUNC)
-    fd = _open_private(path, flags)
+    if append:
+        fd = _open_private(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        try:
+            fh = os.fdopen(fd, "a", encoding="utf-8")
+        except OSError:
+            os.close(fd)
+            raise
+        with fh:
+            fh.write(text)
+        return
+    # 非追加写入走同目录临时文件 + os.replace，避免并发读者看到半截 JSON。
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
+    fd = _open_private(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
     try:
-        fh = os.fdopen(fd, "a" if append else "w", encoding="utf-8")
+        fh = os.fdopen(fd, "w", encoding="utf-8")
     except OSError:
         os.close(fd)
         raise
-    with fh:
-        fh.write(text)
+    try:
+        with fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def _read_cache() -> dict:
@@ -757,7 +842,11 @@ def _hook_cwd(payload: dict) -> str:
         value = payload.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip()
-    folders = payload.get("workspaceFolders") or payload.get("workspace_folders")
+    folders = (
+        payload.get("workspaceFolders")
+        or payload.get("workspace_folders")
+        or payload.get("workspace_roots")
+    )
     if isinstance(folders, list):
         for item in folders:
             path = item.get("path") if isinstance(item, dict) else item
@@ -917,9 +1006,10 @@ def _already_done(key: str) -> bool:
 def _mark_done(key: str, info: dict) -> None:
     try:
         HOOK_STATE.mkdir(parents=True, exist_ok=True)
-        _state_file(key).write_text(
+        _write_private(
+            _state_file(key),
             dump({**info, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}),
-            encoding="utf-8",
+            append=False,
         )
     except OSError:
         pass
@@ -1253,6 +1343,7 @@ def _collect_core(cli: Client, project: str | None) -> dict:
     if project:
         extra = Client(cli.cfg)
         extra.timeout = cli.timeout
+        extra.deadline = getattr(cli, "deadline", None)
         box: dict = {}
 
         def fetch_project() -> None:
@@ -1269,8 +1360,10 @@ def _collect_core(cli: Client, project: str | None) -> dict:
             payloads = [_core_payload(cli, None)]
         finally:
             worker.join()
-        if "error" in box:
-            raise box["error"]
+        if box.get("error") is not None:
+            exc = box["error"]
+            # 项目层失败不能让整次会话注入落空，global 部分仍然有效。
+            _trace(f"core_project_error project={project} {type(exc).__name__}: {exc}")
         payloads.append(box.get("data"))
     else:
         payloads = [_core_payload(cli, None)]
@@ -1450,9 +1543,11 @@ def _transcript_tail(path: str, limit: int = ABSORB_MAX_CHARS) -> str:
 
 
 def _hook_reply(client: str, event: str, text: str) -> dict:
-    """各客户端读取上下文的字段不同：Grok 的 SessionStart 只认顶层 systemMessage。"""
+    """各客户端读取上下文的字段不同。"""
     if client == "grok" and event == "SessionStart":
         return {"systemMessage": text}
+    if client == "cursor" and event == "SessionStart":
+        return {"additional_context": text}
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
@@ -1506,7 +1601,13 @@ def cmd_hook(client: str, force_event: str | None = None) -> int:
     session_id = (
         payload.get("session_id") or payload.get("sessionId") or payload.get("conversation_id")
     )
-    if not any(isinstance(payload.get(k), str) and payload.get(k).strip() for k in _CWD_KEYS):
+    has_cwd = any(
+        isinstance(payload.get(k), str) and payload.get(k).strip() for k in _CWD_KEYS
+    ) or any(
+        isinstance(payload.get(k), list) and payload.get(k)
+        for k in ("workspaceFolders", "workspace_folders", "workspace_roots")
+    )
+    if not has_cwd:
         # payload 没带工作目录，说明客户端字段名还没对齐。只记字段名，不把 prompt 写进 trace。
         names = sorted(str(key) for key in payload)[:12]
         _trace(f"payload_no_cwd keys={names}")
@@ -1526,6 +1627,7 @@ def cmd_hook(client: str, force_event: str | None = None) -> int:
 
     cfg = load_config()
     cli = Client(cfg)
+    cli.deadline = _hook_deadline(event, started)
     try:
         project = _project_slug(cwd)
         if event == "SessionStart":
@@ -1635,6 +1737,7 @@ def _hook_stop(
     # 客户端给 Stop 留 30s，这里取 25s，余 5s 收尾。
     cfg["timeout"] = max(float(cfg.get("timeout") or 0), 25.0)
     cli = Client(cfg)
+    cli.deadline = deadline
     try:
         failed_any = False
         for target_key, scope_project in targets:
@@ -1696,12 +1799,16 @@ def _hook_entries(data: dict, event: str) -> list:
 
 
 def _ai_memory_hooks(entries: list) -> list[dict]:
-    """挑出 entries 里属于 ai-memory 的 hook（按包装脚本名识别，换客户端也要认出来）。"""
+    """挑出 entries 里属于 ai-memory 的 hook（按包装脚本名识别，换客户端也要认出来）。
+
+    兼容两种形态：Claude 式分组 entry["hooks"]，以及 Cursor 式扁平 entry 本身。
+    """
     found: list[dict] = []
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        for hook in entry.get("hooks") or []:
+        candidates = entry.get("hooks") if isinstance(entry.get("hooks"), list) else [entry]
+        for hook in candidates:
             if not isinstance(hook, dict):
                 continue
             command = str(hook.get("command") or "").lower()
@@ -1738,6 +1845,7 @@ def cmd_install_hooks(
     for name, path in targets:
         spec = _client_spec(name)
         wanted = events or (spec["events"] if spec else ("SessionStart",))
+        flat = _hook_style_flat(spec)
         if not path.exists() and not path.parent.exists():
             print(f"  --  {name}: 未安装（{path}）")
             continue
@@ -1760,7 +1868,8 @@ def cmd_install_hooks(
         expected = command.replace("\\", "/")
         added: list[str] = []
         for event in wanted:
-            entries = list(hooks.get(event) or [])
+            key = _event_key(spec, event)
+            entries = list(hooks.get(key) or [])
             existing = _ai_memory_hooks(entries)
             if existing:
                 # 已有 ai-memory hook：同一个包装脚本就跳过，换了客户端名就原地改写，
@@ -1778,53 +1887,60 @@ def cmd_install_hooks(
                 for hook in existing:
                     hook["command"] = command
                     hook["timeout"] = EVENT_TIMEOUT.get(event, 20)
-                hooks[event] = entries
+                hooks[key] = entries
                 added.append(f"{event}(改写)")
                 continue
-            entries.append(
-                {
-                    "hooks": [
-                        {
-                            "type": "command",
-                            "command": command,
-                            "timeout": EVENT_TIMEOUT.get(event, 20),
-                        }
-                    ]
-                }
-            )
-            hooks[event] = entries
+            if flat:
+                entries.append({"command": command, "timeout": EVENT_TIMEOUT.get(event, 20)})
+            else:
+                entries.append(
+                    {
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": command,
+                                "timeout": EVENT_TIMEOUT.get(event, 20),
+                            }
+                        ]
+                    }
+                )
+            hooks[key] = entries
             added.append(event)
         # 该客户端不支持的事件（比如 WorkBuddy 没有 Stop），把之前装错的 ai-memory hook 摘掉，
         # 只摘自己写的，别动 rtk / orca 那些别人的 hook。
-        for event in list(hooks):
-            if event in wanted:
+        wanted_keys = {_event_key(spec, event) for event in wanted}
+        for key in list(hooks):
+            if key in wanted_keys:
                 continue
-            entries = hooks.get(event)
+            entries = hooks.get(key)
             if not isinstance(entries, list):
                 continue
-            kept = []
-            for entry in entries:
-                if not isinstance(entry, dict):
-                    kept.append(entry)
-                    continue
-                inner = [
-                    h
-                    for h in (entry.get("hooks") or [])
-                    if not (
-                        isinstance(h, dict)
-                        and "ai-memory-brief-" in str(h.get("command") or "").lower()
-                    )
-                ]
-                if inner:
-                    kept.append({**entry, "hooks": inner})
-                elif entry.get("hooks") or []:
-                    continue
+            if flat:
+                kept = [entry for entry in entries if not _ai_memory_hooks([entry])]
+            else:
+                kept = []
+                for entry in entries:
+                    if not isinstance(entry, dict):
+                        kept.append(entry)
+                        continue
+                    inner = [
+                        h
+                        for h in (entry.get("hooks") or [])
+                        if not (
+                            isinstance(h, dict)
+                            and "ai-memory-brief-" in str(h.get("command") or "").lower()
+                        )
+                    ]
+                    if inner:
+                        kept.append({**entry, "hooks": inner})
+                    elif entry.get("hooks") or []:
+                        continue
             if kept != entries:
                 if kept:
-                    hooks[event] = kept
+                    hooks[key] = kept
                 else:
-                    hooks.pop(event, None)
-                added.append(f"{event}(移除)")
+                    hooks.pop(key, None)
+                added.append(f"{key}(移除)")
         if not added:
             print(f"  ok  {name}: 已是最新（{path}）")
             continue
@@ -1833,6 +1949,8 @@ def cmd_install_hooks(
             continue
         _write_wrapper(name if name != "custom" else "custom")
         data["hooks"] = hooks
+        if flat:
+            data.setdefault("version", 1)
         if path.exists():
             backup = path.with_name(
                 path.name + ".bak-ai-memoryhook-" + time.strftime("%Y%m%d-%H%M%S")
@@ -1853,8 +1971,6 @@ def cmd_install_hooks(
 
 # 装了但不在 CLIENTS 注册表里的客户端：只提示，不假装支持。
 _EXTRA_CLIENTS = {
-    "qoder": "Qoder",
-    "cursor": "Cursor",
     "windsurf": "Windsurf",
 }
 
@@ -1918,8 +2034,54 @@ def _doctor_service(cfg: dict) -> dict:
     return _doctor_row("service", "ok", detail)
 
 
+def _doctor_probe(client: str, wrapper: Path) -> str | None:
+    """跑一次真实 SessionStart 事件，验证 wrapper → launcher → 解释器整条链。"""
+    session_id = f"doctor-probe-{client}-{os.getpid()}-{time.monotonic_ns()}"
+    cwd = str(Path.cwd())
+    if client == "cursor":
+        payload = {
+            "hook_event_name": "sessionStart",
+            "session_id": session_id,
+            "conversation_id": session_id,
+            "workspace_roots": [cwd],
+            "transcript_path": None,
+        }
+    else:
+        payload = {"hook_event_name": "SessionStart", "cwd": cwd, "session_id": session_id}
+    try:
+        proc = subprocess.run(
+            [str(wrapper)],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            timeout=12.0,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"wrapper 执行失败：{exc}"
+    finally:
+        try:
+            _state_file(f"s:{session_id}").unlink()
+        except OSError:
+            pass
+    if proc.returncode != 0:
+        return f"wrapper 退出码 {proc.returncode}：{(proc.stderr or '').strip()[:120]}"
+    out = (proc.stdout or "").strip()
+    if not out:
+        return None
+    try:
+        parsed = json.loads(out)
+    except ValueError:
+        return f"wrapper 输出不是 JSON：{out[:80]}"
+    if not isinstance(parsed, dict):
+        return "wrapper 输出不是 JSON 对象"
+    return None
+
+
 def _doctor_hooks() -> list[dict]:
-    """逐客户端看 hook 注册与包装脚本；只用配置文件和脚本路径，不发请求。"""
+    """逐客户端看 hook 注册、包装脚本可执行性，并跑一次 SessionStart 探针。"""
     rows: list[dict] = []
     for name, spec in CLIENTS.items():
         path = spec["config"]()
@@ -1933,13 +2095,17 @@ def _doctor_hooks() -> list[dict]:
             continue
         events = spec["events"]
         data = _load_json(path)
-        present = [e for e in events if _has_command(_hook_entries(data, e), "ai-memory")]
+        present = [
+            e for e in events if _has_command(_hook_entries(data, _event_key(spec, e)), "ai-memory")
+        ]
         missing = [e for e in events if e not in present]
         wrapper = _wrapper_path(name)
         if not present:
             rows.append(_doctor_row(label, "warn", f"已安装但未注册 hook（{path}）"))
         elif not wrapper.is_file():
             rows.append(_doctor_row(label, "fail", f"已注册但包装脚本缺失：{wrapper}"))
+        elif os.name != "nt" and not os.access(wrapper, os.X_OK):
+            rows.append(_doctor_row(label, "fail", f"包装脚本不可执行：{wrapper}"))
         elif missing:
             rows.append(
                 _doctor_row(
@@ -1949,7 +2115,13 @@ def _doctor_hooks() -> list[dict]:
                 )
             )
         else:
-            rows.append(_doctor_row(label, "ok", f"{len(present)}/{len(events)} 事件已注册"))
+            probe_error = _doctor_probe(name, wrapper)
+            if probe_error:
+                rows.append(_doctor_row(label, "fail", f"已注册但事件跑不通：{probe_error}"))
+            else:
+                rows.append(
+                    _doctor_row(label, "ok", f"{len(present)}/{len(events)} 事件已注册，探针通过")
+                )
     for dirname, label in _EXTRA_CLIENTS.items():
         if (HOME / f".{dirname}").exists():
             rows.append(
@@ -2445,8 +2617,17 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "call":
             raw = args.args
             if raw.startswith("@"):
-                raw = Path(raw[1:]).read_text(encoding="utf-8")
-            data, el = _call(cfg, args.tool, json.loads(raw or "{}"))
+                try:
+                    raw = Path(raw[1:]).read_text(encoding="utf-8")
+                except OSError as exc:
+                    raise ServerError(f"--args 文件读取失败：{exc}") from exc
+            try:
+                arguments = json.loads(raw or "{}")
+            except ValueError as exc:
+                raise ServerError(f"--args 不是合法 JSON：{exc}") from exc
+            if not isinstance(arguments, dict):
+                raise ServerError("--args 必须是 JSON 对象")
+            data, el = _call(cfg, args.tool, arguments)
             print(dump(data))
         else:  # pragma: no cover
             raise ServerError(f"未知子命令 {args.cmd}")

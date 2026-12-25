@@ -394,7 +394,7 @@ def test_ai_memory_hooks_recognises_wrapper_and_ignores_others():
 
 
 def test_clients_registry_covers_installed_editors():
-    for name in ("claude", "codebuddy", "workbuddy", "codex", "trae", "grok"):
+    for name in ("claude", "codebuddy", "workbuddy", "codex", "trae", "grok", "cursor", "qoder"):
         spec = cli._client_spec(name)
         assert spec, name
         assert spec["events"], name
@@ -405,6 +405,9 @@ def test_clients_registry_covers_installed_editors():
     assert "UserPromptSubmit" in cli.CLIENTS["claude"]["events"]
     assert "UserPromptSubmit" in cli.CLIENTS["codebuddy"]["events"]
     assert cli.CLIENTS["grok"]["events"] == ("SessionStart", "Stop", "PreCompact")
+    assert cli.CLIENTS["cursor"]["style"] == "flat"
+    assert cli.CLIENTS["cursor"]["event_names"]["SessionStart"] == "sessionStart"
+    assert "UserPromptSubmit" in cli.CLIENTS["qoder"]["events"]
 
 
 def test_hook_reply_uses_client_specific_context_field():
@@ -415,6 +418,7 @@ def test_hook_reply_uses_client_specific_context_field():
         "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "ctx"}
     }
     assert cli._hook_reply("grok", "SessionStart", "ctx") == {"systemMessage": "ctx"}
+    assert cli._hook_reply("cursor", "SessionStart", "ctx") == {"additional_context": "ctx"}
 
 
 def test_grok_payload_is_recognized_under_claude_compat() -> None:
@@ -919,6 +923,7 @@ def _doctor_hook_client(tmp_path, monkeypatch, events=("SessionStart", "Stop")):
     cfg = tmp_path / "settings.json"
     monkeypatch.setattr(cli, "HOME", tmp_path)
     monkeypatch.setattr(cli, "HOOK_BASE", tmp_path / "hookbase")
+    monkeypatch.setattr(cli, "_doctor_probe", lambda *a, **k: None)
     monkeypatch.setattr(
         cli,
         "CLIENTS",
@@ -927,10 +932,11 @@ def _doctor_hook_client(tmp_path, monkeypatch, events=("SessionStart", "Stop")):
     return cfg
 
 
-def _write_wrapper(name: str = "claude") -> None:
+def _write_wrapper(name: str = "claude", *, executable: bool = True) -> None:
     wrapper = cli._wrapper_path(name)
     wrapper.parent.mkdir(parents=True, exist_ok=True)
     wrapper.write_text("#!/bin/sh\n", encoding="utf-8")
+    wrapper.chmod(0o755 if executable else 0o644)
 
 
 def _write_hooks(cfg, events):
@@ -1011,11 +1017,11 @@ def test_doctor_hooks_reports_registered_client_ok(tmp_path, monkeypatch):
 def test_doctor_hooks_reports_installed_but_unregistered_clients(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "HOME", tmp_path)
     monkeypatch.setattr(cli, "CLIENTS", {})
-    (tmp_path / ".qoder").mkdir()
+    (tmp_path / ".windsurf").mkdir()
 
     rows = cli._doctor_hooks()
 
-    assert [row["name"] for row in rows] == ["hooks:qoder"]
+    assert [row["name"] for row in rows] == ["hooks:windsurf"]
     assert rows[0]["status"] == "warn"
 
 
@@ -1085,3 +1091,341 @@ def test_doctor_render_points_at_blocking_failures():
 
     assert "[FAIL]" in text
     assert "存在需要处理的问题" in text
+
+
+# ------------------------------------------------- 健壮性：降级、总时限、错误路径、原子写
+
+
+def test_collect_core_keeps_global_when_project_layer_fails(hook_dirs, monkeypatch):
+    class _CoreClient:
+        def __init__(self, cfg=None):
+            self.cfg = cfg or {"timeout": 8}
+            self.timeout = 0
+            self.deadline = None
+
+        def call(self, name, args):
+            if args.get("project"):
+                raise cli.TransportError("project timeout")
+            return {"ok": True, "slots": {"who": {"memory": "global-who"}}}, 1.0
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cli, "Client", _CoreClient)
+    slots = cli._collect_core(_CoreClient({"timeout": 8}), "proj")
+    assert slots["who"]["memory"] == "global-who"
+    trace = (hook_dirs.base / "hook-trace.log").read_text(encoding="utf-8")
+    assert "core_project_error project=proj" in trace
+
+
+def test_client_rpc_enforces_overall_deadline(monkeypatch):
+    client = cli.Client({"url": "http://memory.test:8765/mcp", "timeout": 5})
+    client.deadline = time.perf_counter() + 0.05
+    timeouts = []
+
+    class _Sock:
+        def settimeout(self, value):
+            timeouts.append(value)
+
+    class _Conn:
+        sock = _Sock()
+
+        def request(self, *args, **kwargs):
+            time.sleep(0.1)
+
+        def getresponse(self):
+            raise AssertionError("总时限应在读取响应前就到期")
+
+    monkeypatch.setattr(client, "_connect", lambda budget=None: _Conn())
+    with pytest.raises(cli.TransportError) as excinfo:
+        client.rpc("tools/call", {})
+    assert "时限" in str(excinfo.value)
+    assert timeouts and max(timeouts) <= 0.05
+
+
+def test_client_rpc_skips_connect_when_deadline_passed(monkeypatch):
+    client = cli.Client({"url": "http://memory.test:8765/mcp", "timeout": 5})
+    client.deadline = time.perf_counter() - 1
+    called = []
+    monkeypatch.setattr(client, "_connect", lambda *a, **k: called.append(1) or None)
+    with pytest.raises(cli.TransportError):
+        client.rpc("tools/call", {})
+    assert called == []
+
+
+def test_connect_timeout_reports_timeout_and_closes(monkeypatch):
+    created = []
+
+    class _Conn:
+        def __init__(self, *args, **kwargs):
+            self.closed = False
+            created.append(self)
+
+        def connect(self):
+            raise TimeoutError("timed out")
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(cli.http.client, "HTTPConnection", _Conn)
+    client = cli.Client({"url": "http://memory.test:8765/mcp", "timeout": 5})
+    with pytest.raises(cli.TransportError) as excinfo:
+        client._connect()
+    assert "超时" in str(excinfo.value) and "连不上" not in str(excinfo.value)
+    assert created and created[0].closed
+
+
+def test_rpc_reports_non_auth_4xx_with_status(monkeypatch):
+    client = cli.Client({"url": "http://memory.test:8765/mcp", "timeout": 5})
+
+    class _Sock:
+        def settimeout(self, value):
+            pass
+
+    class _Conn:
+        sock = _Sock()
+
+        def request(self, *args, **kwargs):
+            pass
+
+        def getresponse(self):
+            return SimpleNamespace(status=429, read=lambda: b"rate limited")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(client, "_connect", lambda budget=None: _Conn())
+    with pytest.raises(cli.TransportError) as excinfo:
+        client.rpc("tools/call", {})
+    assert "HTTP 429" in str(excinfo.value)
+    assert "rate limited" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("extra_args", "needle"),
+    [
+        ("{bad", "不是合法 JSON"),
+        ("[1]", "必须是 JSON 对象"),
+    ],
+)
+def test_main_call_reports_bad_args_as_usage_error(extra_args, needle, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda: {"timeout": 1})
+    assert cli.main(["call", "memory_get", "--args", extra_args]) == cli.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert needle in err
+    assert "Traceback" not in err
+
+
+def test_main_call_reports_missing_args_file(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda: {"timeout": 1})
+    missing = tmp_path / "missing.json"
+    assert cli.main(["call", "memory_get", "--args", f"@{missing}"]) == cli.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "--args 文件读取失败" in err
+    assert "Traceback" not in err
+
+
+def test_write_private_replaces_atomically_and_keeps_private_mode(tmp_path, monkeypatch):
+    path = tmp_path / "cache.json"
+    cli._write_private(path, '{"a": 1}', append=False)
+    assert path.read_text(encoding="utf-8") == '{"a": 1}'
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert not list(tmp_path.glob("*.tmp"))
+
+    def fail_replace(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli.os, "replace", fail_replace)
+    with pytest.raises(OSError):
+        cli._write_private(path, '{"a": 2}', append=False)
+    assert path.read_text(encoding="utf-8") == '{"a": 1}'
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_mark_done_writes_private_state_file(hook_dirs):
+    cli._mark_done("s:1", {"project": "p"})
+    file = cli._state_file("s:1")
+    assert stat.S_IMODE(file.stat().st_mode) == 0o600
+    assert json.loads(file.read_text(encoding="utf-8"))["project"] == "p"
+
+
+# ------------------------------------------------------- Cursor / Qoder 接入与自检探针
+
+
+def test_hook_cwd_accepts_cursor_workspace_roots():
+    assert cli._hook_cwd({"workspace_roots": ["/tmp/proj"]}) == "/tmp/proj"
+
+
+def test_ai_memory_hooks_recognises_flat_cursor_entries():
+    entries = [
+        {"command": "rtk hook cursor", "matcher": "Shell"},
+        {"command": "/home/u/.ai-memory-hook/ai-memory-brief-cursor.sh", "timeout": 20},
+    ]
+    found = cli._ai_memory_hooks(entries)
+    assert len(found) == 1
+    assert "cursor" in found[0]["command"]
+
+
+def test_install_hooks_writes_cursor_flat_entries_and_preserves_others(tmp_path, monkeypatch):
+    cfg = tmp_path / "hooks.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "hooks": {
+                    "preToolUse": [{"command": "rtk hook cursor", "matcher": "Shell"}],
+                    "sessionEnd": [
+                        {"command": str(tmp_path / "hookbase" / "ai-memory-brief-cursor.sh")},
+                        {"command": "rtk hook cursor"},
+                    ],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cli, "HOOK_BASE", tmp_path / "hookbase")
+    monkeypatch.setitem(cli.CLIENTS, "cursor", {**cli.CLIENTS["cursor"], "config": lambda: cfg})
+
+    cli.cmd_install_hooks(["cursor"])
+    data = json.loads(cfg.read_text(encoding="utf-8"))
+
+    assert data["version"] == 1
+    assert data["hooks"]["preToolUse"] == [{"command": "rtk hook cursor", "matcher": "Shell"}]
+    assert data["hooks"]["sessionEnd"] == [{"command": "rtk hook cursor"}]
+    assert "SessionStart" not in data["hooks"]
+    entry = data["hooks"]["sessionStart"][0]
+    assert "hooks" not in entry
+    assert "ai-memory-brief-cursor" in entry["command"]
+    assert entry["timeout"] == cli.EVENT_TIMEOUT["SessionStart"]
+    assert {"preToolUse", "sessionStart", "stop", "preCompact", "sessionEnd"} == set(data["hooks"])
+
+    cli.cmd_install_hooks(["cursor"])
+    again = json.loads(cfg.read_text(encoding="utf-8"))
+    assert len(again["hooks"]["sessionStart"]) == 1
+
+
+def test_install_hooks_writes_qoder_grouped_entries_preserving_settings(tmp_path, monkeypatch):
+    cfg = tmp_path / "settings.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "enabledPlugins": {"better-harness@qoder-bundler": True},
+                "mcpServers": {"x": {"url": "http://x"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cli, "HOOK_BASE", tmp_path / "hookbase")
+    monkeypatch.setitem(cli.CLIENTS, "qoder", {**cli.CLIENTS["qoder"], "config": lambda: cfg})
+
+    cli.cmd_install_hooks(["qoder"])
+    data = json.loads(cfg.read_text(encoding="utf-8"))
+
+    assert data["enabledPlugins"]["better-harness@qoder-bundler"] is True
+    assert data["mcpServers"]["x"]["url"] == "http://x"
+    for event in ("SessionStart", "UserPromptSubmit", "Stop", "PreCompact"):
+        hooks = data["hooks"][event]
+        assert len(hooks) == 1
+        assert "ai-memory-brief-qoder" in hooks[0]["hooks"][0]["command"]
+
+
+def test_doctor_hooks_checks_cursor_camelcase_events(tmp_path, monkeypatch):
+    cfg = tmp_path / "hooks.json"
+    monkeypatch.setattr(cli, "HOME", tmp_path)
+    monkeypatch.setattr(cli, "HOOK_BASE", tmp_path / "hookbase")
+    monkeypatch.setattr(cli, "_doctor_probe", lambda *a, **k: None)
+    monkeypatch.setattr(
+        cli, "CLIENTS", {"cursor": {**cli.CLIENTS["cursor"], "config": lambda: cfg}}
+    )
+    wrapper = cli._wrapper_path("cursor")
+    wrapper.parent.mkdir(parents=True, exist_ok=True)
+    wrapper.write_text("#!/bin/sh\n", encoding="utf-8")
+    wrapper.chmod(0o755)
+    cfg.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "hooks": {
+                    "sessionStart": [{"command": str(wrapper)}],
+                    "stop": [{"command": str(wrapper)}],
+                    "preCompact": [{"command": str(wrapper)}],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    rows = cli._doctor_hooks()
+
+    assert rows[0]["status"] == "ok"
+    assert "3/3" in rows[0]["detail"]
+
+
+def test_doctor_hooks_fails_when_wrapper_not_executable(tmp_path, monkeypatch):
+    if cli.os.name == "nt":
+        pytest.skip("POSIX 可执行位")
+    cfg = _doctor_hook_client(tmp_path, monkeypatch)
+    _write_hooks(cfg, ("SessionStart", "Stop"))
+    _write_wrapper(executable=False)
+    monkeypatch.setattr(cli, "_doctor_probe", lambda *a: pytest.fail("不可执行不应再跑探针"))
+
+    rows = cli._doctor_hooks()
+
+    assert rows[0]["status"] == "fail"
+    assert "不可执行" in rows[0]["detail"]
+
+
+def test_doctor_hooks_fails_when_probe_fails(tmp_path, monkeypatch):
+    cfg = _doctor_hook_client(tmp_path, monkeypatch)
+    _write_hooks(cfg, ("SessionStart", "Stop"))
+    _write_wrapper()
+    monkeypatch.setattr(cli, "_doctor_probe", lambda *a, **k: "wrapper 退出码 127")
+
+    rows = cli._doctor_hooks()
+
+    assert rows[0]["status"] == "fail"
+    assert "跑不通" in rows[0]["detail"]
+
+
+def test_doctor_probe_runs_wrapper_and_cleans_state(tmp_path, monkeypatch, hook_dirs):
+    if cli.os.name == "nt":
+        pytest.skip("POSIX sh 脚本探针")
+    wrapper = tmp_path / "wrapper.sh"
+    wrapper.write_text(
+        "#!/bin/sh\ncat >/dev/null\nprintf '%s' '{\"hookSpecificOutput\":{}}'\n",
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o755)
+
+    assert cli._doctor_probe("claude", wrapper) is None
+    if cli.HOOK_STATE.exists():
+        assert list(cli.HOOK_STATE.glob("*.json")) == []
+
+
+def test_doctor_probe_reports_nonzero_and_bad_json(tmp_path):
+    if cli.os.name == "nt":
+        pytest.skip("POSIX sh 脚本探针")
+    failing = tmp_path / "fail.sh"
+    failing.write_text("#!/bin/sh\necho boom >&2\nexit 3\n", encoding="utf-8")
+    failing.chmod(0o755)
+    err = cli._doctor_probe("claude", failing)
+    assert err is not None and "退出码 3" in err
+
+    garbage = tmp_path / "garbage.sh"
+    garbage.write_text("#!/bin/sh\necho not-json\n", encoding="utf-8")
+    garbage.chmod(0o755)
+    err = cli._doctor_probe("claude", garbage)
+    assert err is not None and "不是 JSON" in err
+
+
+def test_hook_wrapper_templates_cover_registry():
+    for name in cli.CLIENTS:
+        for rel in (
+            f"cli/linux/hooks/ai-memory-brief-{name}.sh",
+            f"cli/linux/hooks/installed/ai-memory-brief-{name}.sh",
+            f"cli/windows/hooks/ai-memory-brief-{name}.cmd",
+            f"cli/windows/hooks/installed/ai-memory-brief-{name}.cmd",
+        ):
+            path = ROOT / rel
+            assert path.is_file(), rel
+            assert f"hook {name}" in path.read_text(encoding="utf-8"), rel

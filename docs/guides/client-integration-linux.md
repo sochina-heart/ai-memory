@@ -11,13 +11,13 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 | 通道 | 触发时机 | 内容 | 开销 | 依赖 |
 |---|---|---|---|---|
 | MCP `initialize.instructions` | 每次建立 MCP 连接 | playbook + core 三槽（who / where / task） | 约 2.5 KB，一次 | 客户端支持 MCP |
-| `SessionStart` hook | 每个新会话 | 只注入已填写的 core 槽 | 约 0.7 KB，一次 | 客户端支持 hook 且认 `hookSpecificOutput.additionalContext`（Grok 认顶层 `systemMessage`） |
+| `SessionStart` hook | 每个新会话 | 只注入已填写的 core 槽 | 约 0.7 KB，一次 | 客户端支持 hook 且认 `hookSpecificOutput.additionalContext`（Grok 认顶层 `systemMessage`，Cursor 认顶层 `additional_context`） |
 | `UserPromptSubmit` hook | 每次用户提交（Claude Code / CodeBuddy 默认注册） | `memory_search` 命中前 5 条，并保守写入显式偏好/决策 | 每次一次检索 | 客户端支持 hook 且允许在提交时注入上下文 |
 | `Stop` / `SessionEnd` hook | 会话收尾 | 把对话尾部交给 `memory_absorb` 抽事实 | 3–6 s，后台 | 客户端给出 transcript 路径 |
 
 `SessionStart` 调 `memory_core_get`，只渲染 who / where / task 里有正文的槽，按 `session_id` 24 小时去重，state 在 `~/.ai-memory-hook/state`。
 
-`UserPromptSubmit` 取 `prompt` 前 500 字做混合检索，只注入分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。Claude Code / CodeBuddy 默认注册，Grok 不注册。
+`UserPromptSubmit` 取 `prompt` 前 500 字做混合检索，只注入分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。Claude Code / CodeBuddy / Qoder 默认注册，Grok 不注册。
 
 `Stop` / `SessionEnd` 从 payload 取 transcript 路径（兼容 `transcript_path` 等字段名），读尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`。开启 `absorb_global` 后会再发一次不带 project 的 `memory_absorb`，把同一段对话抽出的稳定事实同时写进 global scope。正文不足 120 字符、没有 transcript、同一 session 已经抽过时静默跳过；hook 不向 stdout 写内容。连不上、超时或服务端拒绝时，原始参数写入 `~/.ai-memory-hook/outbox.jsonl`（`0600`，最多 20 条，保留 24 小时），下次 hook 连上后原样重放，成功才删除。
 
@@ -25,7 +25,7 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 
 ## 客户端与事件
 
-`ai-memory install-hooks` 的注册表包含 Claude、CodeBuddy、WorkBuddy、Codex、Trae、Grok：
+`ai-memory install-hooks` 的注册表包含 Claude、CodeBuddy、WorkBuddy、Codex、Trae、Grok、Cursor、Qoder：
 
 | 客户端 | hooks 配置 | 事件 |
 |---|---|---|
@@ -35,11 +35,14 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 | Codex CLI | `~/.codex/hooks.json` | `SessionStart`、`Stop`、`PreCompact` |
 | Trae / Trae CN | `~/.trae/hooks.json`、`~/.trae-cn/hooks.json` | `SessionStart`、`Stop` |
 | Grok | `~/.grok/hooks/ai-memory.json` | `SessionStart`、`Stop`、`PreCompact` |
+| Cursor | `~/.cursor/hooks.json`（扁平条目，事件键 camelCase） | `sessionStart`、`stop`、`preCompact` |
+| Qoder | `~/.qoder/settings.json` | `SessionStart`、`UserPromptSubmit`、`Stop`、`PreCompact` |
 
 补充说明：
 
 - **Grok**（已在注册表内）：MCP 端点写在 `~/.grok/config.toml` 的 `[mcp_servers.ai-memory]`；hooks 由 `install-hooks` 写 `~/.grok/hooks/ai-memory.json`，`SessionStart` 时 CLI 对 Grok 输出顶层 `systemMessage`（Grok 不认 `hookSpecificOutput.additionalContext`）。Grok 的 `UserPromptSubmit` 允许时会丢弃 hook stdout，无法注入普通记忆上下文，因此不注册该事件；普通记忆在 Grok 里仍需模型调用 MCP 工具检索，开场核心记忆走 MCP instructions 和 SessionStart。
-- **Cursor**（注册表外）：只接 MCP（`~/.cursor/mcp.json` 的 `mcpServers.ai-memory`）。Cursor 的 `hooks.json` 使用扁平 `command` 条目，与 Claude 的 `hooks` 列表分组不能混写在同一文件，否则整份配置会被拒绝；不要直接对它跑 `install-hooks --config`。
+- **Cursor**（已在注册表内）：MCP 端点写在 `~/.cursor/mcp.json` 的 `mcpServers.ai-memory`；hooks 由 `install-hooks` 按 Cursor 的扁平 `[{command, timeout}]` 条目写进 `~/.cursor/hooks.json`（事件键 `sessionStart`/`stop`/`preCompact`），`SessionStart` 时输出顶层 `{"additional_context": "..."}`。不要用 Claude 的分组结构手工改同一文件，否则整份配置会被拒绝。
+- **Qoder**（已在注册表内）：用户级配置 `~/.qoder/settings.json`，hooks 结构与 Claude 一致；MCP 端点写在 `~/.qoder/mcp.json` 的 `mcpServers.ai-memory`。
 
 各客户端原有的其他 hook（如 rtk）保留。包装脚本默认生成在 `~/.ai-memory-hook/ai-memory-brief-<client>.sh`；仓库 `cli/linux/hooks/` 与 `cli/linux/hooks/installed/` 提供脱敏示例。超时：`SessionStart` 20 秒，`UserPromptSubmit` 15 秒，`Stop` / `SessionEnd` / `PreCompact` 30 秒。
 
@@ -109,7 +112,7 @@ tail -20 ~/.ai-memory-hook/hook-trace.log
 
 1. **CA 路径写了但文件不存在**：`config.json` 的 `ca` 文件不存在时会自动退到证书指纹；指纹与叶证书不一致时 `ai-memory health` 在 TLS 阶段断开。按上面「推荐做法」把服务端签发 CA 导出到本机固定路径并指向它，即可改为严格链校验、避免换叶证书就要改 pin。
 2. **Grok 不能照搬 Claude 的 SessionStart 输出**：字段不同，要单独适配或依赖 MCP instructions。
-3. **Cursor 的 hooks.json 不能和 Claude 分组混写**：需按 Cursor 扁平条目写，避免整份文件被拒绝。
+3. **Cursor 的 hooks.json 不能和 Claude 分组混写**：`install-hooks` 会按 Cursor 扁平条目写，手工编辑时也要保持扁平，避免整份文件被拒绝。
 4. **`install-hooks` 会重写整份 JSON**：注释和手写排版会消失；写前有 `*.bak-ai-memoryhook-<时间戳>` 备份。
 5. **包装脚本优先用 `~/bin/ai-memory` 的绝对路径**：入口软链若不在 `~/bin`，会回落 PATH 里的 `ai-memory`；两者都没有时 hook 找不到命令，`hook.log` 不会有新行。
 6. **服务端日志不在本机**：工具调用的 `ok=` 行在服务端的 `logs/service.out.log`；本机 `hook.log` 只记录注入和抽取。
@@ -126,9 +129,9 @@ tail -20 ~/.ai-memory-hook/hook-trace.log
 ## 边界
 
 - Claude Code 与 CodeBuddy 默认注册 `UserPromptSubmit`，让普通 global / 项目记忆在每次提问时按检索结果注入；Grok 当前允许时丢弃 `UserPromptSubmit` 的 stdout，因此不注册，开场核心记忆走 MCP instructions / SessionStart。
-- Grok 的 `SessionStart` 输出顶层 `{"systemMessage": "..."}`，其余支持的客户端输出 `hookSpecificOutput.additionalContext`。
+- Grok 的 `SessionStart` 输出顶层 `{"systemMessage": "..."}`，Cursor 输出顶层 `{"additional_context": "..."}`，其余支持的客户端输出 `hookSpecificOutput.additionalContext`。
 - 原始 transcript 不入库，只入抽出来的事实。
-- Grok 的开场读走 MCP instructions；Cursor 目前只有 MCP。
+- Grok 的开场读走 MCP instructions；Cursor / Qoder 的 hooks 由 `install-hooks` 统一注册。
 - hook 只负责搬运，抽取在服务端完成。
 
 ## 相关文档

@@ -75,7 +75,7 @@ cli/
 
 ```bash
 ai-memory health
-ai-memory doctor                              # 本机自检：解释器 / 配置 / 服务 / 各客户端 hook
+ai-memory doctor                              # 本机自检：解释器 / 配置 / 服务 / 各客户端 hook（含包装脚本可执行性与 SessionStart 探针）
 ai-memory brief   [--project P] [--limit 6] [--offset 0]
 ai-memory search  "关键词" [--project P] [--limit 8] [--as-of YYYY-MM-DD] [--category …] [--tag …] [--mode …]
 ai-memory add     "原文" [--project P] [--category gotcha] [--tag …] [--secret-ref …] [--supersedes ID] [--valid-from …]
@@ -102,7 +102,7 @@ ai-memory install-hooks [clients…] [--dry-run] [--config PATH] [--events A,B]
 ai-memory install-hooks             # 装到全部已登记客户端，幂等，保留 rtk / orca 的 hook
 ai-memory install-hooks --dry-run   # 只看会改什么
 ai-memory install-hooks claude trae # 只装指定的
-ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart
+ai-memory install-hooks --config ~/.windsurf/hooks.json --events SessionStart
 ```
 
 `install-hooks` 干四件事：写出 `~/.ai-memory-hook/ai-memory-brief-<client>.{cmd,sh}`；按注册表把事件
@@ -117,6 +117,8 @@ ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart
 | Codex | `~/.codex/hooks.json` | SessionStart、Stop、PreCompact（需信任 hook） |
 | Trae CN | `~/.trae/hooks.json` | SessionStart、Stop |
 | Grok | `~/.grok/hooks/ai-memory.json` | SessionStart、Stop、PreCompact（SessionStart 输出顶层 systemMessage；UserPromptSubmit 当前无法注入） |
+| Cursor | `~/.cursor/hooks.json`（扁平条目，camelCase 事件键） | sessionStart、stop、preCompact |
+| Qoder | `~/.qoder/settings.json` | SessionStart、UserPromptSubmit、Stop、PreCompact |
 
 `ai-memory hook` 读 stdin payload，按事件分流：
 
@@ -125,8 +127,8 @@ ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart
   字符）。按 `session_id` 24h 去重（state 在 `~/.ai-memory-hook/state`）。
 - **UserPromptSubmit**：取 `prompt` 前 500 字做 `memory_search(mode=hybrid, limit=5)`，只注入
   分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。
-  命中显式偏好/决策时用 `memory_add` 保守写入（`source` 带 `host:<tag>`）。Claude Code 与
-  CodeBuddy 默认注册；Grok 允许输出会被丢弃，不注册。
+  命中显式偏好/决策时用 `memory_add` 保守写入（`source` 带 `host:<tag>`）。Claude Code、
+  CodeBuddy 与 Qoder 默认注册；Grok 允许输出会被丢弃，不注册。
 - **Stop / SessionEnd**：从 payload 取 `transcript_path`（兼容 `session_file` / `rollout_path`
   等 10 个字段名），读尾部 512KB 拼出 `role: text`，截 12000 字符发给服务端
   `memory_absorb`，由模型抽 3–6 条跨会话事实以 `kind=fact` 入库；原始 transcript 不落库。
@@ -140,7 +142,7 @@ ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart
 
 `ai-memory review` 不带子命令时在终端里逐条看待审：`a 1` 采纳，`r 1` 拒绝，`d 1` 看版本链，`e 1 新正文` 改正文，`A` 采纳本页，`q` 退出。`review list` 列出短摘录。`review diff <id>` 走 `memory_history`。`review approve` / `reject` 可以一次带多个 id。`review edit` 走 `memory_update`，不自动采纳。检索仍用 `ai-memory search`。
 
-SessionStart / UserPromptSubmit 一般输出 `{"hookSpecificOutput":{"additionalContext":…}}`；Grok 的 SessionStart 输出顶层 `{"systemMessage":…}`；Stop 不输出任何内容。异常一律静默 `exit 0`，绝不弄坏客户端。
+SessionStart / UserPromptSubmit 一般输出 `{"hookSpecificOutput":{"additionalContext":…}}`；Grok 的 SessionStart 输出顶层 `{"systemMessage":…}`；Cursor 的 sessionStart 输出顶层 `{"additional_context":…}`；Stop 不输出任何内容。异常一律静默 `exit 0`，绝不弄坏客户端。
 机器标签来自 `local_host()`（`ws-` 工作站 / `srv-` 服务器）；他机条目标注 `[他机:…]` 并限量，
 远程服务器条目标注 `[远程主机:…]` 但保留。日志 `~/.ai-memory-hook/hook.log`（>256KB 自截断），
 trace `~/.ai-memory-hook/hook-trace.log`（超过 256KB 轮转到 `hook-trace.log.1`），prompt 缓存 `~/.ai-memory-hook/hook-cache.json`。两者都是 `0600`，不记录原始 payload。

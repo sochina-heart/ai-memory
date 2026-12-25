@@ -1,6 +1,6 @@
 # 已安装 hook 的仓库副本（Windows）
 
-这里保存 `~/.ai-memory-hook/` 下客户端在用的 5 个 hook 包装脚本，便于版本管理和迁移。
+这里保存 `~/.ai-memory-hook/` 下客户端在用的 8 个 hook 包装脚本，便于版本管理和迁移。
 所有脚本都调同一个入口 `ai-memory.cmd hook <client>`，事件由 stdin payload 的 `hook_event_name` 决定。
 
 | 文件 | 注册位置 | 事件 |
@@ -10,14 +10,17 @@
 | `ai-memory-brief-workbuddy.cmd` | `%WORKBUDDY_DATA%/settings.json`（默认 `C:\WorkBuddyData\.workbuddy`） | SessionStart、SessionEnd |
 | `ai-memory-brief-codex.cmd` | `~/.codex/hooks.json` → `hooks` | SessionStart、Stop |
 | `ai-memory-brief-trae.cmd` | `~/.trae/hooks.json` → `hooks` | SessionStart、Stop |
+| `ai-memory-brief-grok.cmd` | `~/.grok/hooks/ai-memory.json` → `hooks` | SessionStart、Stop、PreCompact |
+| `ai-memory-brief-cursor.cmd` | `~/.cursor/hooks.json` → `hooks`（扁平条目） | sessionStart、stop、preCompact |
+| `ai-memory-brief-qoder.cmd` | `~/.qoder/settings.json` → `hooks` | SessionStart、UserPromptSubmit、Stop、PreCompact |
 
-不要手工往这五个配置里写 hook，用：
+不要手工往这些配置里写 hook，用：
 
 ```sh
 ai-memory install-hooks            # 全部客户端，幂等，保留 rtk / orca 等别人的 hook
 ai-memory install-hooks --dry-run  # 只看会改什么
 ai-memory install-hooks claude trae
-ai-memory install-hooks --config ~/.cursor/hooks.json   # 未登记的客户端
+ai-memory install-hooks --config ~/.windsurf/hooks.json  # 未登记的客户端
 ```
 
 `install-hooks` 会顺手写出包装脚本、备份原配置（`*.bak-ai-memoryhook-<时间戳>`），
