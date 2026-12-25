@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,13 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "backup-graphiti.sh"
+LIVE_CONF = (
+    "server.directories.data=/opt/neo4j-graphiti/data\n"
+    "server.directories.logs=/opt/neo4j-graphiti/logs\n"
+    "server.bolt.listen_address=:7688\n"
+    "server.http.listen_address=:7475\n"
+)
+SYSTEM_MARKER = "live system store\n"
 
 _FAKE_ID = """#!/usr/bin/env bash
 if [[ "${1:-}" == "-u" ]]; then echo 0; exit 0; fi
@@ -50,26 +58,52 @@ done
 
 _FAKE_ADMIN = """#!/usr/bin/env bash
 echo "$@" >> "$FAKE_ADMIN_LOG"
+if [[ -n "${FAKE_EVENT_LOG:-}" ]]; then
+  echo "admin:$1:$2" >> "$FAKE_EVENT_LOG"
+fi
 dest=""
+source_path=""
 for arg in "$@"; do
   case "$arg" in
     --to-path=*) dest="${arg#--to-path=}" ;;
+    --from-path=*) source_path="${arg#--from-path=}" ;;
   esac
 done
 if [[ "$1 $2" == "database dump" && -n "$dest" ]]; then
   mkdir -p "$dest"
   printf 'fake-neo4j-dump\\n' > "$dest/neo4j.dump"
 fi
+if [[ "$1 $2" == "database load" && -n "${NEO4J_HOME:-}" ]]; then
+  mkdir -p "$NEO4J_HOME/data/databases/neo4j"
+  printf '%s\\n' "$source_path" > "$NEO4J_HOME/data/databases/neo4j/from-dump.txt"
+fi
 """
 
 _FAKE_NEO4J = """#!/usr/bin/env bash
 echo "$@" >> "$FAKE_NEO4J_LOG"
-port="${GRAPHITI_DRILL_BOLT_PORT:-17688}"
+if [[ -n "${FAKE_EVENT_LOG:-}" ]]; then
+  echo "neo4j:${1:-}" >> "$FAKE_EVENT_LOG"
+fi
+bolt=""
+http=""
+conf="${NEO4J_CONF:-}"
+if [[ -d "$conf" ]]; then
+  conf="$conf/neo4j.conf"
+fi
+if [[ -n "$conf" && -f "$conf" ]]; then
+  bolt="$(sed -n 's/^server[.]bolt[.]listen_address=://p' "$conf" | tail -n 1)"
+  http="$(sed -n 's/^server[.]http[.]listen_address=://p' "$conf" | tail -n 1)"
+fi
+bolt="${bolt:-${GRAPHITI_DRILL_BOLT_PORT:-17688}}"
+http="${http:-${GRAPHITI_DRILL_HTTP_PORT:-17475}}"
 case "${1:-}" in
-  start) echo "$port" >> "$FAKE_SS_PORTS" ;;
+  start)
+    echo "port=$bolt" >> "$FAKE_NEO4J_LOG"
+    printf '%s\\n%s\\n' "$bolt" "$http" >> "$FAKE_SS_PORTS"
+    ;;
   stop)
     tmp="$(mktemp)"
-    grep -vx "$port" "$FAKE_SS_PORTS" > "$tmp" || true
+    grep -vx -e "$bolt" -e "$http" "$FAKE_SS_PORTS" > "$tmp" || true
     mv "$tmp" "$FAKE_SS_PORTS"
     ;;
 esac
@@ -98,6 +132,14 @@ def _run(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _conf_entries(text: str, key: str) -> list[str]:
+    return [
+        line.split("=", 1)[1]
+        for line in text.splitlines()
+        if line.startswith(key + "=")
+    ]
+
+
 def _make_archive(backups: Path, stamp: str, body: str = "fake-neo4j-dump\n") -> Path:
     dest = backups / stamp
     dest.mkdir(parents=True, exist_ok=True)
@@ -112,11 +154,23 @@ def _make_archive(backups: Path, stamp: str, body: str = "fake-neo4j-dump\n") ->
 def graphiti_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     root = tmp_path / "vps"
     live = root / "live"
-    for folder in ("bin", "conf", "data/databases/neo4j"):
+    for folder in ("bin", "conf", "data/databases/neo4j", "data/databases/system"):
         (live / folder).mkdir(parents=True, exist_ok=True)
-    (live / "conf" / "neo4j.conf").write_text("server.bolt.listen_address=:7688\n")
-    (live / "data" / "store_lock").write_text("live lock\n")
-    (live / "data" / "databases" / "neo4j" / "neostore").write_text("live store\n")
+    (live / "conf" / "neo4j.conf").write_text(LIVE_CONF, encoding="utf-8")
+    (live / "data" / "store_lock").write_text("live lock\n", encoding="utf-8")
+    (live / "data" / "databases" / "store_lock").write_text("live db lock\n", encoding="utf-8")
+    (live / "data" / "databases" / "neo4j" / "database_lock").write_text(
+        "live mem lock\n", encoding="utf-8"
+    )
+    (live / "data" / "databases" / "neo4j" / "neostore").write_text(
+        "live store\n", encoding="utf-8"
+    )
+    (live / "data" / "databases" / "system" / "system-marker.txt").write_text(
+        SYSTEM_MARKER, encoding="utf-8"
+    )
+    (live / "data" / "databases" / "system" / "database_lock").write_text(
+        "live system lock\n", encoding="utf-8"
+    )
 
     fake_bin = root / "fake-bin"
     fake_bin.mkdir()
@@ -141,6 +195,7 @@ def graphiti_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, A
         "FAKE_SS_PORTS": str(root / "ports.txt"),
         "FAKE_ADMIN_LOG": str(root / "admin.log"),
         "FAKE_NEO4J_LOG": str(root / "neo4j.log"),
+        "FAKE_EVENT_LOG": str(root / "events.log"),
         "NEO4J_PASSWORD": "",
     }
     monkeypatch.delenv("NEO4J_PASSWORD", raising=False)
@@ -194,8 +249,31 @@ def test_backup_writes_timestamped_dump_and_manifest_without_stopping_live(
     admin_log = Path(env["FAKE_ADMIN_LOG"]).read_text(encoding="utf-8")
     assert "database check neo4j" in admin_log
     assert f"--to-path={dest}" in admin_log
-    assert not Path(env["FAKE_NEO4J_LOG"]).exists()
     assert "7688" in Path(env["FAKE_SS_PORTS"]).read_text(encoding="utf-8")
+    work: Path = graphiti_env["work"]
+    live: Path = graphiti_env["live"]
+    work_conf = (work / "home" / "conf" / "neo4j.conf").read_text(encoding="utf-8")
+    assert _conf_entries(work_conf, "server.directories.data") == [str(work / "data")]
+    assert _conf_entries(work_conf, "server.directories.logs") == [str(work / "logs")]
+    assert _conf_entries(work_conf, "server.bolt.listen_address") == [":27688"]
+    assert _conf_entries(work_conf, "server.http.listen_address") == [":27475"]
+    assert (live / "conf" / "neo4j.conf").read_text(encoding="utf-8") == LIVE_CONF
+    for lock in (
+        work / "data" / "store_lock",
+        work / "data" / "databases" / "store_lock",
+        work / "data" / "databases" / "neo4j" / "database_lock",
+    ):
+        assert not lock.exists()
+    neo4j_log = Path(env["FAKE_NEO4J_LOG"]).read_text(encoding="utf-8").splitlines()
+    assert "port=27688" in neo4j_log
+    start_at = neo4j_log.index("start")
+    assert "stop" in neo4j_log[start_at + 1 :]
+    events = Path(env["FAKE_EVENT_LOG"]).read_text(encoding="utf-8").splitlines()
+    start_event = events.index("neo4j:start")
+    assert "neo4j:stop" in events[start_event + 1 :]
+    stop_event = events.index("neo4j:stop", start_event + 1)
+    assert stop_event < events.index("admin:database:check")
+    assert events.index("admin:database:check") < events.index("admin:database:dump")
 
 
 @pytest.mark.parametrize(
@@ -226,9 +304,7 @@ def test_rejects_work_and_drill_dirs_under_live_home_or_data(
     assert result.returncode != 0
     assert "拒绝写到线上目录" in result.stderr
     assert not (live / "DRILL").exists()
-    assert (live / "conf" / "neo4j.conf").read_text(encoding="utf-8") == (
-        "server.bolt.listen_address=:7688\n"
-    )
+    assert (live / "conf" / "neo4j.conf").read_text(encoding="utf-8") == LIVE_CONF
     if key == "GRAPHITI_BACKUP_WORK":
         assert not list(graphiti_env["backups"].glob("*/neo4j.dump"))
 
@@ -253,7 +329,8 @@ def test_prune_only_removes_oldest_new_archives_and_keeps_december_tarballs(
     assert result.returncode == 0, result.stderr
     remaining = sorted(path.name for path in backups.iterdir() if path.is_dir())
     assert remaining[0] == "20261222-000000"
-    assert len(remaining) == 2 and remaining[1].startswith("20261224-")
+    today = datetime.now().strftime("%Y%m%d")
+    assert len(remaining) == 2 and remaining[1].startswith(today)
     for name, body in old_packages.items():
         assert (backups / name).read_bytes() == body
 
@@ -270,9 +347,15 @@ def test_drill_loads_dump_on_separate_ports_and_stops_afterwards(
     assert result.returncode == 0, result.stderr
     admin_log = Path(env["FAKE_ADMIN_LOG"]).read_text(encoding="utf-8")
     assert f"database load neo4j --from-path={dump.parent}" in admin_log
-    assert "server.bolt.listen_address=:17688" in (
-        drill / "conf" / "neo4j.conf"
-    ).read_text(encoding="utf-8")
+    drill_conf = (drill / "conf" / "neo4j.conf").read_text(encoding="utf-8")
+    assert _conf_entries(drill_conf, "server.directories.data") == [str(drill / "data")]
+    assert _conf_entries(drill_conf, "server.directories.logs") == [str(drill / "logs")]
+    assert _conf_entries(drill_conf, "server.directories.run") == [str(drill / "run")]
+    assert _conf_entries(drill_conf, "server.bolt.listen_address") == [":17688"]
+    assert _conf_entries(drill_conf, "server.http.listen_address") == [":17475"]
+    assert (graphiti_env["live"] / "conf" / "neo4j.conf").read_text(
+        encoding="utf-8"
+    ) == LIVE_CONF
     neo4j_log = Path(env["FAKE_NEO4J_LOG"]).read_text(encoding="utf-8").splitlines()
     assert "start" in neo4j_log and "stop" in neo4j_log
     assert neo4j_log.index("start") < neo4j_log.index("stop")
@@ -281,7 +364,19 @@ def test_drill_loads_dump_on_separate_ports_and_stops_afterwards(
     assert "drill_bolt=17688" in drill_report
     assert "live_bolt_up=yes" in drill_report
     ports = Path(env["FAKE_SS_PORTS"]).read_text(encoding="utf-8").splitlines()
-    assert "7688" in ports and "17688" not in ports
+    assert "7688" in ports and "17688" not in ports and "17475" not in ports
+    assert (drill / "data" / "databases" / "neo4j" / "from-dump.txt").read_text(
+        encoding="utf-8"
+    ) == f"{dump.parent}\n"
+    assert not (drill / "data" / "databases" / "neo4j" / "neostore").exists()
+    system_dir = drill / "data" / "databases" / "system"
+    assert (system_dir / "system-marker.txt").read_text(encoding="utf-8") == SYSTEM_MARKER
+    for lock in (
+        system_dir / "database_lock",
+        drill / "data" / "databases" / "store_lock",
+        drill / "data" / "store_lock",
+    ):
+        assert not lock.exists()
 
 
 def test_latest_prints_newest_dump_size_and_manifest(

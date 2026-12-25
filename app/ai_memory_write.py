@@ -413,9 +413,10 @@ def memory_add(
     short facts from non-command episodes; that does not change this write path.
 
     project: git remote (`git@host:org/repo.git`, `https://host/org/repo`, or
-    `host/org/repo`), a stable slug such as `ai-memory`, or — for memories already
-    stored under a path — the absolute repository path. Omit it for global preferences.
-    New memories should use a remote or a slug. A path still writes the old path scope.
+    `host/org/repo`), SVN URL (`svn://host/repo`, `svn+ssh://host/repo`), a stable
+    slug such as `ai-memory`, or — for memories already stored under a path — the
+    absolute repository path. Omit it for global preferences.
+    New memories should use a remote/SVN URL or a slug. A path still writes the old path scope.
     category: preference|decision|gotcha|command|fact|workflow, or auto to infer from text.
     source: short free-form origin label (max 64 chars).
     kind: `episode` (default) stores the raw text; `fact` marks an already-distilled
@@ -1263,7 +1264,7 @@ def memory_migrate_project(source: str, target: str) -> dict[str, Any]:
     """Move every memory in one project scope onto another project id.
 
     Use this once when rebinding a repository from its old absolute-path scope
-    to a git remote or a stable slug. source and target use the same project
+    to a git remote, SVN URL, or a stable slug. source and target use the same project
     syntax as memory_add. Matching text already stored on the target is deleted
     from the source instead of copied. Vectors are not recomputed.
 

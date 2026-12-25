@@ -1,6 +1,6 @@
 # 定时任务结果 AI 自动化需求（2026-12-24 盘点）
 
-截至 2026-12-24。承接 [ai-requirements.md](ai-requirements.md) 已上线的诊断能力，讨论「定时任务产出的结果能否更大程度交给 AI 处理」。4 项需求均已于 2026-12-24 开发、部署到 NAS 并在正式环境开启（代码默认仍关闭，现网通过运行时开关打开），本文件保留目标、护栏与验收口径；待生成用例见 [2026-12-24-pending-ai-automation.md](../testing/2026-12-24-pending-ai-automation.md)，明确先不做的项在 [remaining.md](remaining.md)，已上线行为以代码和 [usage.md](../guides/usage.md) 为准。
+截至 2026-12-24。承接 [ai-requirements.md](ai-requirements.md) 已上线的诊断能力，讨论「定时任务产出的结果能否更大程度交给 AI 处理」。4 项需求均已于 2026-12-24 开发、部署到 NAS 并在正式环境开启（代码默认仍关闭，现网通过运行时开关打开），本文件保留目标、护栏与验收口径；测试用例已补齐，落点见 [tests.md](../testing/tests.md)，明确先不做的项在 [remaining.md](remaining.md)，已上线行为以代码和 [usage.md](../guides/usage.md) 为准。
 
 ## 已落地的基础（2026-12-24）
 
@@ -89,5 +89,5 @@
 ## 当前状态
 
 - 已开发并部署到 NAS（2026-12-24 22:28）：自动分类范围扩到 `suggest`、置信度门槛、建议自动应用总开关、滚动归档，以及第 1–4 项产品代码；代码默认关闭。
-- 2026-12-24 22:44 在 NAS 正式环境开启全部开关并通过配置接口热生效：`triage_llm_review`、`advisory_auto_apply`（原已开）、`auto_apply_cross_scope` / `dedupe` / `conflict` / `entity_review`、`ai_decision`。`ai_decision` 按间隔 86400 秒与错峰 +1 小时 50 分钟排入次日凌晨。待生成用例见 [2026-12-24-pending-ai-automation.md](../testing/2026-12-24-pending-ai-automation.md)。
+- 2026-12-24 22:44 在 NAS 正式环境开启全部开关并通过配置接口热生效：`triage_llm_review`、`advisory_auto_apply`（原已开）、`auto_apply_cross_scope` / `dedupe` / `conflict` / `entity_review`、`ai_decision`。`ai_decision` 按间隔 86400 秒与错峰 +1 小时 50 分钟排入次日凌晨。2026-12-25 补齐对应测试用例，落点见 [tests.md](../testing/tests.md)。
 - 多模态文档接入不在考虑范围；重排模型持续微调暂不排期（见 [ai-requirements.md](ai-requirements.md) 第 7 项）。

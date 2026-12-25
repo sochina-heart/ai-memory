@@ -28,6 +28,23 @@ def test_priority_offsets_are_unique_ordered_and_higher_priority_first() -> None
     assert schedule_plan.wait_seconds("unknown-job", 30) == 30.0
 
 
+def test_priority_places_skill_draft_right_after_ai_decision() -> None:
+    order = list(schedule_plan.PRIORITY)
+
+    assert order.index("skill_draft") == order.index("ai_decision") + 1
+    assert order.index("ai_decision") == order.index("cross_scope") + 1
+    assert order.index("ai_decision") > order.index("conflict_review")
+    assert order.index("skill_draft") < order.index("workflow_review")
+    assert schedule_plan.priority_index("skill_draft") > schedule_plan.priority_index(
+        "ai_decision"
+    )
+    assert (
+        schedule_plan.stagger_seconds("skill_draft")
+        - schedule_plan.stagger_seconds("ai_decision")
+        == 600.0
+    )
+
+
 def test_stagger_spacing_is_read_from_runtime_config_live(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

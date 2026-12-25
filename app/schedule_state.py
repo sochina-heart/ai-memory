@@ -54,6 +54,7 @@ JOBS: tuple[tuple[str, str, str], ...] = (
     ("gap_questions", "缺口主动提问", "测评"),
     ("conflict_review", "冲突与失效建议", "审核"),
     ("ai_decision", "AI 决策汇总", "审核"),
+    ("skill_draft", "技能草稿", "审核"),
 )
 
 _JOB_KEYS = frozenset(key for key, _label, _group in JOBS)

@@ -245,6 +245,8 @@ _RUNTIME_KEYS = frozenset(
         "AI_MEMORY_AI_DECISION_INTERVAL",
         "AI_MEMORY_AI_DECISION_LIMIT",
         "AI_MEMORY_AI_DECISION_CONFIDENCE",
+        "AI_MEMORY_SKILL_DRAFT",
+        "AI_MEMORY_SKILL_DRAFT_INTERVAL",
         "AI_MEMORY_RERANK_BUCKET_LEARN",
         "AI_MEMORY_TRUST_DEFAULT",
         "AI_MEMORY_TRUST_LOW",
@@ -373,6 +375,7 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
         ("AI_MEMORY_AUTO_APPLY_CONFLICT", "auto_apply_conflict"),
         ("AI_MEMORY_AUTO_APPLY_ENTITY_REVIEW", "auto_apply_entity_review"),
         ("AI_MEMORY_AI_DECISION", "ai_decision"),
+        ("AI_MEMORY_SKILL_DRAFT", "skill_draft"),
     ):
         if key not in env:
             continue
@@ -416,6 +419,7 @@ def _runtime_draft(env: Mapping[str, str | None]) -> dict | None:
         ("AI_MEMORY_TRIAGE_LLM_TIMEOUT_MS", "triage_llm_timeout_ms", 100, 120000),
         ("AI_MEMORY_AI_DECISION_INTERVAL", "ai_decision_interval", 3600, 31622400),
         ("AI_MEMORY_AI_DECISION_LIMIT", "ai_decision_limit", 1, 200),
+        ("AI_MEMORY_SKILL_DRAFT_INTERVAL", "skill_draft_interval", 3600, 31622400),
     ):
         raw = _text(env, key)
         if not raw:

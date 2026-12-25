@@ -37,6 +37,29 @@ def test_disabled_is_a_noop(monkeypatch: pytest.MonkeyPatch) -> None:
     assert calls == []
 
 
+def test_per_class_on_overrides_the_master_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rt, "ADVISORY_AUTO_APPLY", False)
+    calls: list = []
+    out = auto_apply.apply_pending(
+        read_suggestions=lambda: {"a": {"action": "merge"}},
+        read_decisions=lambda: {},
+        decide=_decide_recorder(calls),
+        on=True,
+    )
+    assert calls == [("a", "accepted")]
+    assert out == {"applied": 1, "failed": 0, "skipped": 0}
+
+    calls.clear()
+    out = auto_apply.apply_pending(
+        read_suggestions=lambda: {"a": {"action": "merge"}},
+        read_decisions=lambda: {},
+        decide=_decide_recorder(calls),
+        on=None,
+    )
+    assert calls == []
+    assert out == {"applied": 0, "failed": 0, "skipped": 0}
+
+
 def test_accepts_undecided_safe_and_skips_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rt, "ADVISORY_AUTO_APPLY", True)
     calls: list = []

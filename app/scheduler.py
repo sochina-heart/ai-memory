@@ -569,6 +569,18 @@ def _ai_decision(manual: bool) -> Outcome:
     return Outcome(text=str(result.get("text") or "AI 决策汇总已开始"), record=False)
 
 
+def _skill_draft(manual: bool) -> Outcome:
+    from app import skill_drafts
+
+    if not manual:
+        skill_drafts.maybe_due()
+        return Outcome(record=False)
+    result = skill_drafts.start()
+    if not result.get("ok"):
+        return Outcome(ok=False, text=str(result.get("error") or "技能草稿失败"), record=False)
+    return Outcome(text=str(result.get("text") or "技能草稿已开始"), record=False)
+
+
 def _backup(_manual: bool) -> Outcome:
     # The backup loop records its own sentence. The button only needs a short result.
     ok = bool(_bg()._scheduled_backup("manual"))
@@ -624,6 +636,7 @@ JOBS: dict[str, Job] = {
         Job("gap_cluster", _gap_cluster),
         Job("conflict_review", _conflict_review),
         Job("ai_decision", _ai_decision, enabled=_flag("AI_DECISION")),
+        Job("skill_draft", _skill_draft, enabled=_flag("SKILL_DRAFT")),
     )
 }
 
@@ -849,6 +862,12 @@ def run_due(
         ai_decision.maybe_due()
     except Exception:
         rt.logger.exception("ai decision pass failed")
+    try:
+        from app import skill_drafts
+
+        skill_drafts.maybe_due()
+    except Exception:
+        rt.logger.exception("skill draft pass failed")
     return (
         deadlines["backfill"],
         deadlines["evolve"],

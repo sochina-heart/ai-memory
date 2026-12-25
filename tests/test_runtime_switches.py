@@ -44,6 +44,23 @@ _RUNTIME_ENV_KEYS = (
     "AI_MEMORY_DEDUPE_AUTO_MERGE",
     "AI_MEMORY_DEDUPE_REVIEW",
     "AI_MEMORY_DEDUPE_REVIEW_INTERVAL",
+    "AI_MEMORY_ADVISORY_AUTO_APPLY",
+    "AI_MEMORY_TRIAGE_LLM_REVIEW",
+    "AI_MEMORY_TRIAGE_LLM_LIMIT",
+    "AI_MEMORY_TRIAGE_LLM_BATCH",
+    "AI_MEMORY_TRIAGE_LLM_TIMEOUT_MS",
+    "AI_MEMORY_AUTO_APPLY_CROSS_SCOPE",
+    "AI_MEMORY_AUTO_APPLY_CROSS_SCOPE_CONFIDENCE",
+    "AI_MEMORY_AUTO_APPLY_DEDUPE",
+    "AI_MEMORY_AUTO_APPLY_DEDUPE_COSINE",
+    "AI_MEMORY_AUTO_APPLY_CONFLICT",
+    "AI_MEMORY_AUTO_APPLY_CONFLICT_CONFIDENCE",
+    "AI_MEMORY_AUTO_APPLY_ENTITY_REVIEW",
+    "AI_MEMORY_AUTO_APPLY_ENTITY_REVIEW_CONFIDENCE",
+    "AI_MEMORY_AI_DECISION",
+    "AI_MEMORY_AI_DECISION_INTERVAL",
+    "AI_MEMORY_AI_DECISION_LIMIT",
+    "AI_MEMORY_AI_DECISION_CONFIDENCE",
     "AI_MEMORY_BACKFILL_INTERVAL",
     "AI_MEMORY_STAGGER_MINUTES",
     "AI_MEMORY_BACKUP_INTERVAL",
@@ -84,6 +101,12 @@ _RUNTIME_ENV_KEYS = (
     "AI_MEMORY_BRIEF_CACHE_MAX",
     "AI_MEMORY_BRIEF_HALF_LIFE_DAYS",
     "AI_MEMORY_ACCESS_HALF_LIFE_DAYS",
+    "AI_MEMORY_SKILL_DRAFT",
+    "AI_MEMORY_SKILL_DRAFT_INTERVAL",
+    "AI_MEMORY_SKILL_DRAFT_LLM",
+    "AI_MEMORY_SKILL_DRAFT_TIMEOUT_MS",
+    "AI_MEMORY_SKILL_DRAFT_MIN",
+    "AI_MEMORY_SKILL_DRAFT_DIR",
 )
 
 
@@ -160,6 +183,29 @@ def live(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         "BRIEF_CACHE_MAX": rt.BRIEF_CACHE_MAX,
         "BRIEF_HALF_LIFE_DAYS": rt.BRIEF_HALF_LIFE_DAYS,
         "ACCESS_HALF_LIFE": rt.ACCESS_HALF_LIFE,
+        "SKILL_DRAFT": rt.SKILL_DRAFT,
+        "SKILL_DRAFT_INTERVAL": rt.SKILL_DRAFT_INTERVAL,
+        "SKILL_DRAFT_LLM": rt.SKILL_DRAFT_LLM,
+        "SKILL_DRAFT_TIMEOUT_MS": rt.SKILL_DRAFT_TIMEOUT_MS,
+        "SKILL_DRAFT_MIN": rt.SKILL_DRAFT_MIN,
+        "SKILL_DRAFT_DIR": rt.SKILL_DRAFT_DIR,
+        "ADVISORY_AUTO_APPLY": rt.ADVISORY_AUTO_APPLY,
+        "TRIAGE_LLM_REVIEW": rt.TRIAGE_LLM_REVIEW,
+        "TRIAGE_LLM_LIMIT": rt.TRIAGE_LLM_LIMIT,
+        "TRIAGE_LLM_BATCH": rt.TRIAGE_LLM_BATCH,
+        "TRIAGE_LLM_TIMEOUT_MS": rt.TRIAGE_LLM_TIMEOUT_MS,
+        "AUTO_APPLY_CROSS_SCOPE": rt.AUTO_APPLY_CROSS_SCOPE,
+        "AUTO_APPLY_CROSS_SCOPE_CONFIDENCE": rt.AUTO_APPLY_CROSS_SCOPE_CONFIDENCE,
+        "AUTO_APPLY_DEDUPE": rt.AUTO_APPLY_DEDUPE,
+        "AUTO_APPLY_DEDUPE_COSINE": rt.AUTO_APPLY_DEDUPE_COSINE,
+        "AUTO_APPLY_CONFLICT": rt.AUTO_APPLY_CONFLICT,
+        "AUTO_APPLY_CONFLICT_CONFIDENCE": rt.AUTO_APPLY_CONFLICT_CONFIDENCE,
+        "AUTO_APPLY_ENTITY_REVIEW": rt.AUTO_APPLY_ENTITY_REVIEW,
+        "AUTO_APPLY_ENTITY_REVIEW_CONFIDENCE": rt.AUTO_APPLY_ENTITY_REVIEW_CONFIDENCE,
+        "AI_DECISION": rt.AI_DECISION,
+        "AI_DECISION_INTERVAL": rt.AI_DECISION_INTERVAL,
+        "AI_DECISION_LIMIT": rt.AI_DECISION_LIMIT,
+        "AI_DECISION_CONFIDENCE": rt.AI_DECISION_CONFIDENCE,
     }
     saved_hybrid_ttl = rt.HYBRID_CACHE._ttl
     saved_built_at = dict(rt.HYBRID_CACHE._built_at)
@@ -1032,3 +1078,187 @@ def test_saved_runtime_rerank_timeout_15000_survives_hot_reload(
 
     assert applied is True and error is None
     assert rt.RERANK_TIMEOUT_MS == 15000
+
+
+def test_skill_draft_switch_defaults_to_off(monkeypatch: pytest.MonkeyPatch, live: None) -> None:
+    monkeypatch.delenv("AI_MEMORY_SKILL_DRAFT", raising=False)
+    monkeypatch.delenv("AI_MEMORY_SKILL_DRAFT_INTERVAL", raising=False)
+    rt.reload_operator_switches()
+
+    assert rt.SKILL_DRAFT is False
+    assert rt.SKILL_DRAFT_INTERVAL == 86400
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("10", 3600), ("999999999", 31622400), (None, 86400)],
+)
+def test_skill_draft_interval_is_bounded(
+    monkeypatch: pytest.MonkeyPatch, live: None, raw: str | None, expected: int
+) -> None:
+    if raw is None:
+        monkeypatch.delenv("AI_MEMORY_SKILL_DRAFT_INTERVAL", raising=False)
+    else:
+        monkeypatch.setenv("AI_MEMORY_SKILL_DRAFT_INTERVAL", raw)
+    rt.reload_operator_switches()
+    assert rt.SKILL_DRAFT_INTERVAL == expected
+
+
+def test_schedule_page_saves_skill_draft_and_interval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, live: None
+) -> None:
+    from app import dashboard
+
+    store = _store(monkeypatch, tmp_path)
+    try:
+        store.save("runtime", "default", {}, {}, select=True)
+        status, payload = dashboard._schedules_config(
+            {"key": "skill_draft", "values": {"skill_draft": True, "skill_draft_interval": 7200}}
+        )
+    finally:
+        store.close()
+
+    assert status == 200
+    assert payload["restart_required"] is False
+    assert rt.SKILL_DRAFT is True
+    assert rt.SKILL_DRAFT_INTERVAL == 7200
+    assert os.environ["AI_MEMORY_SKILL_DRAFT"] == "true"
+    assert os.environ["AI_MEMORY_SKILL_DRAFT_INTERVAL"] == "7200"
+    job = next(item for item in payload["jobs"] if item["key"] == "skill_draft")
+    assert job["enabled"] is True
+    assert job["values"] == {"skill_draft_interval": 7200}
+
+
+@pytest.mark.parametrize("bad", [10, 31622401])
+def test_schedule_page_refuses_a_skill_draft_interval_out_of_range(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, live: None, bad: int
+) -> None:
+    from app import dashboard
+
+    store = _store(monkeypatch, tmp_path)
+    try:
+        store.save("runtime", "default", {"skill_draft_interval": 86400}, {}, select=True)
+        status, payload = dashboard._schedules_config(
+            {"key": "skill_draft", "values": {"skill_draft_interval": bad}}
+        )
+    finally:
+        store.close()
+
+    assert status == 400
+    assert payload["ok"] is False
+    assert "技能草稿间隔秒数" in payload["error"]
+    assert rt.SKILL_DRAFT_INTERVAL == 86400
+
+
+def test_skill_draft_fields_are_listed_on_the_runtime_kind() -> None:
+    spec = secret_store.KINDS["runtime"]
+    fields = {field.name: field for field in spec.public}
+
+    assert fields["skill_draft"].input == "bool"
+    assert fields["skill_draft"].env == "AI_MEMORY_SKILL_DRAFT"
+    assert fields["skill_draft_interval"].low == 3600
+    assert fields["skill_draft_interval"].high == 31622400
+    assert fields["skill_draft_interval"].env == "AI_MEMORY_SKILL_DRAFT_INTERVAL"
+    assert fields["skill_draft_min"].low == 1 and fields["skill_draft_min"].high == 100
+
+    views = {
+        item["name"]: item
+        for item in secret_store.field_views(
+            "runtime",
+            ["skill_draft", "skill_draft_interval"],
+        )
+    }
+    assert views["skill_draft"]["label"] == "技能草稿"
+    assert views["skill_draft_interval"]["group"] == "定时任务"
+
+
+def test_schedule_page_saves_triage_llm_fields_live(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, live: None
+) -> None:
+    from app import dashboard
+
+    store = _store(monkeypatch, tmp_path)
+    try:
+        store.save("runtime", "default", {}, {}, select=True)
+        status, payload = dashboard._schedules_config(
+            {
+                "key": "triage",
+                "values": {
+                    "triage_llm_review": True,
+                    "triage_llm_limit": 12,
+                    "triage_llm_batch": 4,
+                    "triage_llm_timeout_ms": 5000,
+                },
+            }
+        )
+    finally:
+        store.close()
+
+    assert status == 200
+    assert payload["restart_required"] is False
+    assert rt.TRIAGE_LLM_REVIEW is True
+    assert rt.TRIAGE_LLM_LIMIT == 12
+    assert rt.TRIAGE_LLM_BATCH == 4
+    assert rt.TRIAGE_LLM_TIMEOUT_MS == 5000
+    assert os.environ["AI_MEMORY_TRIAGE_LLM_REVIEW"] == "true"
+    assert os.environ["AI_MEMORY_TRIAGE_LLM_LIMIT"] == "12"
+    assert os.environ["AI_MEMORY_TRIAGE_LLM_BATCH"] == "4"
+    assert os.environ["AI_MEMORY_TRIAGE_LLM_TIMEOUT_MS"] == "5000"
+    job = next(item for item in payload["jobs"] if item["key"] == "triage")
+    assert job["values"]["triage_llm_review"] is True
+    assert job["values"]["triage_llm_limit"] == 12
+    assert job["values"]["triage_llm_batch"] == 4
+    assert job["values"]["triage_llm_timeout_ms"] == 5000
+
+
+def test_runtime_review_queue_group_saves_auto_apply_switches_and_thresholds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, live: None
+) -> None:
+    store = _store(monkeypatch, tmp_path)
+    values = {
+        "advisory_auto_apply": False,
+        "auto_apply_cross_scope": True,
+        "auto_apply_cross_scope_confidence": 0.7,
+        "auto_apply_dedupe": True,
+        "auto_apply_dedupe_cosine": 0.93,
+        "auto_apply_conflict": True,
+        "auto_apply_conflict_confidence": 0.85,
+        "auto_apply_entity_review": True,
+        "auto_apply_entity_review_confidence": 0.88,
+    }
+    try:
+        store.save("runtime", "default", values, {}, select=True)
+        applied, error = ai_memory_background.apply_live_config("runtime")
+    finally:
+        store.close()
+
+    assert applied is True and error is None
+    assert rt.ADVISORY_AUTO_APPLY is False
+    assert rt.AUTO_APPLY_CROSS_SCOPE is True
+    assert rt.AUTO_APPLY_CROSS_SCOPE_CONFIDENCE == pytest.approx(0.7)
+    assert rt.AUTO_APPLY_DEDUPE is True
+    assert rt.AUTO_APPLY_DEDUPE_COSINE == pytest.approx(0.93)
+    assert rt.AUTO_APPLY_CONFLICT is True
+    assert rt.AUTO_APPLY_CONFLICT_CONFIDENCE == pytest.approx(0.85)
+    assert rt.AUTO_APPLY_ENTITY_REVIEW is True
+    assert rt.AUTO_APPLY_ENTITY_REVIEW_CONFIDENCE == pytest.approx(0.88)
+    assert os.environ["AI_MEMORY_AUTO_APPLY_CROSS_SCOPE"] == "true"
+    assert os.environ["AI_MEMORY_AUTO_APPLY_DEDUPE_COSINE"] == "0.93"
+
+    views = {
+        item["name"]: item
+        for item in secret_store.field_views(
+            "runtime",
+            [
+                "auto_apply_cross_scope",
+                "auto_apply_cross_scope_confidence",
+                "auto_apply_dedupe",
+                "auto_apply_dedupe_cosine",
+                "auto_apply_conflict",
+                "auto_apply_conflict_confidence",
+                "auto_apply_entity_review",
+                "auto_apply_entity_review_confidence",
+            ],
+        )
+    }
+    assert all(view["group"] == "审核队列" for view in views.values())

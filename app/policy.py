@@ -96,11 +96,16 @@ _GIT_URL = re.compile(
 _GIT_SHORTHAND = re.compile(
     r"^(?P<host>[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})/(?P<path>[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+)$"
 )
+# SVN URL keeps its port in the key: legacy SVN-derived scopes already include it.
+_SVN_URL = re.compile(
+    r"^svn(?:\+ssh)?://(?:[^@/\s]+@)?(?P<host>[^/\s]+)/(?P<path>.+)$",
+    re.IGNORECASE,
+)
 _NAME = re.compile(r"^[\w][\w.-]{0,63}$", re.UNICODE)
 # Drive-letter path. Windows filesystems are case-insensitive, so two spellings of
 # one directory must hash to one scope; POSIX paths stay case-sensitive.
 _WINDOWS_PATH = re.compile(r"^[A-Za-z]:/")
-_REMOTE_PREFIX = re.compile(r"^(?:git@|ssh://|https?://|git://)", re.IGNORECASE)
+_REMOTE_PREFIX = re.compile(r"^(?:git@|ssh://|https?://|git://|svn(?:\+ssh)?://)", re.IGNORECASE)
 _COMMAND_RE = re.compile(
     r"(?m)^\s*(\$|>|git |npm |pnpm |docker |kubectl |python |uv |pip |systemctl |curl |ssh )"
 )
@@ -1343,8 +1348,9 @@ def resolve_project(project: str | None) -> tuple[ProjectRef | None, str | None]
     Returns `(None, None)` for global memory. Otherwise `(ref, None)` or `(None, error)`.
 
     Kinds:
-    - `remote`: git URL, `git@host:org/repo`, or `host/org/repo` (host contains a dot).
-      Canonical key is `host/org/repo`, lowercased, without `.git`.
+    - `remote`: git URL, SVN URL (`svn://`, `svn+ssh://`), `git@host:org/repo`, or
+      `host/org/repo` (host contains a dot). Canonical key is `host/org/repo`,
+      lowercased, without `.git`. SVN URLs keep their port.
     - `name`: a single slug with no slash. This is the stable id to use going forward.
     - `path`: anything with a slash or a drive letter. A drive-letter path is
       folded to lower case because Windows is case-insensitive; the original
@@ -1360,7 +1366,7 @@ def resolve_project(project: str | None) -> tuple[ProjectRef | None, str | None]
     slashed = raw.replace("\\", "/")
 
     remote = None
-    for pattern in (_GIT_SCP, _GIT_URL):
+    for pattern in (_GIT_SCP, _GIT_URL, _SVN_URL):
         match = pattern.match(slashed)
         if match:
             remote = _canonical_remote(match.group("host"), match.group("path"))

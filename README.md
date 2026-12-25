@@ -11,7 +11,7 @@
 ## 核心能力
 
 - **写入即入库**：`memory_add` 原样保存，不经 LLM 改写；后台再抽事实、补核心槽、写实体关系，路径和命令不交给模型。
-- **scope 与机器无关**：`project` 传 git remote 或稳定 slug，换机器、换系统都落同一份记忆；旧路径 scope 用 `memory_migrate_project` 迁走。
+- **scope 与机器无关**：`project` 传 git remote、SVN 地址或稳定 slug，换机器、换系统都落同一份记忆；旧路径 scope 用 `memory_migrate_project` 迁走。
 - **混合检索**：dense + 同进程扩展 `ai_memory_retrieval` 里的 BM25 + 可选 Graphiti 实体通道，加权 RRF + MMR 去近重；低分整页拒答（`no_relevant_match`），检索缺口记入 `GET /dashboard/search-gaps`。
 - **核心记忆三槽**：每个 scope 一块 `who` / `where` / `task`（合计默认 2000 字），`memory_brief` 每次带上；替换留旧版，可 `memory_core_restore` 回退。
 - **时间与版本**：`valid_from` / `invalid_at` / `as_of`、`expiration_date`、`supersedes`；`memory_get` 看过期和被取代条目，`memory_history` 展开版本链。
@@ -93,7 +93,7 @@ memory_brief（开场）
   → 仅当任务失败或结果意外时，收尾再 memory_reflect
 ```
 
-不要成功路径也 `reflect`，不要把同一句话同时 `add` 和 `reflect`。正文含凭证时必须同时传 `secret_ref`。项目记忆传 git remote 或 slug，全局偏好不传 `project`。
+不要成功路径也 `reflect`，不要把同一句话同时 `add` 和 `reflect`。正文含凭证时必须同时传 `secret_ref`。项目记忆传 git remote、SVN 地址或 slug，全局偏好不传 `project`。
 
 ## 管理界面
 

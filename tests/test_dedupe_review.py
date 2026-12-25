@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from app import dashboard, dedupe_candidates, dedupe_review, secret_store
 from app import ai_memory_runtime as rt
+from app import dashboard, dedupe_candidates, dedupe_review, secret_store
 from app.activity import ActivityLog
 from tests import marks
 from tests.fakes import FakeLLM, World
@@ -628,3 +628,106 @@ def test_schedules_payload_marks_dedupe_review_running_during_pre_review(
     )
     job = next(item for item in after["jobs"] if item["key"] == "dedupe_review")
     assert job["running"] is False
+
+
+def test_auto_apply_dedupe_merges_only_high_cosine_merge(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import dedupe_backfill, memory_audit
+
+    monkeypatch.setattr(rt, "ADVISORY_AUTO_APPLY", False)
+    monkeypatch.setattr(rt, "AUTO_APPLY_DEDUPE", True)
+    monkeypatch.setattr(rt, "AUTO_APPLY_DEDUPE_COSINE", 0.92)
+    world.add("a1", "左侧记忆甲", user_id=USER)
+    world.add("a2", "右侧记忆乙", user_id=USER)
+    assert dedupe_candidates.upsert(rt.BACKUP_HISTORY_DB, [_pair("a1", "a2", cosine=0.95)]) == 1
+    merges: list[tuple[int, str]] = []
+
+    def fake_merge(candidate_id: int, keep_id: str) -> dict[str, Any]:
+        merges.append((candidate_id, keep_id))
+        return {"ok": True}
+
+    monkeypatch.setattr(dedupe_backfill, "merge", fake_merge)
+    monkeypatch.setattr(memory_audit, "remember", lambda *args, **kwargs: None)
+    llm = FakeLLM()
+    llm.responses = [
+        json.dumps({"action": "merge", "keep": "left", "reason": "重复"}, ensure_ascii=False)
+    ]
+
+    result = dedupe_review.run(llm=llm)
+
+    item = result["suggestions"][0]
+    assert item["suggestion_id"] == "1"
+    assert item["left_id"] == "a1" and item["right_id"] == "a2"
+    assert item["cosine"] == 0.95
+    assert result["auto_apply"] == {"applied": 1, "failed": 0, "skipped": 0}
+    assert merges == [(1, "a1")]
+    decisions_path = dedupe_review.directory() / "pre-review-decisions.json"
+    assert decisions_path == dedupe_review._decisions_path()
+    decisions = json.loads(decisions_path.read_text(encoding="utf-8"))
+    assert decisions["1"]["decision"] == "accepted"
+    assert decisions["1"]["applied"] is True
+    snap = dedupe_review.snapshot()
+    assert snap["suggestions"]["1"]["decision"]["decision"] == "accepted"
+    refused = dedupe_review.decide("1", "revoked")
+    assert refused["ok"] is False
+    assert "合并页" in refused["error"]
+
+
+def test_auto_apply_dedupe_rejects_low_cosine_dismiss_and_protected(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import dedupe_backfill, memory_audit
+
+    monkeypatch.setattr(rt, "AUTO_APPLY_DEDUPE", True)
+    monkeypatch.setattr(rt, "AUTO_APPLY_DEDUPE_COSINE", 0.92)
+    world.add("a1", "左侧记忆甲", user_id=USER, protected=True)
+    world.add("a2", "右侧记忆乙", user_id=USER)
+    world.add("b1", "左侧记忆丙", user_id=USER)
+    world.add("b2", "右侧记忆丁", user_id=USER)
+    assert dedupe_candidates.upsert(
+        rt.BACKUP_HISTORY_DB,
+        [
+            _pair("a1", "a2", cosine=0.95),
+            _pair("b1", "b2", cosine=0.5),
+        ],
+    ) == 2
+    merges: list[tuple[int, str]] = []
+    monkeypatch.setattr(
+        dedupe_backfill,
+        "merge",
+        lambda candidate_id, keep_id: merges.append((candidate_id, keep_id)) or {"ok": True},
+    )
+    monkeypatch.setattr(memory_audit, "remember", lambda *args, **kwargs: None)
+    llm = FakeLLM()
+    llm.responses = [
+        json.dumps({"action": "merge", "keep": "left", "reason": "重复"}, ensure_ascii=False),
+        json.dumps({"action": "merge", "keep": "right", "reason": "重复"}, ensure_ascii=False),
+    ]
+
+    result = dedupe_review.run(llm=llm)
+
+    assert result["auto_apply"] == {"applied": 0, "failed": 0, "skipped": 2}
+    assert merges == []
+    assert dedupe_review._read_decisions() == {}
+
+    # A dismiss suggestion must never be auto-merged even at high cosine.
+    monkeypatch.setattr(
+        dedupe_candidates,
+        "pending",
+        lambda path: [
+            {"id": 3, "left_id": "b1", "right_id": "b2", "suggested_keep": "b1", "cosine": 0.99}
+        ],
+    )
+    monkeypatch.setattr(
+        dedupe_review,
+        "directory",
+        lambda: rt.BACKUP_HISTORY_DB.parent / "dedupe2",
+    )
+    llm.responses = [
+        json.dumps({"action": "dismiss", "reason": "互补"}, ensure_ascii=False),
+    ]
+    dismissed = dedupe_review.run(llm=llm)
+    assert dismissed["auto_apply"]["applied"] == 0
+    assert dismissed["auto_apply"]["skipped"] == 1
+    assert merges == []

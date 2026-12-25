@@ -1,5 +1,12 @@
 # 变更
 
+## 未发布 — 2026-12-25
+
+- 项目标识支持 SVN 地址（`svn://`、`svn+ssh://`）：服务端按 `host[:port]/path` 归一化并保留端口，与旧 SVN 派生路径 scope 同哈希；hook 在 git remote 取不到时读取 `.svn/wc.db` 的 `REPOSITORY.root` 作为项目地址，仍取不到才回落目录名 slug。用例见 `tests/test_policy.py`、`tests/test_cli.py`。
+- 补齐 2026-12-24 两份待生成清单的全部测试用例（Graphiti 备份 conf 键与演练库拷贝、审核 LLM 复核、四类分类自动应用、AI 决策汇总），删除已完成清单并同步 [tests.md](docs/testing/tests.md)；`tests/test_backup_graphiti_script.py`、`tests/test_review_triage_job.py` 等同步修复旧断言。
+- 新增定时任务「技能草稿」（`AI_MEMORY_SKILL_DRAFT` 默认关闭，间隔 `AI_MEMORY_SKILL_DRAFT_INTERVAL` 默认 86400 秒）：维护 tick 调用现有 `memory_skill_drafts`，只写 `data/skill-drafts/` 下未确认 Markdown；已确认文件不覆盖，不写回记忆库，也不发布成技能。开关和间隔在「系统设置 → 定时任务」与运行时开关「定时任务」分组，保存后热生效。审核页「生成草稿」和 MCP 仍可立即运行。
+- 12:54 前后端整包部署到 NAS 正式环境（技能草稿定时任务、SVN 项目标识与补齐测试随之上线）：后端备份 `app.bak-20261225-125438` / `data.bak-20261225-125438`，`ai-memory-mcp.service` active，/dashboard/summary 等接口返回 401（未带令牌）；前端产物 `index-uk3Tw4ie.js` + `index-DFw1kwMX.css`，备份 `index.html.bak-20261225-125542`，8443 入口 HTTP 200。
+
 ## 未发布 — 2026-12-24
 
 - 定时结果 AI 自动化四项能力开发并部署到 NAS（均默认关闭、可审计可回滚，详见 [ai-automation-requirements.md](docs/plans/ai-automation-requirements.md)）：

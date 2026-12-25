@@ -280,7 +280,13 @@ def test_dismiss_and_guard_errors_do_not_write_alias(monkeypatch: pytest.MonkeyP
     alias_sid = by_action["alias"]["suggestion_id"]
     review_sid = by_action["review"]["suggestion_id"]
 
-    assert entity_align.decide(review_sid, "accepted")["ok"] is False
+    review = by_action["review"]
+    accepted_review = entity_align.decide(review_sid, "accepted")
+    assert accepted_review["ok"] is True
+    assert accepted_review["applied"] is True
+    assert entity_admin.aliases().get(review["alias_name"]) == review["canonical_name"]
+    assert entity_align.decide(review_sid, "revoked")["ok"] is True
+    assert entity_admin.aliases() == {}
     assert entity_align.decide("missing-id", "accepted")["ok"] is False
     assert entity_align.decide(alias_sid, "maybe")["ok"] is False
     assert entity_align.decide(alias_sid, "revoked")["ok"] is False
@@ -476,3 +482,94 @@ def test_entity_admin_panel_contract_for_alignment_suggestions() -> None:
     assert "setPending({ suggestion: item, decision: 'dismissed' })" in panel
     assert "setPending({ suggestion: item, decision: 'revoked' })" in panel
     assert "最近对齐操作" in panel and "entity_audit" not in panel
+
+
+def test_review_suggestion_reports_names_and_similarity_score(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import difflib
+
+    graph = _Graph([["u1", "Qdrant", ""], ["u2", "Qdrant向量库", ""]])
+    _install(monkeypatch, graph)
+    llm = FakeLLM()
+    llm.responses = [_answer("review")]
+
+    result = entity_align.run(llm=llm)
+
+    item = result["suggestions"][0]
+    assert item["action"] == "review"
+    assert item["canonical_name"] == "Qdrant向量库"
+    assert item["alias_name"] == "Qdrant"
+    expected = round(
+        difflib.SequenceMatcher(None, "qdrant", "qdrant向量库").ratio(),
+        4,
+    )
+    assert item["score"] == expected
+    accepted = entity_align.decide(item["suggestion_id"], "accepted")
+    assert accepted["ok"] is True and accepted["applied"] is True
+    assert entity_admin.aliases()["Qdrant"] == "Qdrant向量库"
+
+
+def test_auto_apply_entity_review_requires_enabled_threshold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rt, "ADVISORY_AUTO_APPLY", False)
+    monkeypatch.setattr(rt, "AUTO_APPLY_ENTITY_REVIEW", True)
+    monkeypatch.setattr(rt, "AUTO_APPLY_ENTITY_REVIEW_CONFIDENCE", 0.5)
+    graph = _Graph([["u1", "Qdrant", ""], ["u2", "Qdrant向量库", ""]])
+    _install(monkeypatch, graph)
+    llm = FakeLLM()
+    llm.responses = [_answer("review")]
+
+    result = entity_align.run(llm=llm)
+
+    assert result["auto_apply"] == {"applied": 1, "failed": 0, "skipped": 0}
+    item = result["suggestions"][0]
+    assert item["action"] == "review"
+    assert entity_admin.aliases()["Qdrant"] == "Qdrant向量库"
+    decision = entity_align._read_decisions()[item["suggestion_id"]]
+    assert decision["decision"] == "accepted" and decision["applied"] is True
+
+    # With the per-class threshold above the similarity score the pair stays pending.
+    entity_align._write_decisions({})
+    monkeypatch.setattr(rt, "AUTO_APPLY_ENTITY_REVIEW_CONFIDENCE", 0.99)
+    graph2 = _Graph([["u3", "Redis", ""], ["u4", "Redis Cluster", ""]])
+    _install(monkeypatch, graph2)
+    llm2 = FakeLLM()
+    llm2.responses = [_answer("review")]
+
+    low = entity_align.run(llm=llm2)
+
+    assert low["auto_apply"]["applied"] == 0
+    assert low["auto_apply"]["skipped"] >= 1
+    assert low["suggestions"][0]["action"] == "review"
+    assert entity_admin.aliases() == {"Qdrant": "Qdrant向量库"}
+
+
+def test_auto_apply_entity_review_requires_alias_and_canonical_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rt, "ADVISORY_AUTO_APPLY", False)
+    monkeypatch.setattr(rt, "AUTO_APPLY_ENTITY_REVIEW", True)
+    monkeypatch.setattr(rt, "AUTO_APPLY_ENTITY_REVIEW_CONFIDENCE", 0.5)
+    _install(monkeypatch, _Graph([]))
+    entity_align._write_suggestions(
+        {
+            "legacy": {
+                "suggestion_id": "legacy",
+                "action": "review",
+                "alias_name": "",
+                "canonical_name": "",
+                "score": 0.99,
+                "reason": "缺少名字",
+            }
+        }
+    )
+
+    result = entity_align.run(llm=FakeLLM())
+
+    assert result["suggestions"] == []
+    assert result["auto_apply"]["applied"] == 0
+    assert result["auto_apply"]["skipped"] == 1
+    assert entity_align._read_decisions() == {}
+    assert entity_admin.aliases() == {}

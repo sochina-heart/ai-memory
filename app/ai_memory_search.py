@@ -1543,7 +1543,7 @@ def _memory_search_core(
     Searches global memory and, when project is provided, the matching project memory.
     A group slug, or a group bound to the project, is read after the project and
     before global. Omit project and pass group to read that group.
-    project accepts a git remote, a stable slug, or a repository path (path also reads
+    project accepts a git remote, an SVN URL, a stable slug, or a repository path (path also reads
     the old case-folded scope). Set include_global=false to skip global memories;
     project is required in that case.
     category limits results to one of preference, decision, gotcha, command, fact, workflow.
@@ -2180,7 +2180,7 @@ def memory_brief(
 ) -> dict[str, Any]:
     """Return recent high-value memories for the start of a task.
 
-    Pass a git remote or stable slug in project to include that repository.
+    Pass a git remote, SVN URL, or stable slug in project to include that repository.
     group reads that shared scope as well, after the project and before global.
     An absolute path still reads the old path scope. include_global=false returns
     only the project scope and then project is required.

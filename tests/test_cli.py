@@ -314,6 +314,29 @@ def test_hook_cwd_prefers_payload_fields_then_env(monkeypatch):
     assert cli._hook_cwd({}) == "C:/pwd"
 
 
+def test_project_from_svn_reads_repository_root(tmp_path, monkeypatch):
+    import sqlite3
+
+    wc = tmp_path / ".svn"
+    wc.mkdir()
+    db = wc / "wc.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE REPOSITORY (id INTEGER PRIMARY KEY, root TEXT)")
+    conn.execute(
+        "INSERT INTO REPOSITORY (id, root) VALUES (1, 'svn://172.31.19.20:8088/lcjsj/diag-pub/')"
+    )
+    conn.commit()
+    conn.close()
+    nested = tmp_path / "trunk" / "src"
+    nested.mkdir(parents=True)
+
+    assert cli._project_from_svn(str(nested)) == "svn://172.31.19.20:8088/lcjsj/diag-pub"
+    monkeypatch.setattr(cli, "_project_from_git", lambda cwd: None)
+    assert cli._project_slug(str(nested)) == "svn://172.31.19.20:8088/lcjsj/diag-pub"
+    monkeypatch.setattr(cli, "_project_from_svn", lambda cwd: None)
+    assert cli._project_slug(str(nested)) == "src"
+
+
 def test_project_slug_folds_version_dirs_and_workbuddy_paths():
     assert cli._project_slug("C:/soft/WorkBuddy/versions/5.12.3") == "workbuddy"
     assert cli._project_slug("C:/Users/x/WorkBuddy/spaces/2026_12_08_08-23-49") == "workbuddy"

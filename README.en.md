@@ -10,7 +10,7 @@ multi-tenant SaaS.
 - **Write text as-is, then enrich in the background**: `memory_add` saves raw text verbatim,
   without LLM rewriting; facts, core slots and entity relations are extracted afterwards. Paths
   and commands are never handed to the model.
-- **Machine-independent scopes**: pass a git remote or a stable slug as `project`, so the same
+- **Machine-independent scopes**: pass a git remote, an SVN URL, or a stable slug as `project`, so the same
   memory is used across machines and operating systems. Old path-based scopes can be migrated with
   `memory_migrate_project`.
 - **Hybrid retrieval**: dense + BM25 in the in-process extension `ai_memory_retrieval` + an optional Graphiti entity channel, with
@@ -149,7 +149,7 @@ memory_brief (session start)
 ```
 
 Do not `reflect` on successful paths, and do not `add` and `reflect` the same sentence. When the
-text contains credentials, always pass `secret_ref` too. Pass a git remote or slug for project
+text contains credentials, always pass `secret_ref` too. Pass a git remote, SVN URL, or slug for project
 memories; leave `project` unset for global preferences.
 
 ## Web dashboard

@@ -50,7 +50,7 @@ export function SkillDraftsPanel() {
       <section className="maint maint-compact">
         <Card title="从稳定流程生成草稿">
           <p className="muted-hint">
-            扫描流程类记忆。失败次数为 0、成功次数达到门槛（默认 3）的才会写出草稿。像密钥的正文会跳过。
+            扫描流程类记忆。失败次数为 0、成功次数达到门槛（默认 3）的才会写出草稿。像密钥的正文会跳过。也可在「定时任务 → 技能草稿」按间隔自动生成，默认关闭。
           </p>
           <Button variant="primary" className="draft-generate" disabled={busy} onClick={() => void generate()}>
             {busy ? '生成中' : '生成草稿'}

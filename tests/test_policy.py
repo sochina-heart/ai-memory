@@ -357,6 +357,26 @@ def test_resolve_project_canonicalizes_remotes_and_names() -> None:
     assert bad_error is not None
 
 
+def test_resolve_project_canonicalizes_svn_urls() -> None:
+    ref, error = resolve_project("svn://172.31.19.20:8088/lcjsj/Diag-Pub/")
+    assert error is None and ref is not None
+    assert ref.kind == "remote"
+    assert ref.key == "172.31.19.20:8088/lcjsj/diag-pub"
+    assert ref.label == ref.key
+    assert ref.legacy_key is None
+
+    ssh, ssh_error = resolve_project("svn+ssh://user@SVN.Example.com/team/Repo")
+    assert ssh_error is None and ssh is not None
+    assert ssh.kind == "remote"
+    assert ssh.key == "svn.example.com/team/repo"
+
+    # Old SVN-derived path scopes hashed the same host:port/path string, so reads
+    # keep working without a migration.
+    legacy, legacy_error = resolve_project("172.31.19.20:8088/lcjsj/diag-pub")
+    assert legacy_error is None and legacy is not None
+    assert project_user_id(legacy.key) == project_user_id(ref.key)
+
+
 def test_resolve_project_keeps_path_hashes_and_case_legacy() -> None:
     ref, error = resolve_project("D:\\Repo\\app\\..\\app\\\\")
     assert error is None

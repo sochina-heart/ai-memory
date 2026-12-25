@@ -48,7 +48,7 @@ _BASE_INSTRUCTIONS = (
     "memory_reflect only after a failed or surprising task, once at wrap-up—"
     "never mid-task, never on a successful path just to 'remember something'. "
     "Do not both add and reflect the same sentence. "
-    "Pass project as a git remote or a stable slug, not a machine-local path. "
+    "Pass project as a git remote, SVN URL, or a stable slug, not a machine-local path. "
     "When a new decision replaces an old one, pass supersedes=<old id>. "
     "Pass valid_from when the fact became true earlier or later than the write. "
     "A numbered procedure (1. 2. 3.) is stored whole as category workflow; "

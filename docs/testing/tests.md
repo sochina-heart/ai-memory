@@ -21,12 +21,13 @@
 - 知识全景：`tests/test_memory_digest.py`；跨项目迁移建议：`tests/test_cross_scope.py`。
 - 标签与类别建议、实体对齐建议、PII 脱敏与隐私建议：`tests/test_tag_suggest.py`、`tests/test_entity_align.py`、`tests/test_pii.py`。
 - 召回消融与评测回归：`tests/test_eval_ablate.py`、`tests/test_eval_regression.py`、`tests/test_eval_recall_job.py`、`tests/test_eval_answer.py`、`tests/test_rewrite_eval.py`、`tests/test_brief_eval.py`、`tests/test_rerank_remote.py`。
-- 定时任务与运行时开关：`tests/test_schedule_plan.py`（优先级错峰与 `AI_MEMORY_STAGGER_MINUTES` 动态读取/热保存）、`tests/test_schedules_api.py`、`tests/test_runtime_switches.py`、`tests/test_scheduler.py`、`tests/test_baseline_schedule.py`。
+- 定时任务与运行时开关：`tests/test_schedule_plan.py`（优先级错峰与 `AI_MEMORY_STAGGER_MINUTES` 动态读取/热保存）、`tests/test_schedules_api.py`、`tests/test_runtime_switches.py`、`tests/test_scheduler.py`、`tests/test_baseline_schedule.py`、`tests/test_skill_draft_schedule.py`。
 - 缺口聚类、冲突建议、近重预审、注入评测、安全扫描：`tests/test_gap_clusters.py`、`tests/test_conflict_review.py`、`tests/test_dedupe_review.py`、`tests/test_dedupe_review_schedule.py`、`tests/test_injection_eval.py`、`tests/test_semgrep_rules.py`、`tests/test_security_scan_fixes.py`。
 - 本地小模型与 ONNX：`tests/test_small_llm.py`、`tests/test_onnx_observability.py`、`tests/test_query_rewrite.py`、`tests/test_brief_compress.py`、`tests/test_skill_drafts_llm.py`。
 - 健康检查与服务诊断：`tests/test_cli.py`、`tests/test_memory_health.py`、`tests/test_health_check.py`、`tests/test_env_map.py`。
-- Graphiti 图库备份脚本：`tests/test_backup_graphiti_script.py`（临时目录 + 假命令，不连真 Neo4j）。覆盖已有 conf 键、避免同名键写两次的用例还没生成，见 [2026-12-24-pending-graphiti-backup-conf.md](2026-12-24-pending-graphiti-backup-conf.md)。
-- 审核队列 LLM 复核、分类自动应用和 AI 决策汇总：用例还没生成，见 [2026-12-24-pending-ai-automation.md](2026-12-24-pending-ai-automation.md)。
+- Graphiti 图库备份脚本：`tests/test_backup_graphiti_script.py`（临时目录 + 假命令，不连真 Neo4j；覆盖已有 conf 键、不重复写键、副本实例端口、锁文件清理和演练系统库拷贝）。
+- 审核队列 LLM 复核、分类自动应用和 AI 决策汇总：`tests/test_review_triage_job.py`、`tests/test_auto_apply.py`、`tests/test_cross_scope.py`、`tests/test_dedupe_review.py`、`tests/test_conflict_review.py`、`tests/test_entity_align.py`、`tests/test_schedules_api.py`、`tests/test_runtime_switches.py`、`tests/test_schedule_plan.py`、`tests/test_ai_decision.py`。
+- 技能草稿定时任务：`tests/test_skill_draft_schedule.py`。
 
 ## 测试数据的标记
 

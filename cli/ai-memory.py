@@ -46,6 +46,7 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import ssl
 import stat
 import subprocess
@@ -685,12 +686,38 @@ def _project_from_git(cwd: str) -> str | None:
     return None
 
 
+def _project_from_svn(cwd: str) -> str | None:
+    """SVN 工作副本的仓库根地址：从 .svn/wc.db 读，不依赖 svn 命令。"""
+    if not cwd:
+        return None
+    base = os.path.abspath(cwd)
+    while True:
+        db = os.path.join(base, ".svn", "wc.db")
+        if os.path.isfile(db):
+            try:
+                uri = Path(db).resolve().as_uri() + "?mode=ro"
+                with sqlite3.connect(uri, uri=True, timeout=1) as conn:
+                    row = conn.execute("SELECT root FROM REPOSITORY ORDER BY id LIMIT 1").fetchone()
+            except (OSError, sqlite3.Error):
+                return None
+            if not row or not row[0]:
+                return None
+            return str(row[0]).strip().rstrip("/")
+        parent = os.path.dirname(base)
+        if parent == base:
+            return None
+        base = parent
+
+
 def _project_slug(cwd: str) -> str | None:
-    """hook 用的 project key：git remote > WorkBuddy 折叠 > 目录名。"""
+    """hook 用的 project key：git remote > SVN 地址 > WorkBuddy 折叠 > 目录名。"""
     if not cwd:
         # git -C "" 会退回进程 cwd，拿到的是无关仓库，必须先挡住
         return None
     project = _project_from_git(cwd)
+    if project:
+        return project
+    project = _project_from_svn(cwd)
     if project:
         return project
     norm = cwd.replace("\\", "/")
@@ -2122,7 +2149,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     b = sub.add_parser("brief", help="会话快照：核心槽 + 近期高价值记忆")
-    b.add_argument("--project", help="git remote 或稳定 slug；留空=全局")
+    b.add_argument("--project", help="git/SVN 地址或稳定 slug；留空=全局")
     b.add_argument("--limit", type=int, default=6)
     b.add_argument("--offset", type=int, default=0)
     b.add_argument("--json", action="store_true")

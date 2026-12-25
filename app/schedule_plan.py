@@ -49,6 +49,7 @@ PRIORITY: tuple[str, ...] = (
     "conflict_review",
     "cross_scope",
     "ai_decision",
+    "skill_draft",
     "workflow_review",
     "purge",
 )

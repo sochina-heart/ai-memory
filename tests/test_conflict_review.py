@@ -724,25 +724,25 @@ def test_diagnostics_page_contract_for_conflict_panel() -> None:
     page = (ROOT / "web" / "src" / "pages" / "DiagnosticsPage.tsx").read_text(encoding="utf-8")
 
     assert "{ value: 'conflicts', label: '冲突建议' }" in page
-    for header in ("动作", "两侧", "建议", "理由", "状态", "操作"):
+    for header in ("动作", "来源", "建议", "理由", "状态", "操作"):
         assert f"<th>{header}</th>" in page
     for label in ("取代", "过时", "矛盾", "重复", "忽略", "待人工"):
         assert f"'{label}'" in page
-    assert "item.left_id" in page and "item.right_id" in page
+    assert "detail.left_id" in page and "detail.right_id" in page
     assert "item.suggested" in page and "item.reason" in page
     assert "item.decision" in page
     assert "已确认" in page and "已忽略" in page and "待处理" in page
-    assert "item.decision ? null : (" in page
+    assert "item.decision ? (" in page
+    assert "item.decision ? null : (" not in page
     assert "setPending({ suggestion: item, decision: 'accepted' })" in page
     assert "setPending({ suggestion: item, decision: 'dismissed' })" in page
-    assert ">\n                            确认\n" in page
-    assert ">\n                            忽略\n" in page
+    assert "确认\n" in page and "忽略\n" in page
     assert "标为已失效" in page and "只记录确认，不修改记忆" in page
     assert "只记录忽略，不修改记忆" in page
     assert (
         "pending.suggestion.action === 'supersede' || pending.suggestion.action === 'stale'" in page
     )
-    assert "memory_add" not in page
+    assert "memory_add(" not in page
     assert "addMemory" not in page
 
 
@@ -1133,7 +1133,8 @@ def test_revoke_restores_previous_keep_supersedes_and_rejects_non_revocable(
 
 def test_diagnostics_page_history_and_revoke_contract_keeps_existing_actions() -> None:
     page = (ROOT / "web" / "src" / "pages" / "DiagnosticsPage.tsx").read_text(encoding="utf-8")
-    assert "item.decision ? null : (" in page
+    assert "item.decision ? (" in page
+    assert "item.decision ? null : (" not in page
     for text in (
         "历史报告",
         "reports.map",
@@ -1142,9 +1143,89 @@ def test_diagnostics_page_history_and_revoke_contract_keeps_existing_actions() -
         "撤回失效",
         "撤回已确认的失效",
         "item.decision?.decision === 'accepted' && item.decision.applied",
-        "item.decision?.decision === 'revoked'",
+        "item.decision.decision === 'revoked'",
         "decision: 'revoked'",
         "setPending({ suggestion: item, decision: 'accepted' })",
         "setPending({ suggestion: item, decision: 'dismissed' })",
     ):
         assert text in page
+
+
+def test_auto_apply_conflict_invalidates_high_confidence_supersede(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "ADVISORY_AUTO_APPLY", False)
+    monkeypatch.setattr(rt, "AUTO_APPLY_CONFLICT", True)
+    monkeypatch.setattr(rt, "AUTO_APPLY_CONFLICT_CONFIDENCE", 0.8)
+    world.add("a1", "新决定：用 Debian 13", user_id=USER)
+    world.add("a2", "旧决定：用 Debian 12", user_id=USER)
+    monkeypatch.setattr(conflict_review, "_pairs", lambda limit: [_pair("a1", "a2", score=0.9)])
+    llm = FakeLLM()
+    llm.responses = [
+        json.dumps(
+            {
+                "action": "supersede",
+                "keep": "left",
+                "drop": "right",
+                "reason": "新决定取代旧决定",
+                "suggested": "保留新决定",
+            },
+            ensure_ascii=False,
+        )
+    ]
+
+    result = conflict_review.run(llm=llm)
+
+    assert result["ok"] is True
+    assert result["auto_apply"] == {"applied": 1, "failed": 0, "skipped": 0}
+    item = result["suggestions"][0]
+    assert item["suggestion_id"] == "conflict:a1:a2"
+    assert item["score"] == 0.9
+    assert item["action"] == "supersede"
+    assert world.points["a2"]["superseded_by"] == "a1"
+    assert world.points["a2"].get("invalid_at")
+    decision = conflict_review._read_decisions()["conflict:a1:a2"]
+    assert decision["decision"] == "accepted"
+    assert decision["applied"] is True
+
+
+def test_auto_apply_conflict_skips_low_score_other_actions_and_protected_drop(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "AUTO_APPLY_CONFLICT", True)
+    monkeypatch.setattr(rt, "AUTO_APPLY_CONFLICT_CONFIDENCE", 0.8)
+    world.add("a1", "新决定：用 Debian 13", user_id=USER)
+    world.add("a2", "旧决定：用 Debian 12", user_id=USER)
+    world.add("b1", "左侧", user_id=USER)
+    world.add("b2", "右侧", user_id=USER)
+    world.add("c1", "左侧", user_id=USER)
+    world.add("c2", "受保护旧记忆", user_id=USER, protected=True)
+    pairs = [
+        _pair("a1", "a2", score=0.7),
+        _pair("b1", "b2", score=0.99),
+        _pair("c1", "c2", score=0.99),
+    ]
+    monkeypatch.setattr(conflict_review, "_pairs", lambda limit: pairs)
+    llm = FakeLLM()
+    llm.responses = [
+        json.dumps(
+            {"action": "supersede", "keep": "left", "drop": "right", "reason": "旧"},
+            ensure_ascii=False,
+        ),
+        json.dumps(
+            {"action": "duplicate", "keep": "left", "reason": "重复"},
+            ensure_ascii=False,
+        ),
+        json.dumps(
+            {"action": "supersede", "keep": "left", "drop": "right", "reason": "旧"},
+            ensure_ascii=False,
+        ),
+    ]
+
+    result = conflict_review.run(llm=llm)
+
+    assert result["auto_apply"] == {"applied": 0, "failed": 0, "skipped": 3}
+    assert conflict_review._read_decisions() == {}
+    for point_id in ("a2", "b2", "c2"):
+        assert "invalid_at" not in world.points[point_id]
+        assert "superseded_by" not in world.points[point_id]

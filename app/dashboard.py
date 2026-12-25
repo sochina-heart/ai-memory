@@ -1237,6 +1237,13 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
             "ai_decision_confidence",
         ),
     },
+    {
+        "key": "skill_draft",
+        "label": "技能草稿",
+        "group": "审核",
+        "switch": "skill_draft",
+        "fields": ("skill_draft_interval",),
+    },
 )
 _SCHEDULE_BY_KEY = {job["key"]: job for job in _SCHEDULE_JOBS}
 
@@ -1391,6 +1398,8 @@ def _schedule_values(key: str) -> dict[str, Any]:
             "ai_decision_limit": rt.AI_DECISION_LIMIT,
             "ai_decision_confidence": rt.AI_DECISION_CONFIDENCE,
         }
+    if key == "skill_draft":
+        return {"skill_draft_interval": rt.SKILL_DRAFT_INTERVAL}
     return {}
 
 
@@ -1455,6 +1464,8 @@ def _schedule_enabled(key: str) -> bool:
         return bool(rt.CONFLICT_REVIEW)
     if key == "ai_decision":
         return bool(rt.AI_DECISION)
+    if key == "skill_draft":
+        return bool(rt.SKILL_DRAFT)
     return False
 
 
@@ -1566,6 +1577,9 @@ def _schedule_cadence(key: str) -> str:
             f"每 {_duration(rt.AI_DECISION_INTERVAL)} · 每轮最多 {rt.AI_DECISION_LIMIT} 条"
             f" · 置信度 ≥ {rt.AI_DECISION_CONFIDENCE:g} · 高影响项只进待复核清单"
         )
+    if key == "skill_draft":
+        enhance = " · LLM 增强" if rt.SKILL_DRAFT_LLM else ""
+        return f"每 {_duration(rt.SKILL_DRAFT_INTERVAL)} · 写出未确认草稿{enhance}"
     return ""
 
 
@@ -1599,6 +1613,7 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
             "gap_cluster",
             "conflict_review",
             "ai_decision",
+            "skill_draft",
         }
         and not last_at
     ):
@@ -1633,6 +1648,7 @@ def _schedule_next(key: str, last_at: str | None, now: datetime) -> str:
         "gap_cluster": rt.GAP_CLUSTER_INTERVAL,
         "conflict_review": rt.CONFLICT_REVIEW_INTERVAL,
         "ai_decision": rt.AI_DECISION_INTERVAL,
+        "skill_draft": rt.SKILL_DRAFT_INTERVAL,
     }.get(key, 0)
     if interval <= 0:
         return ""
@@ -1696,6 +1712,7 @@ def _schedules_payload() -> dict[str, Any]:
         injection_eval,
         pii_suggest,
         schedule_state,
+        skill_drafts,
         tag_suggest,
         tuning_suggest,
     )
@@ -1746,7 +1763,8 @@ def _schedules_payload() -> dict[str, Any]:
                 or (key == "injection_eval" and injection_eval.running())
                 or (key == "gap_cluster" and gap_clusters.running())
                 or (key == "conflict_review" and conflict_review.running())
-                or (key == "ai_decision" and ai_decision.running()),
+                or (key == "ai_decision" and ai_decision.running())
+                or (key == "skill_draft" and skill_drafts.running()),
             }
         )
     _dedupe_next_times(jobs)

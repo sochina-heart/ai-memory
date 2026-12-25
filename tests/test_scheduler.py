@@ -474,3 +474,79 @@ def test_dedupe_scan_run_now_records_a_missing_qdrant_immediately(
         }
     ]
     assert dedupe_backfill._THREAD is None
+
+
+# --- 技能草稿：时钟只问到期，按钮只负责开始，记录由草稿线程自己写 ------------
+
+
+def test_skill_draft_clock_asks_the_module_whether_it_is_due(
+    records: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import skill_drafts
+
+    due: list[bool] = []
+    monkeypatch.setattr(skill_drafts, "maybe_due", lambda: due.append(True))
+    monkeypatch.setattr(
+        skill_drafts,
+        "start",
+        lambda: pytest.fail("定时一轮不该走按钮入口"),
+    )
+
+    outcome = scheduler.invoke("skill_draft", manual=False)
+
+    assert due == [True]
+    assert outcome.ok is True
+    assert outcome.record is False
+    assert records == []
+
+
+def test_skill_draft_button_starts_the_pass_and_records_nothing(
+    records: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import skill_drafts
+
+    monkeypatch.setattr(
+        skill_drafts,
+        "start",
+        lambda: {"ok": True, "text": "技能草稿已开始"},
+    )
+
+    assert scheduler.run_now("skill_draft") == {"ok": True, "text": "技能草稿已开始"}
+    assert records == []
+
+
+def test_skill_draft_button_surfaces_a_refused_start(
+    records: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import skill_drafts
+
+    monkeypatch.setattr(skill_drafts, "start", lambda: {"ok": False, "error": "技能草稿进行中"})
+
+    assert scheduler.run_now("skill_draft") == {"ok": False, "text": "技能草稿进行中"}
+    # 拒绝启动不留运行记录：这一轮根本没跑。
+    assert records == []
+
+
+def test_skill_draft_button_falls_back_to_a_generic_failure_text(
+    records: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import skill_drafts
+
+    monkeypatch.setattr(skill_drafts, "start", lambda: {"ok": False})
+
+    assert scheduler.run_now("skill_draft") == {"ok": False, "text": "技能草稿失败"}
+    assert records == []
+
+
+def test_skill_draft_job_follows_the_runtime_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    job = scheduler.JOBS["skill_draft"]
+
+    monkeypatch.setattr(scheduler.rt, "SKILL_DRAFT", True)
+    assert job.enabled() is True
+
+    monkeypatch.setattr(scheduler.rt, "SKILL_DRAFT", False)
+    assert job.enabled() is False

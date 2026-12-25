@@ -50,6 +50,8 @@ def test_all_eight_jobs_are_listed(db: Path) -> None:
         "injection_eval",
         "gap_cluster",
         "conflict_review",
+        "ai_decision",
+        "skill_draft",
     ]
 
 
@@ -62,8 +64,16 @@ def test_each_job_carries_its_own_knobs(db: Path) -> None:
         "triage_buckets",
         "triage_limit",
         "triage_suggest_confidence",
+        "triage_llm_review",
+        "triage_llm_limit",
+        "triage_llm_batch",
+        "triage_llm_timeout_ms",
     ]
     assert triage["values"]["triage_interval"] == 7200
+    assert triage["values"]["triage_llm_review"] is rt.TRIAGE_LLM_REVIEW
+    assert triage["values"]["triage_llm_limit"] == rt.TRIAGE_LLM_LIMIT
+    assert triage["values"]["triage_llm_batch"] == rt.TRIAGE_LLM_BATCH
+    assert triage["values"]["triage_llm_timeout_ms"] == rt.TRIAGE_LLM_TIMEOUT_MS
     assert triage["enabled"] is True
     assert "2 小时" in triage["cadence"]
     for bucket in rt.TRIAGE_BUCKETS:
@@ -127,6 +137,27 @@ def test_run_reports_the_result(db: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert status == 200
     assert payload["ran"] == {"key": "cold", "ok": True, "text": "跑了 cold"}
     assert payload["ok"] is True
+
+
+def test_ai_decision_job_lists_interval_limit_and_confidence(db: Path) -> None:
+    status, payload = dashboard._schedules_read()
+    assert status == 200
+    job = next(item for item in payload["jobs"] if item["key"] == "ai_decision")
+    assert job["label"] == "AI 决策汇总"
+    assert job["group"] == "审核"
+    assert job["switch"] == "ai_decision"
+    assert [field["name"] for field in job["fields"]] == [
+        "ai_decision_interval",
+        "ai_decision_limit",
+        "ai_decision_confidence",
+    ]
+    assert job["values"] == {
+        "ai_decision_interval": rt.AI_DECISION_INTERVAL,
+        "ai_decision_limit": rt.AI_DECISION_LIMIT,
+        "ai_decision_confidence": rt.AI_DECISION_CONFIDENCE,
+    }
+    assert "高影响项只进待复核清单" in job["cadence"]
+    assert job["enabled"] is bool(rt.AI_DECISION)
 
 
 def test_dedupe_scan_job_lists_switch_knobs_and_cadence(db: Path) -> None:

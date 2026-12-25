@@ -624,3 +624,82 @@ def test_frontend_contract_for_cross_scope() -> None:
     assert "reviewToolLabel" in source_component
     assert "cross_scope" in (ROOT / "web" / "src" / "types.ts").read_text(encoding="utf-8")
     assert advisory_task.now_text()
+
+
+def test_auto_apply_cross_scope_accepts_high_score_and_writes_staging(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "ADVISORY_AUTO_APPLY", False)
+    monkeypatch.setattr(rt, "AUTO_APPLY_CROSS_SCOPE", True)
+    monkeypatch.setattr(rt, "AUTO_APPLY_CROSS_SCOPE_CONFIDENCE", 0.6)
+    monkeypatch.setattr(rt, "CROSS_SCOPE_LIMIT", 1)
+    _mem(world, "s1", project="p1", tags=["redis", "queue"])
+    _mem(world, "a1", project="p2", tags=["redis", "queue"])
+    calls = _install_decide_fakes(monkeypatch, world)
+
+    result = cross_scope.run(llm=_suggest_llm())
+
+    assert result["ok"] is True
+    assert result["meta"]["suggested"] == 1
+    assert result["auto_apply"] == {"applied": 1, "failed": 0, "skipped": 0}
+    assert calls == ["add"]
+    assert world.points["cand1"]["staging"] is True
+    row = review_queue.get(rt.BACKUP_HISTORY_DB, "cand1")
+    assert row is not None and row["tool"] == "cross_scope"
+    suggestion_id = result["suggestions"][0]["suggestion_id"]
+    assert cross_scope._read_decisions()[suggestion_id]["decision"] == "accepted"
+
+
+def test_cross_scope_ignores_master_switch_when_class_switch_is_off(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "ADVISORY_AUTO_APPLY", True)
+    monkeypatch.setattr(rt, "AUTO_APPLY_CROSS_SCOPE", False)
+    monkeypatch.setattr(rt, "CROSS_SCOPE_LIMIT", 1)
+    _mem(world, "s1", project="p1", tags=["redis", "queue"])
+    _mem(world, "a1", project="p2", tags=["redis", "queue"])
+    calls = _install_decide_fakes(monkeypatch, world)
+
+    result = cross_scope.run(llm=_suggest_llm())
+
+    assert result["meta"]["suggested"] == 1
+    assert "auto_apply" not in result
+    assert calls == []
+    assert "cand1" not in world.points
+
+
+def test_auto_apply_cross_scope_leaves_low_score_and_failed_decision_pending(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "AUTO_APPLY_CROSS_SCOPE", True)
+    monkeypatch.setattr(rt, "AUTO_APPLY_CROSS_SCOPE_CONFIDENCE", 0.8)
+    monkeypatch.setattr(rt, "CROSS_SCOPE_LIMIT", 1)
+    _mem(world, "s1", project="p1", tags=["redis"])
+    _mem(world, "a1", project="p2", tags=["redis", "queue"])
+    calls = _install_decide_fakes(monkeypatch, world)
+
+    low = cross_scope.run(llm=_suggest_llm())
+
+    assert low["suggestions"][0]["score"] == 0.5
+    assert low["auto_apply"]["applied"] == 0
+    assert low["auto_apply"]["skipped"] == 1
+    assert calls == []
+    assert "cand1" not in world.points
+    sid = low["suggestions"][0]["suggestion_id"]
+    assert sid not in cross_scope._read_decisions()
+
+    monkeypatch.setattr(rt, "AUTO_APPLY_CROSS_SCOPE_CONFIDENCE", 0.4)
+    monkeypatch.setattr(
+        cross_scope,
+        "decide",
+        lambda sid, verdict: {"ok": False, "error": "staging failed"},
+    )
+    state = cross_scope._TASK.read_state()
+    state["seen"].pop(sid, None)
+    cross_scope._TASK.write_state(state)
+    failed = cross_scope.run(llm=_suggest_llm())
+
+    assert failed["auto_apply"] == {"applied": 0, "failed": 1, "skipped": 0}
+    assert failed["suggestions"][0]["suggestion_id"] == sid
+    assert sid not in cross_scope._read_decisions()
+    assert cross_scope.snapshot()["suggestions"][0].get("decision") is None

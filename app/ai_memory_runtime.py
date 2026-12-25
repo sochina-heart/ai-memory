@@ -237,6 +237,10 @@ AI_DECISION = _env_bool("AI_MEMORY_AI_DECISION", False)
 AI_DECISION_INTERVAL = 86400
 AI_DECISION_LIMIT = 30
 AI_DECISION_CONFIDENCE = 0.8
+# Scheduled skill-draft generation. Off by default; it only writes local
+# unconfirmed Markdown and never publishes a skill or writes back to memory.
+SKILL_DRAFT = _env_bool("AI_MEMORY_SKILL_DRAFT", False)
+SKILL_DRAFT_INTERVAL = 86400
 # Scheduled entity alias suggestions. Off by default; it only writes advisory
 # suggestions and never edits or merges a graph entity on its own.
 ENTITY_ALIGN = _env_bool("AI_MEMORY_ENTITY_ALIGN", False)
@@ -426,6 +430,7 @@ def reload_operator_switches() -> None:
     global QUERY_REWRITE, QUERY_REWRITE_MODE, QUERY_REWRITE_COUNT, QUERY_REWRITE_TIMEOUT_MS
     global BRIEF_COMPRESS, BRIEF_COMPRESS_TIMEOUT_MS, BRIEF_COMPRESS_CACHE_TTL
     global BRIEF_COMPRESS_MAX_TOKENS
+    global SKILL_DRAFT, SKILL_DRAFT_INTERVAL
     global SKILL_DRAFT_LLM, SKILL_DRAFT_TIMEOUT_MS, SKILL_DRAFT_MIN, SKILL_DRAFT_DIR
     global REWRITE_EVAL, REWRITE_EVAL_INTERVAL, REWRITE_EVAL_LIMIT, REWRITE_EVAL_MODES
     global INJECTION_EVAL, INJECTION_EVAL_INTERVAL
@@ -580,6 +585,8 @@ def reload_operator_switches() -> None:
     BRIEF_COMPRESS_MAX_TOKENS = _bounded_switch(
         "AI_MEMORY_BRIEF_COMPRESS_MAX_TOKENS", 4096, 256, 8192
     )
+    SKILL_DRAFT = _env_bool("AI_MEMORY_SKILL_DRAFT", False)
+    SKILL_DRAFT_INTERVAL = _bounded_switch("AI_MEMORY_SKILL_DRAFT_INTERVAL", 86400, 3600, 31622400)
     SKILL_DRAFT_LLM = _env_bool("AI_MEMORY_SKILL_DRAFT_LLM", False)
     SKILL_DRAFT_TIMEOUT_MS = _bounded_switch("AI_MEMORY_SKILL_DRAFT_TIMEOUT_MS", 5000, 100, 60000)
     SKILL_DRAFT_MIN = _bounded_switch("AI_MEMORY_SKILL_DRAFT_MIN", 3, 1, 100)
@@ -1124,6 +1131,8 @@ BRIEF_COMPRESS_TIMEOUT_MS = _bounded_switch(
 )
 BRIEF_COMPRESS_CACHE_TTL = max(0.0, _env_float("AI_MEMORY_BRIEF_COMPRESS_CACHE_TTL", 3600.0))
 BRIEF_COMPRESS_MAX_TOKENS = _bounded_switch("AI_MEMORY_BRIEF_COMPRESS_MAX_TOKENS", 4096, 256, 8192)
+SKILL_DRAFT = _env_bool("AI_MEMORY_SKILL_DRAFT", False)
+SKILL_DRAFT_INTERVAL = _bounded_switch("AI_MEMORY_SKILL_DRAFT_INTERVAL", 86400, 3600, 31622400)
 SKILL_DRAFT_LLM = _env_bool("AI_MEMORY_SKILL_DRAFT_LLM", False)
 SKILL_DRAFT_TIMEOUT_MS = _bounded_switch("AI_MEMORY_SKILL_DRAFT_TIMEOUT_MS", 5000, 100, 60000)
 SKILL_DRAFT_MIN = _bounded_switch("AI_MEMORY_SKILL_DRAFT_MIN", 3, 1, 100)

@@ -120,7 +120,7 @@ ai-memory install-hooks --config ~/.cursor/hooks.json --events SessionStart
 
 `ai-memory hook` 读 stdin payload，按事件分流：
 
-- **SessionStart**：git remote 解析 `project`（无 remote 回退 slug，纯版本号目录名折叠成
+- **SessionStart**：git remote > SVN 仓库根地址解析 `project`（都取不到回退目录 slug，纯版本号目录名折叠成
   `workbuddy`）→ `memory_core_get` 取 global + 项目的 who/where/task → 只注入这三槽（约 600–700
   字符）。按 `session_id` 24h 去重（state 在 `~/.ai-memory-hook/state`）。
 - **UserPromptSubmit**：取 `prompt` 前 500 字做 `memory_search(mode=hybrid, limit=5)`，只注入

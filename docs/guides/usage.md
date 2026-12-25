@@ -38,8 +38,8 @@ memory_brief（开场）
 | `memory_update` | 改正文、类别、到期日或标签。类别可以单独改。`tags` 整体替换，传空列表清空。改了仍会蒸馏的经历正文时，清掉整理标记并重新入队。正文里已经带着 `[REDACTED:…]` 时，传 `secret_ref` 可以把指针补上，用来修旧条目 |
 | `memory_delete` | 删一条记忆 |
 | `memory_delete_scope` | 删除一个项目下的全部记忆，包括核心槽。空项目会解析成 global，这个工具拒绝删除 global。不清理嵌入缓存和备份归档 |
-| `memory_migrate_project` | 一次性把旧的路径 scope 迁到 git remote 或稳定名字上 |
-| `memory_skill_drafts` | 把失败次数为 0、成功次数达到 `AI_MEMORY_SKILL_DRAFT_MIN`（默认 3，可在「运行时开关 → 技能草稿」改）的 workflow 写成 `data/skill-drafts/` 下的 Markdown。文件带 `confirmed: false` 和来源记忆 id。已有 `confirmed: true` 的文件不覆盖。不写回记忆库，也不发布成技能。打开 `AI_MEMORY_SKILL_DRAFT_LLM`（默认关）后由对话模型补充目标、前置条件、步骤、验证和常见坑，失败或超时回退原文草稿，模型输出中的 `confirmed` / `source_id` 头部会被剔除 |
+| `memory_migrate_project` | 一次性把旧的路径 scope 迁到 git remote、SVN 地址或稳定名字上 |
+| `memory_skill_drafts` | 把失败次数为 0、成功次数达到 `AI_MEMORY_SKILL_DRAFT_MIN`（默认 3，可在「运行时开关 → 技能草稿」改）的 workflow 写成 `data/skill-drafts/` 下的 Markdown。文件带 `confirmed: false` 和来源记忆 id。已有 `confirmed: true` 的文件不覆盖。不写回记忆库，也不发布成技能。打开 `AI_MEMORY_SKILL_DRAFT_LLM`（默认关）后由对话模型补充目标、前置条件、步骤、验证和常见坑，失败或超时回退原文草稿，模型输出中的 `confirmed` / `source_id` 头部会被剔除。定时任务「技能草稿」默认关（`AI_MEMORY_SKILL_DRAFT`），间隔 `AI_MEMORY_SKILL_DRAFT_INTERVAL`（默认 86400 秒）；打开后维护 tick 调用同一条生成路径，审核页「生成草稿」和 MCP 仍可立即运行 |
 | `memory_summarize` | 总结某一天新增或更新的记忆，并写成 `category=summary`。默认昨天 |
 | `memory_core_get` | 读当前 scope 的核心记忆。不传 `project` 读全局那一块 |
 | `memory_core_set` | 写入或清空一块核心记忆。`slot` 为 `who`（默认）、`where` 或 `task`。空字符串只清空这一块。旧正文留下，可回退。默认类别 `preference` |
@@ -74,10 +74,11 @@ memory_brief（开场）
 | 写法 | 例子 | 实际 key |
 |---|---|---|
 | git remote | `git@github.com:Org/Repo.git`、`https://github.com/Org/Repo`、`ssh://git@github.com/Org/Repo.git`、`github.com/Org/Repo` | `github.com/org/repo`（主机和小写路径，去掉 `.git`） |
+| SVN 地址 | `svn://172.31.19.20:8088/lcjsj/diag-pub`、`svn+ssh://user@host/repo` | `172.31.19.20:8088/lcjsj/diag-pub`（主机和小写路径，保留端口） |
 | 稳定名字 | `AI-Memory` | `ai-memory` |
 | 路径 | `D:\Repo\app`、`/srv/repo` | 归一化后的路径；盘符路径折叠成小写，POSIX 路径保留大小写 |
 
-不传 `project` 进 `global`。带点的 `host/org/repo` 会当成 remote；中间没有点的 `org/repo` 仍是路径。含空格的字符串会报错。
+不传 `project` 进 `global`。带点的 `host/org/repo` 会当成 remote；中间没有点的 `org/repo` 仍是路径。含空格的字符串会报错。hook 推导项目时依次尝试 git remote、SVN 工作副本的 `.svn/wc.db` 仓库根地址（`svn://` / `svn+ssh://`），取不到才回退目录名 slug。
 
 同一 remote 的四种写法哈希相同，所以 Windows、WSL、另一台机器可以共享项目记忆。盘符路径（`C:/work/repo`）整体折叠成小写，因为 Windows 卷不区分大小写：`C:/Work/Repo` 和 `c:/work/repo` 是同一个目录，不折叠会让一个项目裂成两个作用域（生产库曾出现同一项目分居两处）。POSIX 路径保留大小写，`/srv/Repo` 和 `/srv/repo` 仍是两个项目。两种情况下原始写法都留作 legacy key，大小写不同的旧 scope 仍会在读路径里被一起查到。
 
@@ -225,7 +226,7 @@ brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有�
 - **参数调优**：后台任务读取冻结题面 `data/eval-questions.json`，以当前运行时参数为基线，围绕 `rrf_k` / `rrf_w_dense` / `rrf_w_bm25` / `rrf_w_entity` / `mmr_lambda` / `abstain_cosine_min` 做单因子扫描（候选值按与当前值距离交错排列，最多 `AI_MEMORY_TUNING_SUGGEST_LIMIT` 组，默认 8），逐组走 `scripts/eval-recall.py` 的 hybrid 打分路径计算 recall@5、top1、p50/p99 和弃答指标；推荐项必须通过回归门禁（recall@5 降幅不超过 `AI_MEMORY_EVAL_GUARD_SCORE_DROP`，p99 不超时延阈值，弃答失败增幅不超阈值）且 top1 严格优于基线（top1 持平则要求 recall@5 更高）。报告落 `data/tuning-suggest/tuning-suggest-*.json` 与 `latest.json`（含 meta / baseline / candidates / recommendation / reason / regressions / failures）；基线相对上次报告的基线超门禁阈值时记入 `regressions` 并按回归告警；无题面或题面为空时直接失败提示「还没有题面，先造题」。不自动改任何参数：页面上对推荐项点「应用」才调用 `POST /dashboard/tuning-suggest`（`action=apply`，带 `name`）把所选参数写入检索调参 profile（kind `retrieval`）并经既有热生效路径重载运行时开关；应用记录（含应用前参数）写 `data/tuning-suggest/decisions.json`，`action=revert` 可回滚到应用前的值。接口 `GET /dashboard/tuning-suggest`（`?report=<归档文件名>` 看历史报告）、`POST /dashboard/tuning-suggest`（`action=run` / `save` / `apply` / `revert`）。
 - **注入标记**：「智能诊断 → 注入标记」读 `GET /dashboard/injections`，可按 `memory_id`、`stage`、`risk` 筛选；「送审」走 `POST /dashboard/injections/review`，把该条加入审核队列（来源 `injection`）。页面上能看到写入 / 检索两个开关、阈值和每条记忆的最新风险分数。
 - **本地小模型 provider（默认关闭）**：在「系统设置 → 应用配置 → 本地小模型」新建档案，`provider` 可选 `openai`（任意本地 OpenAI 兼容端点，例如较大的模型走 llama.cpp / Ollama / vLLM）或 `onnx`（进程内 ONNX 因果模型 + KV cache 解码，适合一二百 MB 的 int8 模型；示例：onnx-community 的 SmolLM2-135M-Instruct-ONNX 的 `model_int8.onnx` 约 129MB，不需要单独的 llama.cpp/Ollama 服务；该小模型效果有限，中文任务建议先实测或换更大模型）。「运行时开关 → 本地小模型」控制总开关、分流比例 `AI_MEMORY_SMALL_LLM_RATIO`、适用任务 `AI_MEMORY_SMALL_LLM_TASKS`（默认 `summary,distill,evolve,topic_card,absorb,relink,reflect`，也可加 `query_rewrite` / `brief_compress` / `skill_draft`）、超时、失败回退（默认开）和最大输出 token。路由按任务与输入摘要的确定性哈希落在比例内才走小模型；失败、超时、空输出或未配置档案时按配置回退主模型，开关关闭时完全不经过该路径。`memory_health` 增加 `small_llm` 状态与 `llm` 统一调用观测（按 task 统计请求/结果、耗时、可用时的 token 和回退）；`/metrics` 增加 `ai_memory_small_llm_requests_total{task,outcome}`、`ai_memory_small_llm_fallbacks_total{task}`、`ai_memory_llm_requests_total{task,outcome}`、`ai_memory_llm_duration_seconds_sum/count{task}`、`ai_memory_llm_tokens_total{task,kind}` 与 `ai_memory_llm_fallbacks_total{task,reason}`。不替换现网嵌入，也不把检索微调直接替换现网模型。
-- **改写评测 / 简报压缩**：「智能诊断」的「改写评测」读 `GET/POST /dashboard/rewrite-eval`，展示 baseline 与 `rewrite` / `hyde` / `multi` 的 recall@5、top1、延迟、回退和库外弃答题误返回，可立即运行，也可在「定时任务 → 查询改写评测」配置开关、间隔、题数和策略（默认关闭，题数默认 200）；报告落 `data/rewrite/`。「简报压缩」读 `GET /dashboard/brief-compress-eval` 展示压缩比、关键标识保留率、核心槽是否变化、回退和逐条明细（脚本 `scripts/eval-brief-compress.py`，报告落 `data/brief-compress/`）。模型开关和参数在「系统设置 → 应用配置 → 运行时开关」的「本地模型」「查询改写」「简报压缩」「技能草稿」分组修改，保存后热生效并触发已开启 ONNX 模型的预热。
+- **改写评测 / 简报压缩**：「智能诊断」的「改写评测」读 `GET/POST /dashboard/rewrite-eval`，展示 baseline 与 `rewrite` / `hyde` / `multi` 的 recall@5、top1、延迟、回退和库外弃答题误返回，可立即运行，也可在「定时任务 → 查询改写评测」配置开关、间隔、题数和策略（默认关闭，题数默认 200）；报告落 `data/rewrite/`。「简报压缩」读 `GET /dashboard/brief-compress-eval` 展示压缩比、关键标识保留率、核心槽是否变化、回退和逐条明细（脚本 `scripts/eval-brief-compress.py`，报告落 `data/brief-compress/`）。模型开关和参数在「系统设置 → 应用配置 → 运行时开关」的「本地模型」「查询改写」「简报压缩」「技能草稿」分组修改，保存后热生效并触发已开启 ONNX 模型的预热。定时生成草稿的开关和间隔在「定时任务 → 技能草稿」，默认关闭。
 
 `GET /metrics` 用 Prometheus 文本给出检索耗时、拒答次数、队列深度、备份失败、图库熔断、评测回归、后台 LLM 调用与 token 观测。设了访问令牌就要带 Bearer。告警 webhook 在「系统设置 → 应用配置」里改，抓取方式见 [operations.md](../operations/operations.md)。
 
