@@ -7,6 +7,7 @@ import { PageSizeSelect, Pager } from '../components/Pager.tsx'
 import { ProjectField } from '../components/ProjectField.tsx'
 import { ScopeSelect } from '../components/ScopeSelect.tsx'
 import { Button } from '../components/ui/Button.tsx'
+import { ClearableInput } from '../components/ui/ClearableInput.tsx'
 import { Select } from '../components/ui/Select.tsx'
 import {
   CATEGORIES,
@@ -384,11 +385,12 @@ export function SearchPage() {
         {view !== 'brief' ? (
           <label className="grow">
             查询
-            <input
-              type="text"
+            <ClearableInput
               value={queryDraft}
-              onChange={(event) => setQueryDraft(event.target.value)}
+              onChange={setQueryDraft}
+              onClear={() => setQueryDraft('')}
               onBlur={() => flushQuery()}
+              clearLabel="清除查询"
             />
           </label>
         ) : null}

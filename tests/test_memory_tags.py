@@ -141,6 +141,24 @@ def test_list_filters_tags_before_paging(world: World) -> None:
     assert first["results"][0]["id"] != second["results"][0]["id"]
 
 
+def test_list_filters_keyword_before_paging(world: World) -> None:
+    _seed(world)
+
+    page = ai_memory_search.memory_list(project=PROJECT, keyword="ALPHA", limit=10)
+    both = ai_memory_search.memory_list(
+        project=PROJECT, keyword=" runbook ", tags=["ops"], limit=10
+    )
+    missing = ai_memory_search.memory_list(project=PROJECT, keyword="missing-text", limit=10)
+
+    assert page["total"] == 1
+    assert [item["id"] for item in page["results"]] == ["p1"]
+    assert page["keyword"] == "ALPHA"
+    assert both["total"] == 2
+    assert both["keyword"] == "runbook"
+    assert {item["id"] for item in both["results"]} == {"p1", "p2"}
+    assert missing["total"] == 0 and missing["results"] == []
+
+
 # --- 修改 ------------------------------------------------------------------
 
 
@@ -183,6 +201,22 @@ def test_dashboard_memories_forwards_tags(monkeypatch: pytest.MonkeyPatch) -> No
     assert status == 200
     assert payload["ok"] is True
     assert captured["tags"] == ["ops", "deploy"]
+
+
+def test_dashboard_memories_forwards_keyword(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict = {}
+
+    def fake_list(**kwargs: object) -> dict:
+        captured.update(kwargs)
+        return {"ok": True, "results": [], "total": 0}
+
+    monkeypatch.setattr(dashboard, "memory_list", fake_list)
+
+    status, payload = dashboard._memories({"keyword": "  runbook  "})
+
+    assert status == 200
+    assert payload["ok"] is True
+    assert captured["keyword"] == "runbook"
 
 
 def _capture_cli(monkeypatch: pytest.MonkeyPatch, payload: dict) -> list[tuple[str, dict]]:

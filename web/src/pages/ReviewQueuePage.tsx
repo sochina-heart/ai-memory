@@ -13,6 +13,7 @@ import { Banner, FlashBanner } from '../components/Banner.tsx'
 import { Pager } from '../components/Pager.tsx'
 import { ReviewArchivePanel } from '../components/ReviewArchivePanel.tsx'
 import { Button } from '../components/ui/Button.tsx'
+import { ClearableInput } from '../components/ui/ClearableInput.tsx'
 import { Select } from '../components/ui/Select.tsx'
 import { Modal } from '../components/ui/Modal.tsx'
 import { Tabs } from '../components/ui/Tabs.tsx'
@@ -344,20 +345,24 @@ export function ReviewQueuePage() {
           </label>
           <label className="grow">
             项目
-            <input
+            <ClearableInput
               value={draft.project}
               maxLength={256}
               placeholder="完整项目名"
-              onChange={(event) => updateDraft({ project: event.target.value })}
+              onChange={(value) => updateDraft({ project: value })}
+              onClear={() => updateDraft({ project: '' })}
+              clearLabel="清除项目筛选"
             />
           </label>
           <label>
             用户
-            <input
+            <ClearableInput
               value={draft.userId}
               maxLength={256}
               placeholder="完整用户 id"
-              onChange={(event) => updateDraft({ userId: event.target.value })}
+              onChange={(value) => updateDraft({ userId: value })}
+              onClear={() => updateDraft({ userId: '' })}
+              clearLabel="清除用户筛选"
             />
           </label>
           <div className="review-filter-actions">

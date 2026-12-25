@@ -2692,10 +2692,12 @@ def memory_list(
     group: str | None = None,
     all_projects: bool = False,
     tags: list[str] | None = None,
+    keyword: str | None = None,
 ) -> dict[str, Any]:
-    """List stored memories, optionally filtered by project, category, and tags.
+    """List stored memories, optionally filtered by project, category, tags, and text.
 
-    category and tags are applied before paging; every listed tag must be present.
+    category, tags, and keyword are applied before paging; every listed tag must be
+    present, and keyword matches a case-insensitive substring of memory text.
 
     include_global=false lists only the project scope. all_projects=true lists
     every project and group scope in one result set (and global unless
@@ -2775,6 +2777,14 @@ def memory_list(
             collected = [item for item in collected if item.get("category") == wanted]
         if wanted_tags:
             collected = _filter_tags(collected, wanted_tags)
+        keyword_text = (keyword or "").strip()
+        if keyword_text:
+            needle = keyword_text.casefold()
+            collected = [
+                item
+                for item in collected
+                if needle in str(item.get("memory") or "").casefold()
+            ]
         ordered = sorted(
             rt._dedupe(collected),
             key=lambda item: str(item.get("updated_at") or item.get("created_at") or ""),
@@ -2794,6 +2804,8 @@ def memory_list(
             payload["category"] = wanted
         if wanted_tags:
             payload["tags"] = wanted_tags
+        if keyword_text:
+            payload["keyword"] = keyword_text
         return rt._finish(payload, started, "memory_list")
     except Exception:
         return rt._internal_error(started, "memory_list")

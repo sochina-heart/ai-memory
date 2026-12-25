@@ -28,6 +28,9 @@
 - Graphiti 图库备份脚本：`tests/test_backup_graphiti_script.py`（临时目录 + 假命令，不连真 Neo4j；覆盖已有 conf 键、不重复写键、副本实例端口、锁文件清理和演练系统库拷贝）。
 - 审核队列 LLM 复核、分类自动应用和 AI 决策汇总：`tests/test_review_triage_job.py`、`tests/test_auto_apply.py`、`tests/test_cross_scope.py`、`tests/test_dedupe_review.py`、`tests/test_conflict_review.py`、`tests/test_entity_align.py`、`tests/test_schedules_api.py`、`tests/test_runtime_switches.py`、`tests/test_schedule_plan.py`、`tests/test_ai_decision.py`。
 - 技能草稿定时任务：`tests/test_skill_draft_schedule.py`。
+- 记忆列表正文关键字过滤：`tests/test_memory_tags.py`（`memory_list(keyword=...)` 在分页前按正文子串过滤，`/dashboard/memories` 透传 `keyword`）。
+- 应用配置页的分权限令牌：待生成清单见 `docs/testing/2026-12-25-pending-scoped-token-page.md`。已有后端覆盖在 `tests/test_scoped_tokens.py`。
+- 配置前缀页的四项筛选：待生成清单见 `docs/testing/2026-12-25-pending-env-map-filters.md`。已有后端覆盖在 `tests/test_env_map.py`。
 
 ## 测试数据的标记
 

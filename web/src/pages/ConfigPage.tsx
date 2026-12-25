@@ -3,12 +3,15 @@ import {
   errorText,
   isAbort,
   loadConfig,
+  loadScopedTokens,
   saveConfig,
   type ConfigField,
   type ConfigKind,
   type ConfigView,
+  type ScopedToken,
 } from '../api.ts'
 import { Banner, FlashBanner } from '../components/Banner.tsx'
+import { ScopedTokensPanel } from '../components/ScopedTokensPanel.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Modal } from '../components/ui/Modal.tsx'
 import { Select } from '../components/ui/Select.tsx'
@@ -98,6 +101,19 @@ function kindSummary(kind: ConfigKind): string {
     (field) => field.input === 'bool' && profile.public[field.name] === true,
   ).length
   return enabled ? `${enabled} 项开启` : '默认配置'
+}
+
+function scopedTokenSummary(rows: ScopedToken[] | null): string {
+  if (!rows) return '读取中'
+  if (rows.length === 0) return '还没有'
+  const now = Date.now()
+  const active = rows.filter((row) => {
+    if (row.revoked_at) return false
+    if (!row.expires_at) return true
+    const expires = Date.parse(row.expires_at)
+    return !Number.isFinite(expires) || expires > now
+  }).length
+  return active ? `${active} 把可用` : `${rows.length} 把`
 }
 
 function SettingsModal({
@@ -252,6 +268,8 @@ export function ConfigPage() {
   const [busy, setBusy] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [openKind, setOpenKind] = useState<ConfigKind | null>(null)
+  const [openTokens, setOpenTokens] = useState(false)
+  const [scopedTokens, setScopedTokens] = useState<ScopedToken[] | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -262,6 +280,11 @@ export function ConfigPage() {
       })
       .catch((reason: unknown) => {
         if (!isAbort(reason)) setError(errorText(reason))
+      })
+    loadScopedTokens(token, controller.signal)
+      .then((next) => setScopedTokens(next.tokens ?? []))
+      .catch((reason: unknown) => {
+        if (!isAbort(reason)) setScopedTokens(null)
       })
     return () => controller.abort()
   }, [token])
@@ -372,31 +395,59 @@ export function ConfigPage() {
             </thead>
             <tbody>
               {kinds.map((kind) => (
-                <tr key={kind.kind}>
-                  <td>
-                    {kind.label}
-                    {kind.required ? '（必填）' : ''}
-                  </td>
-                  <td className="muted-cell">{kindSummary(kind)}</td>
+                <Fragment key={kind.kind}>
+                  <tr>
+                    <td>
+                      {kind.label}
+                      {kind.required ? '（必填）' : ''}
+                    </td>
+                    <td className="muted-cell">{kindSummary(kind)}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="row-actions">
+                        <Button
+                          size="sm"
+                          disabled={locked}
+                          onClick={() => {
+                            setDrafts((current) => ({
+                              ...current,
+                              [kind.kind]: current[kind.kind] ?? draftFrom(kind),
+                            }))
+                            setOpenKind(kind)
+                          }}
+                        >
+                          查看
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                  {kind.kind === 'access' ? (
+                    <tr>
+                      <td>分权限令牌</td>
+                      <td className="muted-cell">{scopedTokenSummary(scopedTokens)}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div className="row-actions">
+                          <Button size="sm" disabled={busy} onClick={() => setOpenTokens(true)}>
+                            查看
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
+              ))}
+              {kinds.some((kind) => kind.kind === 'access') ? null : (
+                <tr>
+                  <td>分权限令牌</td>
+                  <td className="muted-cell">{scopedTokenSummary(scopedTokens)}</td>
                   <td style={{ textAlign: 'right' }}>
                     <div className="row-actions">
-                      <Button
-                        size="sm"
-                        disabled={locked}
-                        onClick={() => {
-                          setDrafts((current) => ({
-                            ...current,
-                            [kind.kind]: current[kind.kind] ?? draftFrom(kind),
-                          }))
-                          setOpenKind(kind)
-                        }}
-                      >
+                      <Button size="sm" disabled={busy} onClick={() => setOpenTokens(true)}>
                         查看
                       </Button>
                     </div>
                   </td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
         </div>
@@ -410,6 +461,20 @@ export function ConfigPage() {
           onChange={(field, value) => patchDraft(openKind.kind, field, value)}
           onSave={() => onSave(openKind)}
           onClose={() => setOpenKind(null)}
+        />
+      ) : null}
+
+      {openTokens ? (
+        <ScopedTokensPanel
+          onClose={() => {
+            setOpenTokens(false)
+            const controller = new AbortController()
+            loadScopedTokens(token, controller.signal)
+              .then((next) => setScopedTokens(next.tokens ?? []))
+              .catch((reason: unknown) => {
+                if (!isAbort(reason)) setScopedTokens(null)
+              })
+          }}
         />
       ) : null}
     </div>

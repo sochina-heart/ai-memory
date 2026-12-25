@@ -4,6 +4,8 @@ import { Banner } from '../components/Banner.tsx'
 import { Pager, useLocalPagination } from '../components/Pager.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Card } from '../components/ui/Card.tsx'
+import { ClearableInput } from '../components/ui/ClearableInput.tsx'
+import { Select } from '../components/ui/Select.tsx'
 import { Tag, type TagTone } from '../components/ui/Tag.tsx'
 import { useSession } from '../session.tsx'
 
@@ -26,13 +28,22 @@ function valueText(field: EnvMapField): string {
   return String(field.value)
 }
 
+function contains(haystack: string, needle: string): boolean {
+  const text = needle.trim().toLowerCase()
+  if (!text) return true
+  return haystack.toLowerCase().includes(text)
+}
+
 export function EnvMapPage() {
   const { token } = useSession()
   const [view, setView] = useState<EnvMapView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [reloadKey, setReloadKey] = useState(0)
-  const [query, setQuery] = useState('')
+  const [kindQuery, setKindQuery] = useState('')
+  const [fieldQuery, setFieldQuery] = useState('')
+  const [envQuery, setEnvQuery] = useState('')
+  const [sourceQuery, setSourceQuery] = useState('')
 
   const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
 
@@ -56,33 +67,22 @@ export function EnvMapPage() {
 
   const rows = useMemo(() => {
     if (!view) return []
-    const needle = query.trim().toLowerCase()
     const found: { kindLabel: string; field: EnvMapField }[] = []
     for (const kind of view.kinds) {
+      if (!contains(`${kind.kind} ${kind.label}`, kindQuery)) continue
       for (const field of kind.fields) {
-        if (needle) {
-          const haystack = [
-            kind.kind,
-            kind.label,
-            field.name,
-            field.label,
-            field.env,
-            field.group ?? '',
-            SOURCE_LABEL[field.source] ?? field.source,
-          ]
-            .join(' ')
-            .toLowerCase()
-          if (!haystack.includes(needle)) continue
-        }
+        if (!contains(`${field.name} ${field.label} ${field.group ?? ''}`, fieldQuery)) continue
+        if (!contains(field.env, envQuery)) continue
+        if (sourceQuery && field.source !== sourceQuery) continue
         found.push({ kindLabel: kind.label, field })
       }
     }
     return found
-  }, [view, query])
+  }, [view, kindQuery, fieldQuery, envQuery, sourceQuery])
 
   const { start, pageSize, pager } = useLocalPagination({
     total: rows.length,
-    resetKey: query,
+    resetKey: `${kindQuery}\n${fieldQuery}\n${envQuery}\n${sourceQuery}`,
   })
   const visibleRows = rows.slice(start, start + pageSize)
 
@@ -112,12 +112,48 @@ export function EnvMapPage() {
             {' · '}配置覆盖层：{view.overlay_enabled ? '开启' : '关闭'}
           </p>
           <div className="fields">
+            <label>
+              种类
+              <ClearableInput
+                value={kindQuery}
+                placeholder="种类名或标识"
+                onChange={setKindQuery}
+                onClear={() => setKindQuery('')}
+                clearLabel="清除种类筛选"
+              />
+            </label>
             <label className="grow">
-              筛选
-              <input
-                value={query}
-                placeholder="按字段名、环境变量、种类或说明筛选"
-                onChange={(event) => setQuery(event.target.value)}
+              页面字段
+              <ClearableInput
+                value={fieldQuery}
+                placeholder="字段名或说明"
+                onChange={setFieldQuery}
+                onClear={() => setFieldQuery('')}
+                clearLabel="清除页面字段筛选"
+              />
+            </label>
+            <label className="grow">
+              环境变量
+              <ClearableInput
+                value={envQuery}
+                placeholder="环境变量名"
+                onChange={setEnvQuery}
+                onClear={() => setEnvQuery('')}
+                clearLabel="清除环境变量筛选"
+              />
+            </label>
+            <label>
+              当前来源
+              <Select
+                value={sourceQuery}
+                ariaLabel="当前来源"
+                onChange={setSourceQuery}
+                options={[
+                  { value: '', label: '全部' },
+                  { value: 'profile', label: '配置档案' },
+                  { value: 'env', label: '环境变量' },
+                  { value: 'default', label: '代码默认' },
+                ]}
               />
             </label>
             <span className="help">

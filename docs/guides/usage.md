@@ -30,7 +30,7 @@ memory_brief（开场）
 | `memory_digest` | 按需生成 scope 级知识全景（summary / decisions / pitfalls / environment / entities），条目全部带可回查的 `memory_ids`，响应另带 `sources`；从当前 scope 记忆和可选 Graphiti 实体生成（`limit` 默认 80，范围 10–200；`refresh=true` 跳过缓存）。默认关闭（`AI_MEMORY_DIGEST=false`），关闭、模型失败、解析失败或记忆不足 2 条时回退现有 `memory_brief` 并带 `fallback=true` / `digest_reason`；缓存按 `rt.cache_epoch()` 失效，任何记忆变更后自动失效；不写记忆、不影响默认 brief 与检索 |
 | `memory_search` | 搜索。`mode` = hybrid / semantic / keyword。可按 `category` 过滤，也可按 `tags` 过滤（要求每条都被命中）。命中会按最近使用和质量升降权，并记下 `last_accessed_at`、回热。`as_of` 回看当时仍有效的记忆。默认跳过冷藏和 `private`；`include_cold=true`、`include_private=true` 才可见。`include_global=false` 只看当前项目。Graphiti 上同一次 hybrid 只做一次边搜索（`num_results=8`）。最多 8 个不在稠密检索和 BM25 里的 id 送进 RRF（`sources` 含 `entity`）；没进结果页的 id 放进 `related`。图未启用或读失败时这一路为空，没有别的 `note` 才写 `graph_unavailable`。`max_tokens` 与 brief 相同。交互调用时 `limit` 不要超过 10（上限仍是 20）。返回页的最高原始余弦低于 `AI_MEMORY_ABSTAIN_COSINE_MIN`（默认 0.55）时返回空页并带 `note: no_relevant_match`。返回空、或语义最高余弦低于 `AI_MEMORY_GAP_COSINE_MIN`（默认 0.35）时，把查询记进 `retrieval_gap`，不写进活动日志。向量检索不可用（`dense_unavailable`）且没有命中时不记。查询先走凭证脱敏。`GET /dashboard/search-gaps` 按时间倒序列出这些记录 |
 | `memory_add` | 原样写入偏好、决策、命令、坑（无 LLM 改写；事实抽取靠后台 distill）。可设 `expiration_date`，用 `supersedes` 取代一条旧记忆（双向版本链）。`valid_from` 是这条事实在世界上生效的时间；被取代的那条保留到这个时刻，不传则从写入时失效。`sensitivity=private` 必须带项目：不进 brief，搜索和列表默认不返回（`include_private=true` 才返回），distill、日终总结和 reflect 不读它的正文。没写到期日时默认 90 天后过期。正文里有凭证被脱敏时，同一次调用带 `secret_ref`（例如 `1Password: prod-db`）会在末尾写成 `→ 真实值：<位置>`；不带就返回 `pointer_required=true`，payload 标 `pointer_missing`。可选 `tags` 打标签（最多 12 个、每个 ≤32 字符，统一存小写） |
-| `memory_list` | 列记忆，可按 project / category / tags 过滤。`all_projects=true` 一次列出全部项目、组和 global（按 `include_global` 决定是否含 global），忽略 `project` / `group`。`as_of` 回看当时仍有效的记忆。默认跳过冷藏；`include_cold=true` 可见。`include_global=false` 只看当前项目 |
+| `memory_list` | 列记忆，可按 project / category / tags / keyword 过滤。`keyword` 按正文做大小写不敏感的子串匹配，在分页前过滤，响应回显去空白后的 `keyword`。`all_projects=true` 一次列出全部项目、组和 global（按 `include_global` 决定是否含 global），忽略 `project` / `group`。`as_of` 回看当时仍有效的记忆。默认跳过冷藏；`include_cold=true` 可见。`include_global=false` 只看当前项目 |
 | `memory_get` | 按 id 取一条，过期、已被取代和冷藏的也返回，并带 `active`；有版本链时给 `version_prev` / `version_next` |
 | `memory_history` | 沿 `supersedes` / `superseded_by` 展开版本链（最旧→最新），含已失效条目 |
 | `memory_reflect` | 仅失败或意外时收尾调用。Evaluator + Self-Reflection，写入 `__self_evo__` 教训；可传 `cited_ids` 做引用计数。日常沉淀用 `memory_add`，不要每任务都 reflect |
@@ -230,7 +230,7 @@ brief 的普通 `memories` 不是按检索通路选出来的，枚举里没有�
 
 `GET /metrics` 用 Prometheus 文本给出检索耗时、拒答次数、队列深度、备份失败、图库熔断、评测回归、后台 LLM 调用与 token 观测。设了访问令牌就要带 Bearer。告警 webhook 在「系统设置 → 应用配置」里改，抓取方式见 [operations.md](../operations/operations.md)。
 
-管理员令牌之外，可以签发本实例的分权限令牌。`memory_token_create` 的 `role` 是 `read` 或 `write`，`scope` 是 `all`、`project` 或 `global`。`project` 只在 `scope=project` 时必填。`expires_at` 是带时区的 ISO-8601，留空则不过期。响应里的 `token` 形如 `aim.<id>.<secret>`，只此一次。`memory_token_list` 不返回明文。`memory_token_rotate` 换一把新令牌，旧令牌在 `grace_until` 前仍可用。`memory_token_revoke` 马上作废。只读令牌不能写、不能删、不能审核。项目令牌只能碰那个项目，检索不再带上 global。global 令牌不能写进项目。备份、配置、导入导出和签发令牌仍要管理员令牌。仪表盘同一组路径是 `GET/POST /dashboard/tokens`、`POST /dashboard/tokens/rotate`、`POST /dashboard/tokens/revoke`。
+管理员令牌之外，可以签发本实例的分权限令牌。在「系统设置 → 应用配置」里，「分权限令牌」和「访问令牌」一样列在表中，点「查看」打开窗口后签发、轮换和撤销。`role` 是只读或可写，`scope` 是全部、某个项目或仅全局；某个项目时要填项目。到期时间可留空，留空则不过期。明文形如 `aim.<id>.<secret>`，只显示一次。列表不返回明文。轮换会签发新令牌，旧令牌在宽限结束前仍可用。撤销马上作废。只读令牌不能写、不能删、不能审核。项目令牌只能碰那个项目，检索不再带上 global。global 令牌不能写进项目。备份、配置、导入导出和签发令牌仍要管理员令牌。MCP 仍可用 `memory_token_create`、`memory_token_list`、`memory_token_rotate`、`memory_token_revoke`。
 
 仪表盘「检索与图谱」里的「试调」走同一条 `POST /dashboard/search`，并带 `explain: true`。留空的旋钮用线上值；填了的 `rrf_k`、`rrf_w_dense`、`rrf_w_bm25`、`rrf_w_entity`、`mmr_lambda`、`abstain_cosine_min` 只覆盖这一次，不写回配置。响应里的 `explain.weights` 是这次生效的数，`explain.abstain.reason` 为 `no_relevant_match` 时本页被清空。每条命中的 `explain` 给出向量、关键词、实体三路贡献，以及访问、质量、引用因子。`explain.mmr_dropped` 是 MMR 没放进本页的 id。普通「检索」和「简报」不带这些旋钮。
 
@@ -264,4 +264,4 @@ memory_summarize(project="github.com/org/repo", include_global=false)
 
 ## 配置前缀对照
 
-「服务配置 → 系统设置 → 配置前缀」（接口 `GET /dashboard/config/env-map`）列出所有配置档案字段：配置种类、页面字段名、对应环境变量名（`AI_MEMORY_*`）、当前值来源（配置档案 / 环境变量 / 代码默认）、当前值和兼容别名状态，支持按字段或环境变量筛选。密钥、密码、令牌字段只显示是否已配置，不返回值。页面上字段名与 `data/secrets.sqlite` 里存的字段名都不带前缀；`AI_MEMORY_*` 只是环境变量命名约定，目前没有集中前缀开关，兼容别名层（`app/env_map.py` 的 `ENV_PREFIX` / `ALIAS_PREFIXES`）为后续换前缀预留，当前 `ALIAS_PREFIXES` 为空、页面显示「预留，未启用」。
+「服务配置 → 系统设置 → 配置前缀」（接口 `GET /dashboard/config/env-map`）列出所有配置档案字段：配置种类、页面字段名、对应环境变量名（`AI_MEMORY_*`）、当前值来源（配置档案 / 环境变量 / 代码默认）、当前值和兼容别名状态。页面上按种类、页面字段、环境变量、当前来源分别筛选。密钥、密码、令牌字段只显示是否已配置，不返回值。页面上字段名与 `data/secrets.sqlite` 里存的字段名都不带前缀；`AI_MEMORY_*` 只是环境变量命名约定，目前没有集中前缀开关，兼容别名层（`app/env_map.py` 的 `ENV_PREFIX` / `ALIAS_PREFIXES`）为后续换前缀预留，当前 `ALIAS_PREFIXES` 为空、页面显示「预留，未启用」。

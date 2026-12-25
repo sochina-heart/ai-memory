@@ -3029,6 +3029,7 @@ def _memories(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
         group=_blank(query.get("group")),
         all_projects=all_projects,
         tags=tags,
+        keyword=_blank(query.get("keyword")),
     )
     return _status(result), result
 

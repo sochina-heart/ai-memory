@@ -22,6 +22,7 @@ import { Banner, FlashBanner } from './Banner.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { CopyButton } from './CopyButton.tsx'
 import { HoverText } from './HoverText.tsx'
+import { CloseButton } from './ui/CloseButton.tsx'
 import { Select } from './ui/Select.tsx'
 import { Tag } from './ui/Tag.tsx'
 
@@ -56,7 +57,7 @@ export function MemoryPanel({
   query,
 }: {
   id: string | null
-  presentation: 'drawer' | 'inline'
+  presentation: 'drawer' | 'inline' | 'modal'
   onClose: () => void
   onOpenId: (id: string) => void
   onChanged: (notice: string) => void
@@ -79,11 +80,11 @@ export function MemoryPanel({
   useEffect(() => {
     const openedBefore = previousId.current
     previousId.current = id
-    if (presentation === 'drawer' && id && !openedBefore) closeRef.current?.focus()
+    if (presentation !== 'inline' && id && !openedBefore) closeRef.current?.focus()
   }, [id, presentation])
 
   useEffect(() => {
-    if (presentation !== 'drawer' || !id) return
+    if (presentation === 'inline' || !id) return
     const previous = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     function onKey(event: KeyboardEvent) {
@@ -131,29 +132,12 @@ export function MemoryPanel({
   if (!id) return null
 
   const item = detail?.memory ? { ...detail.memory, active: detail.active } : null
-  const body = (
-    <div className="panel">
-      <div className="drawer-top">
-        <h2 id="memory-title">记忆详情</h2>
-        <div className="row-actions">
-          {item ? (
-            <button
-              type="button"
-              className="ghost"
-              onClick={() =>
-                document
-                  .getElementById('memory-versions')
-                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              }
-            >
-              版本链
-            </button>
-          ) : null}
-          <button ref={closeRef} type="button" className="ghost" onClick={onClose}>
-            {presentation === 'drawer' ? '关闭' : '收起'}
-          </button>
-        </div>
-      </div>
+  const scrollToVersions = () =>
+    document
+      .getElementById('memory-versions')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const content = (
+    <>
       {error ? <Banner tone="bad" text={error} /> : null}
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       {loading && !item ? <p className="empty">正在读取…</p> : null}
@@ -171,15 +155,85 @@ export function MemoryPanel({
           }}
         />
       ) : null}
-    </div>
+    </>
   )
 
-  if (presentation === 'inline') return <section className="panel-inline">{body}</section>
+  if (presentation === 'inline') {
+    return (
+      <section className="panel-inline">
+        <div className="panel">
+          <div className="drawer-top">
+            <h2 id="memory-title">记忆详情</h2>
+            <div className="row-actions">
+              {item ? (
+                <button type="button" className="ghost" onClick={scrollToVersions}>
+                  版本链
+                </button>
+              ) : null}
+              <button ref={closeRef} type="button" className="ghost" onClick={onClose}>
+                收起
+              </button>
+            </div>
+          </div>
+          {content}
+        </div>
+      </section>
+    )
+  }
+
+  if (presentation === 'modal') {
+    return (
+      <div className="dialog-backdrop memory-detail-backdrop">
+        <section
+          className="memory-detail-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="memory-title"
+        >
+          <header className="memory-detail-head">
+            <div className="memory-detail-head-title">
+              <h2 id="memory-title">记忆详情</h2>
+              {item ? (
+                <span className="memory-detail-summary">
+                  {scopeText(item)}
+                  {item.category ? ' · ' + item.category : ''}
+                </span>
+              ) : null}
+            </div>
+            <div className="memory-detail-head-actions">
+              {item ? (
+                <button type="button" className="ghost memory-detail-jump" onClick={scrollToVersions}>
+                  版本链
+                </button>
+              ) : null}
+              <CloseButton ref={closeRef} onClick={onClose} label="关闭记忆详情" />
+            </div>
+          </header>
+          <div className="memory-detail-content">{content}</div>
+        </section>
+      </div>
+    )
+  }
 
   return (
     <div className="backdrop">
       <div className="drawer" role="dialog" aria-modal="true" aria-labelledby="memory-title">
-        {body}
+        <div className="panel">
+          <div className="drawer-top">
+            <h2 id="memory-title">记忆详情</h2>
+            <div className="row-actions">
+              {item ? (
+                <button type="button" className="ghost" onClick={scrollToVersions}>
+                  版本链
+                </button>
+              ) : null}
+              <button ref={closeRef} type="button" className="ghost" onClick={onClose}>
+                关闭
+              </button>
+            </div>
+          </div>
+          {content}
+        </div>
       </div>
     </div>
   )
@@ -209,154 +263,179 @@ function DetailBody({
   const kind = kindLabel(item.kind)
 
   return (
-    <>
-      <div className="tags">
-        {memoryTags(item).map((tag) => (
-          <span key={tag.key} className={`tag ${tag.tone}`}>
-            {tag.label}
-          </span>
-        ))}
-      </div>
-      <p className="pre memory-body">{item.memory || '—'}</p>
-
-      <h3>基础</h3>
-      <dl className="meta">
-        <dt>id</dt>
-        <dd className="mono">
-          {item.id} <CopyButton text={item.id} />
-        </dd>
-        <dt>类别</dt>
-        <dd>{item.category ? <Tag tone="primary">{item.category}</Tag> : '—'}</dd>
-        <dt>来源</dt>
-        <dd>{item.source || '—'}</dd>
-        {kind ? (
-          <>
-            <dt>kind</dt>
-            <dd>
-              <Tag>{kind}</Tag>
-            </dd>
-          </>
-        ) : null}
-        {item.episode_id ? (
-          <>
-            <dt>episode_id</dt>
-            <dd className="mono">{item.episode_id}</dd>
-          </>
-        ) : null}
-        <dt>scope</dt>
-        <dd>{item.scope ? <Tag>{item.scope}</Tag> : '—'}</dd>
-        <dt>project</dt>
-        <dd>
-          {item.project ? <Tag className="tag--truncate">{item.project}</Tag> : '—'}
-        </dd>
-        <dt>创建</dt>
-        <dd>{formatStamp(item.created_at)}</dd>
-        <dt>更新</dt>
-        <dd>{formatStamp(item.updated_at)}</dd>
-      </dl>
-
-      <h3>状态</h3>
-      <dl className="meta">
-        <dt>active</dt>
-        <dd>{item.active === false ? '否' : '是'}</dd>
-        {item.storage_tier ? (
-          <>
-            <dt>storage_tier</dt>
-            <dd>{item.storage_tier}</dd>
-          </>
-        ) : null}
-        {item.expiration_date ? (
-          <>
-            <dt>expiration_date</dt>
-            <dd>{item.expiration_date}</dd>
-          </>
-        ) : null}
-        {item.sensitivity ? (
-          <>
-            <dt>sensitivity</dt>
-            <dd>{item.sensitivity}</dd>
-          </>
-        ) : null}
-      </dl>
-
-      <h3>时间</h3>
-      <dl className="meta">
-        <dt>valid_from</dt>
-        <dd>{formatStamp(item.valid_from)}</dd>
-        <dt>valid_to</dt>
-        <dd>{formatStamp(item.valid_to)}</dd>
-        <dt>invalid_at</dt>
-        <dd>{formatStamp(item.invalid_at)}</dd>
-      </dl>
-
-      <h3>使用</h3>
-      <dl className="meta">
-        <dt>access_count</dt>
-        <dd>{item.access_count ?? '—'}</dd>
-        <dt>last_accessed_at</dt>
-        <dd>{formatStamp(item.last_accessed_at)}</dd>
-        <dt>cite_count</dt>
-        <dd>{item.cite_count ?? '—'}</dd>
-        <dt>reject_count</dt>
-        <dd>{item.reject_count ?? '—'}</dd>
-      </dl>
-
-      {provenance.length > 0 ? (
-        <>
-          <h3>provenance</h3>
-          <dl className="meta">
-            {provenance.map(([label, value]) => (
-              <Fragment key={String(label)}>
-                <dt>{label}</dt>
-                <dd>{String(value)}</dd>
-              </Fragment>
+    <div className="memory-detail-layout">
+      <div className="memory-detail-column">
+        <div className="memory-detail-lead">
+          <div className="tags">
+            {memoryTags(item).map((tag) => (
+              <span key={tag.key} className={'tag ' + tag.tone}>
+                {tag.label}
+              </span>
             ))}
+          </div>
+          <div className="memory-detail-body-head">
+            <span className="memory-detail-label">正文</span>
+            <CopyButton text={item.memory ?? ''} label="复制正文" />
+          </div>
+          <p className="pre memory-body">{item.memory || '—'}</p>
+        </div>
+
+        <section className="memory-detail-section">
+          <h3>基础</h3>
+          <dl className="meta">
+            <dt>id</dt>
+            <dd className="mono">
+              {item.id} <CopyButton text={item.id} />
+            </dd>
+            <dt>类别</dt>
+            <dd>{item.category ? <Tag tone="primary">{item.category}</Tag> : '—'}</dd>
+            <dt>来源</dt>
+            <dd>{item.source || '—'}</dd>
+            {kind ? (
+              <>
+                <dt>kind</dt>
+                <dd>
+                  <Tag>{kind}</Tag>
+                </dd>
+              </>
+            ) : null}
+            {item.episode_id ? (
+              <>
+                <dt>episode_id</dt>
+                <dd className="mono">{item.episode_id}</dd>
+              </>
+            ) : null}
+            <dt>scope</dt>
+            <dd>{item.scope ? <Tag>{item.scope}</Tag> : '—'}</dd>
+            <dt>project</dt>
+            <dd>
+              {item.project ? <Tag className="tag--truncate">{item.project}</Tag> : '—'}
+            </dd>
+            <dt>创建</dt>
+            <dd>{formatStamp(item.created_at)}</dd>
+            <dt>更新</dt>
+            <dd>{formatStamp(item.updated_at)}</dd>
           </dl>
-        </>
-      ) : null}
+        </section>
 
-      <h3 id="memory-versions">版本链</h3>
-      {(detail?.version_prev || detail?.version_next) && (
-        <p className="row-actions">
-          {detail.version_prev ? (
-            <button type="button" className="ghost" onClick={() => onOpenId(detail.version_prev!)}>
-              上一版
-            </button>
-          ) : null}
-          {detail.version_next ? (
-            <button type="button" className="ghost" onClick={() => onOpenId(detail.version_next!)}>
-              下一版
-            </button>
-          ) : null}
-        </p>
-      )}
-      {versions.length === 0 ? (
-        <p className="empty">没有版本链。</p>
-      ) : (
-        <ol className="versions">
-          {versions.map((version) => {
-            const current = version.id === item.id
-            const inactive = version.active === false && !current
-            return (
-              <li key={version.id} className={current ? 'current' : inactive ? 'inactive' : ''}>
-                <button type="button" className="version" onClick={() => onOpenId(version.id)} disabled={current}>
-                  <span className="tags">
-                    {current ? <span className="tag">正在查看</span> : null}
-                    {version.id === detail?.active_id ? <span className="tag good">当前有效</span> : null}
-                    {version.active === false ? <span className="tag bad">失效</span> : null}
-                  </span>
-                  <HoverText className="clip" text={version.memory}>
-                    {version.memory ? truncateText(version.memory, 20) : '—'}
-                  </HoverText>
+        <section className="memory-detail-section memory-detail-versions">
+          <h3 id="memory-versions">版本链</h3>
+          {(detail?.version_prev || detail?.version_next) && (
+            <p className="row-actions">
+              {detail.version_prev ? (
+                <button type="button" className="ghost" onClick={() => onOpenId(detail.version_prev!)}>
+                  上一版
                 </button>
-              </li>
-            )
-          })}
-        </ol>
-      )}
+              ) : null}
+              {detail.version_next ? (
+                <button type="button" className="ghost" onClick={() => onOpenId(detail.version_next!)}>
+                  下一版
+                </button>
+              ) : null}
+            </p>
+          )}
+          {versions.length === 0 ? (
+            <p className="empty">没有版本链。</p>
+          ) : (
+            <ol className="versions">
+              {versions.map((version) => {
+                const current = version.id === item.id
+                const inactive = version.active === false && !current
+                return (
+                  <li key={version.id} className={current ? 'current' : inactive ? 'inactive' : ''}>
+                    <button
+                      type="button"
+                      className="version"
+                      onClick={() => onOpenId(version.id)}
+                      disabled={current}
+                    >
+                      <span className="tags">
+                        {current ? <span className="tag">正在查看</span> : null}
+                        {version.id === detail?.active_id ? <span className="tag good">当前有效</span> : null}
+                        {version.active === false ? <span className="tag bad">失效</span> : null}
+                      </span>
+                      <HoverText className="clip" text={version.memory}>
+                        {version.memory ? truncateText(version.memory, 20) : '—'}
+                      </HoverText>
+                    </button>
+                  </li>
+                )
+              })}
+            </ol>
+          )}
+        </section>
+      </div>
 
-      <WriteActions item={item} query={query} onDone={onDone} />
-    </>
+      <div className="memory-detail-column">
+        <section className="memory-detail-section">
+          <h3>状态</h3>
+          <dl className="meta">
+            <dt>active</dt>
+            <dd>{item.active === false ? '否' : '是'}</dd>
+            {item.storage_tier ? (
+              <>
+                <dt>storage_tier</dt>
+                <dd>{item.storage_tier}</dd>
+              </>
+            ) : null}
+            {item.expiration_date ? (
+              <>
+                <dt>expiration_date</dt>
+                <dd>{item.expiration_date}</dd>
+              </>
+            ) : null}
+            {item.sensitivity ? (
+              <>
+                <dt>sensitivity</dt>
+                <dd>{item.sensitivity}</dd>
+              </>
+            ) : null}
+          </dl>
+        </section>
+
+        <section className="memory-detail-section">
+          <h3>时间</h3>
+          <dl className="meta">
+            <dt>valid_from</dt>
+            <dd>{formatStamp(item.valid_from)}</dd>
+            <dt>valid_to</dt>
+            <dd>{formatStamp(item.valid_to)}</dd>
+            <dt>invalid_at</dt>
+            <dd>{formatStamp(item.invalid_at)}</dd>
+          </dl>
+        </section>
+
+        <section className="memory-detail-section">
+          <h3>使用</h3>
+          <dl className="meta">
+            <dt>access_count</dt>
+            <dd>{item.access_count ?? '—'}</dd>
+            <dt>last_accessed_at</dt>
+            <dd>{formatStamp(item.last_accessed_at)}</dd>
+            <dt>cite_count</dt>
+            <dd>{item.cite_count ?? '—'}</dd>
+            <dt>reject_count</dt>
+            <dd>{item.reject_count ?? '—'}</dd>
+          </dl>
+        </section>
+
+        {provenance.length > 0 ? (
+          <section className="memory-detail-section">
+            <h3>provenance</h3>
+            <dl className="meta">
+              {provenance.map(([label, value]) => (
+                <Fragment key={String(label)}>
+                  <dt>{label}</dt>
+                  <dd>{String(value)}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          </section>
+        ) : null}
+
+        <WriteActions item={item} query={query} onDone={onDone} />
+      </div>
+    </div>
   )
 }
 

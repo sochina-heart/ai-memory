@@ -16,6 +16,7 @@ import { Banner, FlashBanner } from "../components/Banner.tsx";
 import { Pager, useLocalPagination } from "../components/Pager.tsx";
 import { HoverText } from "../components/HoverText.tsx";
 import { Button } from "../components/ui/Button.tsx";
+import { ClearableInput } from "../components/ui/ClearableInput.tsx";
 import { Modal } from "../components/ui/Modal.tsx";
 import { Tag } from "../components/ui/Tag.tsx";
 import { useSession } from "../session.tsx";
@@ -597,10 +598,12 @@ export function SchedulesPage() {
         <div className="fields">
           <label className="grow">
             筛选
-            <input
+            <ClearableInput
               value={query}
               placeholder="按任务名、标识或节奏筛选"
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={setQuery}
+              onClear={() => setQuery('')}
+              clearLabel="清除任务筛选"
             />
           </label>
           <span className="help">显示 {filteredJobs.length} 项</span>

@@ -4,6 +4,7 @@ import { Banner } from '../components/Banner.tsx'
 import { MemoryPanel } from '../components/MemoryPanel.tsx'
 import { ProjectField } from '../components/ProjectField.tsx'
 import { Button } from '../components/ui/Button.tsx'
+import { ClearableInput } from '../components/ui/ClearableInput.tsx'
 import { useDraftParam } from '../draft.ts'
 import { formatStamp, isDay } from '../format.ts'
 import { readFlag, useRoute } from '../route.tsx'
@@ -107,13 +108,14 @@ export function TimelinePage() {
         </label>
         <label className="grow">
           实体
-          <input
-            type="text"
+          <ClearableInput
             value={entityDraft}
             placeholder="在正文里匹配"
             maxLength={80}
-            onChange={(event) => setEntityDraft(event.target.value)}
+            onChange={setEntityDraft}
+            onClear={() => setEntityDraft('')}
             onBlur={() => flushEntity()}
+            clearLabel="清除实体筛选"
           />
         </label>
         <Button variant="primary" disabled={loading} onClick={() => setReloadKey((value) => value + 1)}>

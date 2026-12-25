@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { isAbort, loadProjects } from '../api.ts'
 import { useSession } from '../session.tsx'
+import { ClearButton } from './ui/ClearButton.tsx'
 import type { ProjectInfo } from '../types.ts'
 
 /** 项目输入框：聚焦时列出已有项目，也可以直接输入新的项目标识。 */
@@ -113,6 +114,9 @@ export function ProjectField({
           }
         }}
       />
+      {value ? (
+        <ClearButton className="project-clear" label="清除项目" onClear={() => choose('')} />
+      ) : null}
       {open && (allProjects || onSelectAll || options.length > 0 || value) ? (
         <ul className="project-menu" id={listId} role="listbox">
           {onSelectAll ? (

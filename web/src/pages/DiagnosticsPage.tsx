@@ -71,6 +71,7 @@ import { Pager, useLocalPagination } from '../components/Pager.tsx'
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
 import { Button } from '../components/ui/Button.tsx'
 import { Card } from '../components/ui/Card.tsx'
+import { ClearableInput } from '../components/ui/ClearableInput.tsx'
 import { Modal } from '../components/ui/Modal.tsx'
 import { Tag, type TagTone } from '../components/ui/Tag.tsx'
 import { readEnum, useRoute } from '../route.tsx'
@@ -1448,11 +1449,13 @@ function InjectionPanel() {
       <div className="diag-filters">
         <label className="diag-field">
           <span>记忆 id</span>
-          <input
+          <ClearableInput
             value={memoryId}
             maxLength={128}
             placeholder="按记忆 id 筛选"
-            onChange={(event) => setMemoryId(event.target.value)}
+            onChange={setMemoryId}
+            onClear={() => setMemoryId('')}
+            clearLabel="清除记忆 id 筛选"
           />
         </label>
         <div className="diag-filter-actions">

@@ -1,3 +1,4 @@
+import { ClearButton } from './ClearButton.tsx'
 import { SearchIcon } from '../config/ConfigToolbar.tsx'
 
 /** 全站统一搜索框：图标、清除按钮、回车提交都收在这里。 */
@@ -38,21 +39,11 @@ export function SearchInput({
         }}
       />
       {value ? (
-        <button
-          type="button"
+        <ClearButton
           className="search-clear"
-          aria-label="清除搜索"
-          onClick={() => (onClear ? onClear() : onChange(''))}
-        >
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-            <path
-              d="M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
+          label="清除搜索"
+          onClear={() => (onClear ? onClear() : onChange(''))}
+        />
       ) : null}
     </div>
   )

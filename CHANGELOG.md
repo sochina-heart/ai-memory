@@ -8,6 +8,8 @@
 - 客户端 CLI 健壮性改进：项目层 core 查询失败时降级保留 global 注入；`Client` 增加总 deadline，hook 在整次调用预算内发请求并读响应；连接超时/4xx 错误提示更明确，`call --args` 非法 JSON 或缺失 `@文件` 返回用法错误（退出码 2）；cache/state 写入改为同目录临时文件 + `os.replace` 原子替换。
 - 客户端接入补齐 Cursor 与 Qoder：`CLIENTS` 注册表新增 Cursor（扁平 `hooks.json`、camelCase 事件键、`additional_context` 输出、`workspace_roots` cwd 解析）和 Qoder（`~/.qoder/settings.json`）；`doctor` 增加 wrapper 可执行权限检查与真实 `SessionStart` 探针；补齐 `cli/{linux,windows}/hooks/` 的 grok/cursor/qoder 模板并同步中英文集成文档。用例见 `tests/test_cli.py`。
 - 12:54 前后端整包部署到 NAS 正式环境（技能草稿定时任务、SVN 项目标识与补齐测试随之上线）：后端备份 `app.bak-20261225-125438` / `data.bak-20261225-125438`，`ai-memory-mcp.service` active，/dashboard/summary 等接口返回 401（未带令牌）；前端产物 `index-uk3Tw4ie.js` + `index-DFw1kwMX.css`，备份 `index.html.bak-20261225-125542`，8443 入口 HTTP 200。
+- 仪表盘界面整理：应用配置页把「分权限令牌」并入配置种类表，通过「查看」打开签发 / 轮换 / 撤销窗口；配置前缀页改为按种类、页面字段、环境变量、当前来源四项分别筛选；记忆列表新增正文关键字搜索（`GET /dashboard/memories` 与 `memory_list` 支持 `keyword`，分页前子串过滤）；记忆详情在记忆列表页改为弹窗，各筛选输入框补一键清除按钮。待生成用例清单见 `docs/testing/2026-12-25-pending-scoped-token-page.md`、`docs/testing/2026-12-25-pending-env-map-filters.md`。
+- 23:17 前后端整包部署到 NAS 正式环境（分权限令牌窗口、配置前缀四项筛选、记忆列表正文搜索与界面调整上线）：后端备份 `app.bak-20261225-231710` / `data.bak-20261225-231710`，`ai-memory-mcp.service` active，/dashboard/summary 等接口返回 401（未带令牌）；前端产物 `index-TOO8cTYY.js` + `index-BjQEN7Cb.css`，备份 `index.html.bak-20261225-231807`，8443 入口 HTTP 200。
 
 ## 未发布 — 2026-12-24
 

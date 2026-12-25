@@ -4,6 +4,7 @@ import { Banner, FlashBanner } from './Banner.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { Pager } from './Pager.tsx'
 import { Button } from './ui/Button.tsx'
+import { ClearableInput } from './ui/ClearableInput.tsx'
 import { Select } from './ui/Select.tsx'
 import { REVIEW_TOOLS } from '../review.ts'
 import { ReviewSource } from './ReviewSource.tsx'
@@ -126,20 +127,24 @@ export function ReviewArchivePanel() {
         </label>
         <label className="grow">
           项目
-          <input
+          <ClearableInput
             value={draft.project}
             maxLength={256}
             placeholder="完整项目名"
-            onChange={(event) => updateDraft({ project: event.target.value })}
+            onChange={(value) => updateDraft({ project: value })}
+            onClear={() => updateDraft({ project: '' })}
+            clearLabel="清除项目筛选"
           />
         </label>
         <label>
           用户
-          <input
+          <ClearableInput
             value={draft.userId}
             maxLength={256}
             placeholder="完整用户 id"
-            onChange={(event) => updateDraft({ userId: event.target.value })}
+            onChange={(value) => updateDraft({ userId: value })}
+            onClear={() => updateDraft({ userId: '' })}
+            clearLabel="清除用户筛选"
           />
         </label>
         <div className="review-filter-actions">

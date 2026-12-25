@@ -270,6 +270,7 @@ export type MemoryListQuery = {
   includePrivate: boolean
   category?: string
   tags?: string
+  keyword?: string
   asOf?: string
   limit: number
   offset: number
@@ -286,6 +287,7 @@ export function listMemories(query: MemoryListQuery, token: string, signal: Abor
   if (query.includePrivate) params.set('include_private', 'true')
   if (query.category) params.set('category', query.category)
   if (query.tags) params.set('tags', query.tags)
+  if (query.keyword) params.set('keyword', query.keyword)
   if (query.asOf) params.set('as_of', query.asOf)
   return expectOk(send(`/dashboard/memories?${params}`, { token, signal, timeoutMs: 30_000 }))
 }
@@ -2140,5 +2142,85 @@ export function loadBriefCompressEval(
 ): Promise<BriefCompressEvalView> {
   return expectOk(
     send('/dashboard/brief-compress-eval', { token, signal, timeoutMs: 20_000 }),
+  )
+}
+
+export type ScopedToken = {
+  id: string
+  role: string
+  scope: string
+  project: string
+  label: string
+  expires_at: string
+  grace_until: string
+  revoked_at: string
+  rotated_to: string
+  created_at: string
+}
+
+export type ScopedTokenList = {
+  ok: boolean
+  count: number
+  tokens: ScopedToken[]
+}
+
+export type ScopedTokenIssued = {
+  ok: boolean
+  id: string
+  token: string
+  role: string
+  scope: string
+  project: string
+  label: string
+  expires_at: string
+  previous_id?: string
+  grace_until?: string
+}
+
+export function loadScopedTokens(token: string, signal: AbortSignal): Promise<ScopedTokenList> {
+  return expectOk(send('/dashboard/tokens', { token, signal, timeoutMs: 20_000 }))
+}
+
+export function createScopedToken(
+  body: {
+    role: string
+    scope: string
+    project?: string
+    expires_at?: string
+    label?: string
+  },
+  token: string,
+): Promise<ScopedTokenIssued> {
+  return expectOk(
+    send('/dashboard/tokens', { method: 'POST', body, token, timeoutMs: 20_000 }),
+  )
+}
+
+export function rotateScopedToken(
+  tokenId: string,
+  graceHours: number,
+  token: string,
+): Promise<ScopedTokenIssued> {
+  return expectOk(
+    send('/dashboard/tokens/rotate', {
+      method: 'POST',
+      body: { token_id: tokenId, grace_hours: graceHours },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
+export function revokeScopedToken(
+  tokenId: string,
+  token: string,
+): Promise<{ ok: boolean; id: string; revoked: boolean }> {
+  return expectOk(
+    send('/dashboard/tokens/revoke', {
+      method: 'POST',
+      body: { token_id: tokenId },
+      token,
+      timeoutMs: 20_000,
+    }),
   )
 }

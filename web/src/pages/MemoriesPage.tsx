@@ -7,6 +7,7 @@ import { ProjectField } from '../components/ProjectField.tsx'
 import { Pager } from '../components/Pager.tsx'
 import { ScopeSelect } from '../components/ScopeSelect.tsx'
 import { Button } from '../components/ui/Button.tsx'
+import { ClearableInput } from '../components/ui/ClearableInput.tsx'
 import { Select } from '../components/ui/Select.tsx'
 import {
   CATEGORIES,
@@ -72,6 +73,12 @@ export function MemoriesPage() {
     [setQuery],
   )
   const [tagsDraft, setTagsDraft, flushTags] = useDraftParam(tags, commitTags)
+  const keyword = params.get('keyword') ?? ''
+  const commitKeyword = useCallback(
+    (value: string) => setQuery({ keyword: value.trim() || null, offset: null }),
+    [setQuery],
+  )
+  const [keywordDraft, setKeywordDraft, flushKeyword] = useDraftParam(keyword, commitKeyword)
   const [rows, setRows] = useState<MemoryItem[]>([])
   const [total, setTotal] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -122,6 +129,7 @@ export function MemoriesPage() {
         includePrivate,
         category: category || undefined,
         tags: tags || undefined,
+        keyword: keyword || undefined,
         asOf: asOf || undefined,
         limit,
         offset,
@@ -155,6 +163,7 @@ export function MemoriesPage() {
     includePrivate,
     category,
     tags,
+    keyword,
     asOf,
     limit,
     offset,
@@ -181,7 +190,7 @@ export function MemoriesPage() {
       document.getElementById('mem-list')?.scrollIntoView({ block: 'start' })
     })
   }
-  const otherFilters = Boolean(category || tags || asOf || project || !includeGlobal)
+  const otherFilters = Boolean(category || tags || keyword || asOf || project || !includeGlobal)
   const empty = loading
     ? '正在读取…'
     : blocked
@@ -215,6 +224,20 @@ export function MemoriesPage() {
             onFlush={flushProject}
           />
         </label>
+        <label className="grow">
+          正文
+          <ClearableInput
+            value={keywordDraft}
+            placeholder="按正文内容搜索"
+            onChange={setKeywordDraft}
+            onClear={() => setKeywordDraft('')}
+            onBlur={() => flushKeyword()}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') flushKeyword()
+            }}
+            clearLabel="清除正文搜索"
+          />
+        </label>
         <label>
           类别
           <Select
@@ -229,15 +252,16 @@ export function MemoriesPage() {
         </label>
         <label>
           标签
-          <input
-            type="text"
+          <ClearableInput
             value={tagsDraft}
             placeholder="逗号分隔，全部命中"
-            onChange={(event) => setTagsDraft(event.target.value)}
+            onChange={setTagsDraft}
+            onClear={() => setTagsDraft('')}
             onBlur={() => flushTags()}
             onKeyDown={(event) => {
               if (event.key === 'Enter') flushTags()
             }}
+            clearLabel="清除标签筛选"
           />
         </label>
         <label>
@@ -303,7 +327,7 @@ export function MemoriesPage() {
       />
       <MemoryPanel
         id={params.get('id')}
-        presentation="drawer"
+        presentation="modal"
         onClose={() => setQuery({ id: null })}
         onOpenId={(next) => setQuery({ id: next })}
         onChanged={(message) => {
