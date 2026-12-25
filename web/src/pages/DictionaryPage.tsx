@@ -21,7 +21,6 @@ export function DictionaryPage() {
 
   return (
     <div className="page">
-      <p className="form-note">码值由代码定义；这里只改显示名、排序和启用状态，新增项会在同步后自动出现。</p>
       <section className="toolbar">
         <label>
           字典
@@ -43,7 +42,7 @@ export function DictionaryPage() {
       {error ? <Banner tone="bad" text={error} /> : null}
       {loading && types.length === 0 ? <p className="empty">正在读取…</p> : null}
       {!loading && types.length === 0 && !error ? (
-        <p className="empty">还没有字典数据。确认后端已经启动并完成代码同步。</p>
+        <p className="empty">还没有字典数据。</p>
       ) : null}
       {current ? (
         <>

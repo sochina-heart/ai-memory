@@ -108,8 +108,8 @@ export function MemoryHealthPage() {
               <p className="muted-hint">
                 {orphansOn
                   ? orphanCount === 0
-                    ? '图谱片段都能对上记忆库里的记录。'
-                    : `有 ${orphanCount} 条图谱片段在记忆库里找不到对应记录。`
+                    ? '图谱片段均有对应记忆。'
+                    : `${orphanCount} 条图谱片段缺少对应记忆。`
                   : '图谱未开启，这一项不计数。'}
               </p>
             </Card>

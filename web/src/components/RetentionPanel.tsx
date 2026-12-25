@@ -157,7 +157,7 @@ export function RetentionPanel() {
       setPass(result)
       setNotice(
         result.truncated
-          ? `这一轮标记了 ${result.invalidated ?? 0} 条。库还没看完，再执行一次会从停下的位置继续。`
+          ? `标记了 ${result.invalidated ?? 0} 条，未扫描完，可继续执行。`
           : `标记了 ${result.invalidated ?? 0} 条。`,
       )
       setReloadKey((value) => value + 1)
@@ -172,9 +172,6 @@ export function RetentionPanel() {
     <section className="config-block">
       {error ? <Banner tone="bad" text={error} onClose={() => setError(null)} /> : null}
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
-      <p className="help">
-        规则按项目、用户和类别匹配，空白表示不限。更具体的规则优先。执行只写入失效时间，不物理删除。受保护的记忆和核心槽不会被选中。已经过期的只列出来，仍由自动清理删除。
-      </p>
       {loading || !settings ? (
         <p className="empty">正在读取…</p>
       ) : (
@@ -207,6 +204,7 @@ export function RetentionPanel() {
               <input
                 value={String(settings.orphan_days)}
                 inputMode="numeric"
+                placeholder="0 表示不清理"
                 onChange={(event) =>
                   setSettings({ ...settings, orphan_days: Number(event.target.value) || 0 })
                 }
@@ -218,23 +216,24 @@ export function RetentionPanel() {
           </div>
           <p className="help">
             {settings.last_run ? `上次走完一轮：${settings.last_run}` : '还没有走完过一轮。'}
-            孤立事实天数填 0 表示不清理没有出处的事实。
           </p>
           <div className="fields review-filters">
             <label className="grow">
-              项目
+              <span className="sr-only">项目</span>
               <input
                 value={draft.project}
-                placeholder="留空表示不限"
+                aria-label="项目"
+                placeholder="项目（留空不限）"
                 maxLength={256}
                 onChange={(event) => setDraft({ ...draft, project: event.target.value })}
               />
             </label>
             <label>
-              用户
+              <span className="sr-only">用户</span>
               <input
                 value={draft.userId}
-                placeholder="留空表示不限"
+                aria-label="用户"
+                placeholder="用户（留空不限）"
                 maxLength={256}
                 onChange={(event) => setDraft({ ...draft, userId: event.target.value })}
               />
@@ -253,6 +252,7 @@ export function RetentionPanel() {
               <input
                 value={draft.ttl}
                 inputMode="numeric"
+                placeholder="天数"
                 onChange={(event) => setDraft({ ...draft, ttl: event.target.value })}
               />
             </label>
@@ -261,7 +261,7 @@ export function RetentionPanel() {
             </Button>
           </div>
           {rules.length === 0 ? (
-            <p className="empty">还没有规则。没有规则时，定时任务只会处理孤立事实。</p>
+            <p className="empty">还没有规则。</p>
           ) : (
             <div className="table-wrap-new">
               <table className="models-table retention-policy-table">
@@ -345,7 +345,7 @@ export function RetentionPanel() {
       {confirmApply ? (
         <ConfirmDialog
           title="标记这一轮命中的记忆"
-          body="会给超过保留天数和孤立事实写上失效时间。已经过期的不动。核心槽和受保护的记忆不会被选中。"
+          body="会给超期记忆写入失效时间，核心槽与受保护记忆不受影响。"
           confirmLabel="执行"
           danger
           busy={busy}

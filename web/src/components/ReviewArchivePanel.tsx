@@ -114,7 +114,6 @@ export function ReviewArchivePanel() {
 
   return (
     <section className="config-block">
-      <p className="help">超过审核过期小时的记录会移到这里；恢复后重新进入待审队列。</p>
       <div className="fields review-filters" role="group" aria-label="归档筛选">
         <label>
           来源

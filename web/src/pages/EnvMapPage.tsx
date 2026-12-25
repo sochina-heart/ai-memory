@@ -98,24 +98,17 @@ export function EnvMapPage() {
       {view ? (
         <Card title="配置前缀对照">
           <p className="help">
-            页面字段名与 <code>data/secrets.sqlite</code> 里保存的字段名都不带前缀；保存配置时按下面的环境变量名导出到进程环境。
-            当前前缀 <code>{view.prefix}</code>，共 <strong>{view.count}</strong> 个环境变量绑定。
-            密钥、密码和令牌字段只显示是否已配置，不返回值。
-          </p>
-          <p className="help">
-            兼容别名：{view.alias_enabled ? (
-              <code>{view.alias_prefixes.join(', ')}</code>
-            ) : (
-              '预留，尚未启用（ALIAS_PREFIXES 为空）'
-            )}
-            {' · '}密钥库：{view.key_ready ? '已就绪' : '未就绪'}
-            {' · '}配置覆盖层：{view.overlay_enabled ? '开启' : '关闭'}
+            前缀 <code>{view.prefix}</code> · 共 <strong>{view.count}</strong> 项
+            {' · '}别名：{view.alias_enabled ? <code>{view.alias_prefixes.join(', ')}</code> : '未启用'}
+            {' · '}密钥库：{view.key_ready ? '就绪' : '未就绪'}
+            {' · '}覆盖层：{view.overlay_enabled ? '开启' : '关闭'}
           </p>
           <div className="fields">
             <label>
-              种类
+              <span className="sr-only">种类</span>
               <ClearableInput
                 value={kindQuery}
+                aria-label="种类"
                 placeholder="种类名或标识"
                 onChange={setKindQuery}
                 onClear={() => setKindQuery('')}
@@ -123,9 +116,10 @@ export function EnvMapPage() {
               />
             </label>
             <label className="grow">
-              页面字段
+              <span className="sr-only">页面字段</span>
               <ClearableInput
                 value={fieldQuery}
+                aria-label="页面字段"
                 placeholder="字段名或说明"
                 onChange={setFieldQuery}
                 onClear={() => setFieldQuery('')}
@@ -133,9 +127,10 @@ export function EnvMapPage() {
               />
             </label>
             <label className="grow">
-              环境变量
+              <span className="sr-only">环境变量</span>
               <ClearableInput
                 value={envQuery}
+                aria-label="环境变量"
                 placeholder="环境变量名"
                 onChange={setEnvQuery}
                 onClear={() => setEnvQuery('')}

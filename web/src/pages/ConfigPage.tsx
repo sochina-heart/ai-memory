@@ -148,7 +148,6 @@ function SettingsModal({
     return (
       <label key={field.name} className={wide ? 'span-2' : undefined}>
         {field.label}
-        {field.optional && choices.length === 0 ? '（可留空）' : ''}
         {choices.length > 0 ? (
           <Select
             value={draft[field.name] ?? ''}
@@ -172,6 +171,7 @@ function SettingsModal({
             value={draft[field.name] ?? ''}
             disabled={locked || field.readonly}
             readOnly={field.readonly}
+            placeholder={field.optional ? '可留空' : undefined}
             onChange={(event) => onChange(field.name, event.target.value)}
           />
         )}
@@ -351,8 +351,8 @@ export function ConfigPage() {
       setDrafts(draftsFrom(next))
       setNotice(
         next.restart_required === false
-          ? '已保存，已生效。密钥不会再显示出来。'
-          : '已保存。重启服务后才会使用。密钥不会再显示出来。',
+          ? '已保存并生效。'
+          : '已保存，重启服务后生效。',
       )
       setError(null)
       return true
@@ -378,7 +378,7 @@ export function ConfigPage() {
       {view && !view.key_ready ? (
         <Banner
           tone="bad"
-          text="还没有解密密钥。部署时先运行 python -m app.migrate_secrets，它会生成 data/secrets.key 并把 .env 里的密钥迁入数据库。"
+          text="未生成解密密钥，先运行 python -m app.migrate_secrets。"
         />
       ) : null}
       {!view && !error ? <p className="empty">正在读取…</p> : null}

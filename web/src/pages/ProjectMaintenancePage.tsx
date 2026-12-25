@@ -58,7 +58,7 @@ function deleteText(payload: Record<string, unknown>, typed: string): string {
   return `已删除「${project}」的 ${count} 条记忆。`
 }
 
-/** 项目范围的两种不可逆操作放在一页：迁移是改归属，删除是清空，规则各列一张卡。 */
+/** 项目范围的两种不可逆操作放在一页：迁移改归属，删除清空。 */
 export function ProjectMaintenancePage() {
   const { token } = useSession()
   const [source, setSource] = useState('')
@@ -180,9 +180,6 @@ export function ProjectMaintenancePage() {
               />
             </label>
           </div>
-          <p className="muted-hint">
-            聚焦输入框会列出已有项目及记忆条数，也可以直接输入新的项目标识。源项目和目标项目不能相同。
-          </p>
           <Button variant="primary" disabled={migrateBusy || !migrateReady} onClick={askMigrate}>
             {migrateBusy ? '迁移中' : '开始迁移'}
           </Button>
@@ -199,34 +196,16 @@ export function ProjectMaintenancePage() {
               项目
               <ProjectField
                 value={project}
-                placeholder="选择或输入要删除的项目"
+                placeholder="选择项目，含核心记忆会一并删除"
                 onChange={setProject}
                 onSelect={setProject}
                 onFlush={noop}
               />
             </label>
           </div>
-          <p className="muted-hint">
-            会删掉这个项目下的全部记忆，包括核心记忆。留空会被当成全局，服务会拒绝。
-          </p>
           <Button variant="primary" disabled={deleteBusy || !deleteName} onClick={askDelete}>
             {deleteBusy ? '删除中' : '删除该项目'}
           </Button>
-        </Card>
-        <Card title="迁移规则">
-          <ul className="config-list">
-            <li>源项目下的全部记忆会改挂到目标项目，向量不会重新计算。</li>
-            <li>目标项目里已有相同正文的记忆会保留，源项目中的重复项会被删除（折叠）。</li>
-            <li>迁移会改写整个项目范围，不能自动回滚，建议先到「备份与恢复」做一次备份。</li>
-            <li>结果会显示移动、折叠和失败的条数。</li>
-          </ul>
-        </Card>
-        <Card title="删除规则">
-          <ul className="config-list">
-            <li>只作用于填写的这一个项目，向量库里对应的点会去掉。</li>
-            <li>中途失败时，已经删掉的条数仍会显示，其余记录保留。</li>
-            <li>建议先到「备份与恢复」做一次备份。这里不能自动恢复。</li>
-          </ul>
         </Card>
       </section>
       {migratePending ? (

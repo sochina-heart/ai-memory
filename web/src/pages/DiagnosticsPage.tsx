@@ -126,20 +126,17 @@ const VIEW_LABEL: Record<string, string> = Object.fromEntries(
 /** 面板头：标签已经说明当前视图，这里只留一句用途和右侧动作，不再重复标题。 */
 function DiagHead({
   title,
-  hint,
   children,
 }: {
   title: string
   hint?: string
   children?: ReactNode
 }) {
+  if (!children) return <h2 className="sr-only">{title}</h2>
   return (
     <header className="diag-head">
       <h2 className="sr-only">{title}</h2>
-      <div className="diag-head-text">
-        {hint ? <p>{hint}</p> : null}
-      </div>
-      {children ? <div className="diag-head-actions">{children}</div> : null}
+      <div className="diag-head-actions">{children}</div>
     </header>
   )
 }
@@ -216,11 +213,10 @@ function DetailDialog({
 }
 
 /** 诊断页统一的空状态：一句结论加一句下一步。 */
-function DiagEmpty({ title, hint }: { title: string; hint?: string }) {
+function DiagEmpty({ title }: { title: string; hint?: string }) {
   return (
     <div className="diag-empty">
       <strong>{title}</strong>
-      {hint ? <span>{hint}</span> : null}
     </div>
   )
 }
@@ -460,7 +456,7 @@ function AnswerPanel() {
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <DiagHead
         title="答案评测"
-        hint="用对话模型逐题判定：检索到的记忆能否支撑回答，以及每道题的排名与依据。"
+        hint="逐题判定记忆能否支撑回答"
       >
         <Button variant="primary" disabled={busy || view.running} onClick={run}>
           {view.running ? '评测中…' : '运行答案评测'}
@@ -500,7 +496,7 @@ function AnswerPanel() {
       <DiagMeta>
         {textOf(view.meta.ran_at) ? `上次运行 ${formatDateTime(textOf(view.meta.ran_at))} · ` : ''}
         模型 {textOf(summary.model) || textOf(view.meta.model) || '—'} · 取前{' '}
-        {countOf(view.top_k)} 条 · 报告落在 data/ 目录，不改变召回标尺。
+        {countOf(view.top_k)} 条。
       </DiagMeta>
       <Card
         title="逐题结果"
@@ -508,7 +504,7 @@ function AnswerPanel() {
         actions={<span className="diag-count">{view.results.length} 条</span>}
       >
         {view.results.length === 0 ? (
-          <DiagEmpty title="还没有逐题报告" hint="先运行一次评测，报告会写入服务端 data/ 目录。" />
+          <DiagEmpty title="还没有逐题报告" hint="先运行一次评测。" />
         ) : (
           <>
             <div className="diag-table">
@@ -659,7 +655,7 @@ function DiagnosisPanel() {
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <DiagHead
         title="诊断明细"
-        hint="把检索未命中、回答缺口和巡检标记逐条列出，和答案评测共用同一份报告。"
+        hint="汇总检索、回答与巡检缺口"
       >
         <Button variant="primary" disabled={busy || view.running} onClick={run}>
           {view.running ? '评测中…' : '运行答案评测'}
@@ -691,7 +687,7 @@ function DiagnosisPanel() {
       />
       <DiagMeta>
         {textOf(view.meta.ran_at) ? `上次运行 ${formatDateTime(textOf(view.meta.ran_at))} · ` : ''}
-        共 {items.length} 项 · 运行答案评测后会刷新这里，不会修改记忆。
+        共 {items.length} 项。
       </DiagMeta>
       <Card
         title="诊断条目"
@@ -699,7 +695,7 @@ function DiagnosisPanel() {
         actions={<span className="diag-count">{items.length} 项</span>}
       >
         {items.length === 0 ? (
-          <DiagEmpty title="没有需要提示的问题" hint="检索缺口、回答缺口和巡检标记都会出现在这里。" />
+          <DiagEmpty title="没有需要提示的问题" hint="先运行一次评测。" />
         ) : (
           <>
             <ul className="diag-diagnosis">
@@ -844,7 +840,7 @@ function GapPanel() {
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <DiagHead
         title="缺口聚类"
-        hint="把检索没命中的查询聚成主题簇，人工确认后可转成候选记忆草稿。"
+        hint="聚类未命中查询，可转成记忆草稿"
       >
         <Button variant="primary" disabled={busy || view.running} onClick={run}>
           {view.running ? '聚类中…' : '运行缺口聚类'}
@@ -866,7 +862,7 @@ function GapPanel() {
       />
       <DiagMeta>
         {textOf(view.meta.ran_at) ? `上次运行 ${formatDateTime(textOf(view.meta.ran_at))} · ` : ''}
-        回看 {view.days} 天 · 最多 {view.limit} 条 · 查询已过凭证脱敏，结果只读。
+        回看 {view.days} 天 · 最多 {view.limit} 条。
       </DiagMeta>
       <Card
         title="主题簇"
@@ -874,7 +870,7 @@ function GapPanel() {
         actions={<span className="diag-count">{view.clusters.length} 簇</span>}
       >
         {view.clusters.length === 0 ? (
-          <DiagEmpty title="还没有聚类结果" hint="先运行一次缺口聚类，主题簇会出现在这里。" />
+          <DiagEmpty title="还没有聚类结果" hint="先运行一次缺口聚类。" />
         ) : (
           <>
             <div className="diag-table">
@@ -1143,7 +1139,7 @@ function ConflictPanel() {
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <DiagHead
         title="冲突建议"
-        hint="巡检近重与矛盾记忆，只出建议；确认「取代/过时」才会标失效侧。"
+        hint="巡检近重与矛盾，确认后标记失效"
       >
         {view.reports.length > 1 ? (
           <label className="diag-select">
@@ -1187,7 +1183,7 @@ function ConflictPanel() {
       />
       <DiagMeta>
         {textOf(meta.ran_at) ? `上次运行 ${formatDateTime(textOf(meta.ran_at))} · ` : ''}
-        最多 {view.limit} 对 · 只出建议；确认「取代/过时」才会标失效侧，核心槽和受保护记忆不会被自动失效。
+        最多 {view.limit} 对。
       </DiagMeta>
       <Card
         title="建议"
@@ -1195,7 +1191,7 @@ function ConflictPanel() {
         actions={<span className="diag-count">{view.suggestions.length} 条</span>}
       >
         {view.suggestions.length === 0 ? (
-          <DiagEmpty title="还没有建议" hint="先运行一次巡检，建议会按动作和状态列在这里。" />
+          <DiagEmpty title="还没有建议" hint="先运行一次巡检。" />
         ) : (
           <>
             <div className="diag-table">
@@ -1444,7 +1440,7 @@ function InjectionPanel() {
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <DiagHead
         title="注入标记"
-        hint="写入和检索时给可疑文本打标，只标记、不拒绝、不改写，需要人工复核时再送审。"
+        hint="标记可疑文本，只记录不拦截"
       />
       <div className="diag-filters">
         <label className="diag-field">
@@ -1500,14 +1496,13 @@ function InjectionPanel() {
           { label: '记录数', value: countOf(view.count), tone: 'accent' },
         ]}
       />
-      <DiagMeta>只标记，不拒绝、不改写、不移出检索；需要人工复核时再点「送审」。</DiagMeta>
       <Card
         title="检测记录"
         className="diag-card"
         actions={<span className="diag-count">{view.records.length} 条</span>}
       >
         {view.records.length === 0 ? (
-          <DiagEmpty title="暂无命中记录" hint="低于阈值的文本不会出现在这里。" />
+          <DiagEmpty title="暂无命中记录" hint="先运行一次巡检。" />
         ) : (
           <>
             <div className="diag-table">
@@ -1687,8 +1682,8 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
         title={kind === 'rerank' ? '重排评测' : '注入评测'}
         hint={
           kind === 'rerank'
-            ? '对比 RRF 名次与本地重排后的名次，确认接入不会拖慢或拉低召回。'
-            : '用注入样例集量本地模型的召回与误报，先看正常文档会不会被误伤。'
+            ? '对比 RRF 名次与本地重排结果'
+            : '用注入样例集量召回与误报'
         }
       >
         {kind === 'injection' ? (
@@ -1770,9 +1765,11 @@ function OnnxEvalPanel({ kind }: { kind: 'rerank' | 'injection' }) {
         {!view.has_report ? (
           <DiagEmpty
             title="还没有报告"
-            hint={`可在服务器上运行${
-              kind === 'rerank' ? ' scripts/eval-rerank.py' : ' scripts/eval-injection.py'
-            } 生成一份。`}
+            hint={
+              kind === 'rerank'
+                ? '运行 scripts/eval-rerank.py 生成。'
+                : '运行 scripts/eval-injection.py 生成。'
+            }
           />
         ) : (
           <>
@@ -2104,7 +2101,7 @@ function RewriteEvalPanel() {
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <DiagHead
         title="改写评测"
-        hint="离线对比基线、改写、HyDE 和多查询，看 top1 与延迟的取舍。"
+        hint="离线对比各改写策略的 top1 与延迟"
       >
         <Button variant="primary" disabled={busy || view.running} onClick={run}>
           {view.running ? '评测中…' : '运行改写评测'}
@@ -2134,7 +2131,7 @@ function RewriteEvalPanel() {
         ]}
       />
       <DiagMeta>
-        运行时间 {formatDateTime(textOf(view.meta.ran_at)) || '—'} · 报告 {view.directory}/latest.json · 离线评测强制关闭产品改写，避免双重改写。
+        运行时间 {formatDateTime(textOf(view.meta.ran_at)) || '—'} · 报告 {view.directory}/latest.json
       </DiagMeta>
       <Card
         title="消融结果"
@@ -2144,7 +2141,7 @@ function RewriteEvalPanel() {
         {modeNames.length === 0 ? (
           <DiagEmpty
             title="还没有报告"
-            hint="点击「运行改写评测」或运行 scripts/eval-rewrite.py 生成一份。"
+            hint="运行一次改写评测或执行脚本生成。"
           />
         ) : (
           <div className="diag-table">
@@ -2350,7 +2347,7 @@ function BriefCompressPanel() {
     <div className="diag-panel">
       <DiagHead
         title="简报压缩"
-        hint="检查压缩后的简报是否保留关键标识，以及核心槽有没有被改动。"
+        hint="校验压缩简报是否保留关键标识"
       >
         <Button
           className="refresh"
@@ -2390,7 +2387,7 @@ function BriefCompressPanel() {
       <DiagMeta>
         运行时间 {formatDateTime(textOf(view.meta.ran_at)) || '—'} · 模型 {textOf(view.meta.llm_model) || '—'} · 字数{' '}
         {countOf(summary.total_before_chars)} → {countOf(summary.total_after_chars)} · 耗时{' '}
-        {countOf(summary.elapsed_ms)}ms · 回退 {summary.fallback === true ? '是' : '否'} · 报告在{' '}
+        {countOf(summary.elapsed_ms)}ms · 回退 {summary.fallback === true ? '是' : '否'} · 报告{' '}
         <code>{view.directory}/latest.json</code>
       </DiagMeta>
       <Card
@@ -2401,7 +2398,7 @@ function BriefCompressPanel() {
         {view.items.length === 0 ? (
           <DiagEmpty
             title="还没有报告"
-            hint="在服务器上运行 scripts/eval-brief-compress.py 生成一份。"
+            hint="运行一次简报压缩评测生成。"
           />
         ) : (
           <>
@@ -2574,7 +2571,7 @@ function TagSuggestPanel() {
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <DiagHead
         title="标签建议"
-        hint="给未打标签的记忆补标签、纠正明显错判的分类；采纳前不改记忆，撤回可恢复原值。"
+        hint="补齐标签、纠正错判分类"
       >
         {view.reports.length > 1 ? (
           <label className="diag-select">
@@ -2609,7 +2606,7 @@ function TagSuggestPanel() {
       />
       <DiagMeta>
         {textOf(meta.ran_at) ? '上次运行 ' + formatDateTime(textOf(meta.ran_at)) + ' · ' : ''}
-        每轮最多 {view.limit} 条 · 只出建议，采纳后才写入；模型失败或无变化的记忆不会出现在列表里。
+        每轮最多 {view.limit} 条。
       </DiagMeta>
       <Card
         title="建议"
@@ -2617,7 +2614,7 @@ function TagSuggestPanel() {
         actions={<span className="diag-count">{view.suggestions.length} 条</span>}
       >
         {view.suggestions.length === 0 ? (
-          <DiagEmpty title="还没有建议" hint="先运行一次，建议会按记忆列在这里。" />
+          <DiagEmpty title="还没有建议" hint="先运行一次任务。" />
         ) : (
           <>
             <div className="diag-table">
@@ -2875,7 +2872,7 @@ function FactAuditPanel() {
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <DiagHead
         title="事实校验"
-        hint="核对蒸馏事实与来源原文是否一致；疑点只标记并进审核队列，不改正文、不删除。"
+        hint="核对事实与原文，疑点进审核队列"
       >
         {view.reports.length > 1 ? (
           <label className="diag-select">
@@ -2915,7 +2912,7 @@ function FactAuditPanel() {
       />
       <DiagMeta>
         {textOf(meta.ran_at) ? '上次运行 ' + formatDateTime(textOf(meta.ran_at)) + ' · ' : ''}
-        每轮最多 {view.limit} 条 · 只标记疑点并进审核队列，采纳 / 驳回在「审核」页处理。
+        每轮最多 {view.limit} 条。
       </DiagMeta>
       <Card
         title="疑点事实"
@@ -2923,7 +2920,7 @@ function FactAuditPanel() {
         actions={<span className="diag-count">{view.findings.length} 条</span>}
       >
         {view.findings.length === 0 ? (
-          <DiagEmpty title="还没有疑点" hint="先运行一次，与来源原文不一致的事实会列在这里。" />
+          <DiagEmpty title="还没有疑点" hint="先运行一次事实核查。" />
         ) : (
           <>
             <div className="diag-table">
@@ -3095,7 +3092,7 @@ function TuningSuggestPanel() {
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <DiagHead
         title="参数调优"
-        hint="在冻结召回题面上离线扫描 RRF / MMR / 弃答参数，只出建议；人工应用后才写入检索配置并热生效。"
+        hint="离线扫描 RRF / MMR / 弃答参数"
       >
         {view.reports.length > 1 ? (
           <label className="diag-select">
@@ -3141,7 +3138,7 @@ function TuningSuggestPanel() {
       />
       <DiagMeta>
         {textOf(meta.ran_at) ? '上次运行 ' + formatDateTime(textOf(meta.ran_at)) + ' · ' : ''}
-        每轮最多 {view.limit} 组 · 基线用当前运行时参数；推荐需通过回归门禁且优于基线才给出。
+        每轮最多 {view.limit} 组。
         {view.reason ? ' ' + view.reason + '。' : ''}
         {applied
           ? ' 已应用：' +
@@ -3162,7 +3159,7 @@ function TuningSuggestPanel() {
         actions={<span className="diag-count">{view.candidates.length} 组</span>}
       >
         {rows.length === 0 ? (
-          <DiagEmpty title="还没有候选" hint="先运行一次，候选配置会按指标列在这里。" />
+          <DiagEmpty title="还没有候选" hint="先运行一次参数扫描。" />
         ) : (
           <div className="diag-table">
             <table className="diag-table-inner">
@@ -3310,7 +3307,7 @@ function GapQuestionsPanel() {
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <DiagHead
         title="缺口提问"
-        hint="把最新缺口聚类翻译成可以直接问用户的问题，附来源缺口行；只读导出，不写记忆。"
+        hint="把缺口聚类转成用户提问清单"
       >
         {view.reports.length > 1 ? (
           <label className="diag-select">
@@ -3345,7 +3342,7 @@ function GapQuestionsPanel() {
       />
       <DiagMeta>
         {textOf(meta.ran_at) ? '上次运行 ' + formatDateTime(textOf(meta.ran_at)) + ' · ' : ''}
-        每轮最多 {view.limit} 个簇 · 问题文本已过凭证与 PII 检查；回答继续走 memory_add，不在这里写入。
+        每轮最多 {view.limit} 个簇。
       </DiagMeta>
       <Card
         title="待补充问题"
@@ -3353,7 +3350,7 @@ function GapQuestionsPanel() {
         actions={<span className="diag-count">{view.questions.length} 条</span>}
       >
         {view.questions.length === 0 ? (
-          <DiagEmpty title="还没有问题" hint="先运行一次缺口聚类，再生成提问清单。" />
+          <DiagEmpty title="还没有问题" hint="先生成缺口聚类。" />
         ) : (
           <>
             <div className="diag-table">
@@ -3525,7 +3522,7 @@ function CrossScopePanel() {
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <DiagHead
         title="跨项目迁移"
-        hint="按共享标签找跨项目相似经验并让模型判断是否值得迁移；采纳后只写入目标项目 staging 并进审核队列。"
+        hint="跨项目相似经验，采纳后进审核队列"
       >
         {view.reports.length > 1 ? (
           <label className="diag-select">
@@ -3561,7 +3558,7 @@ function CrossScopePanel() {
       />
       <DiagMeta>
         {textOf(meta.ran_at) ? '上次运行 ' + formatDateTime(textOf(meta.ran_at)) + ' · ' : ''}
-        每轮最多 {view.limit} 条建议 · 只处理带标签的项目记忆；跳过私密、已失效、核心槽、摘要、文档块和已暂存条目。
+        每轮最多 {view.limit} 条。
       </DiagMeta>
       <Card
         title="迁移建议"
@@ -3569,7 +3566,7 @@ function CrossScopePanel() {
         actions={<span className="diag-count">{view.suggestions.length} 条</span>}
       >
         {view.suggestions.length === 0 ? (
-          <DiagEmpty title="还没有建议" hint="先运行一次，跨项目相似经验会按分数列在这里。" />
+          <DiagEmpty title="还没有建议" hint="先运行一次任务。" />
         ) : (
           <>
             <div className="diag-table">
@@ -3805,7 +3802,7 @@ function AiDecisionPanel() {
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       <DiagHead
         title="AI 决策汇总"
-        hint="汇总各诊断任务的最新报告。低影响且高置信的项可自动处理；清 staging、失效和合并只进待复核清单。"
+        hint="汇总各诊断报告与待复核项"
       >
         {view.reports.length > 1 ? (
           <label className="diag-select">
@@ -3839,7 +3836,7 @@ function AiDecisionPanel() {
       />
       <DiagMeta>
         {textOf(meta.ran_at) ? '上次运行 ' + formatDateTime(textOf(meta.ran_at)) + ' · ' : ''}
-        置信度门槛 {typeof meta.threshold === 'number' ? meta.threshold : '—'} · 本页只读，不新建写入通道。
+        置信度门槛 {typeof meta.threshold === 'number' ? meta.threshold : '—'}。
       </DiagMeta>
       <Card
         title="待复核清单"
@@ -3847,7 +3844,7 @@ function AiDecisionPanel() {
         actions={<span className="diag-count">{view.items.length} 条</span>}
       >
         {view.items.length === 0 ? (
-          <DiagEmpty title="还没有汇总" hint="打开定时任务「AI 决策汇总」或点立即汇总。" />
+          <DiagEmpty title="还没有汇总" hint="点「立即汇总」或开定时任务。" />
         ) : (
           <>
             <div className="diag-table">

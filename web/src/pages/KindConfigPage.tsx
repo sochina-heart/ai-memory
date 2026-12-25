@@ -46,15 +46,15 @@ const QUEUE_KINDS = new Set(['queue', 'nats'])
 function parserSaveMessage(mode: unknown, runAt: unknown): string {
   const clock = typeof runAt === 'string' ? runAt.trim().slice(0, 5) : ''
   if (mode === 'now') {
-    return '已保存。正在扫描这一条目录。文件有改动才会重新解析，没改过的跳过。'
+    return '已保存并开始扫描。'
   }
   if (mode === 'once' && clock) {
     return clockStillAhead(clock)
-      ? `已保存。今天 ${clock} 执行一次，跑完不再重复。文件有改动才会重新解析，没改过的跳过。`
-      : `已保存。今天的 ${clock} 已过，明天这个时刻执行一次。文件有改动才会重新解析，没改过的跳过。`
+      ? `已保存，今天 ${clock} 执行一次。`
+      : `已保存，今天 ${clock} 已过，明天此时执行一次。`
   }
   if (clock && (mode === 'daily' || mode === '' || mode == null)) {
-    return `已保存。每天 ${clock} 自动扫描。文件有改动才会重新解析，没改过的跳过。`
+    return `已保存，每天 ${clock} 自动扫描。`
   }
   return '已保存。没有填写执行时间，不会自动扫描。点「立即解析」才会跑。'
 }
@@ -282,15 +282,7 @@ function ConfigSectionModal({
       {/* 普通输入框（短字段） */}
       {shortPublic.map((field) =>
         field.name === 'run_at' && draft.run_mode === 'now' ? null : field.choices?.length ? (
-          <FormField
-            key={field.name}
-            label={field.label}
-            hint={
-              field.name === 'run_mode'
-                ? '立即执行在保存后扫描。定时执行每天重复。执行一次只跑一遍。'
-                : undefined
-            }
-          >
+          <FormField key={field.name} label={field.label}>
             <Select
               value={draft[field.name] ?? field.choices[0]}
               ariaLabel={field.label}
@@ -307,24 +299,18 @@ function ConfigSectionModal({
             />
           </FormField>
         ) : (
-          <FormField
-            key={field.name}
-            label={`${field.label}${field.optional ? '（可留空）' : ''}`}
-            hint={
-              field.name === 'run_at'
-                ? draft.run_mode === 'once'
-                  ? '到这个时刻执行一次，跑完不再重复。'
-                  : '每天这个时刻自动扫描。'
-                : field.name === 'suffixes'
-                  ? '留空按 md。多个用逗号分开，例如 md,txt。文件按文本读取。'
-                  : undefined
-            }
-          >
+          <FormField key={field.name} label={field.label}>
             <input
               type={field.input === 'time' ? 'time' : 'text'}
               step={field.input === 'time' ? 60 : undefined}
               value={draft[field.name] ?? ''}
-              placeholder={field.name === 'suffixes' ? 'md, txt' : undefined}
+              placeholder={
+                field.name === 'suffixes'
+                  ? '留空按 md，多个用逗号'
+                  : field.optional
+                    ? '可留空'
+                    : undefined
+              }
               disabled={locked}
               inputMode={
                 field.input === 'float'
@@ -354,14 +340,11 @@ function ConfigSectionModal({
 
       {/* 地址/路径这类长字段独占整行 */}
       {widePublic.map((field) => (
-        <FormField
-          key={field.name}
-          label={`${field.label}${field.optional ? '（可留空）' : ''}`}
-          wide
-        >
+        <FormField key={field.name} label={field.label} wide>
           <input
             value={draft[field.name] ?? ''}
             disabled={locked}
+            placeholder={field.optional ? '可留空' : undefined}
             inputMode={
                 field.input === 'float'
                   ? 'decimal'
@@ -376,16 +359,7 @@ function ConfigSectionModal({
 
       {wideSecret.map((field) =>
         field.name === 'url' && !needsUrl(draft) ? null : (
-          <FormField
-            key={field.name}
-            label={field.label}
-            wide
-            hint={
-              field.name !== 'url' || !maskedUrl
-                ? undefined
-                : '密码已脱敏：保留 *** 就沿用原密码，只改主机或端口也行；想换密码就把整条地址重填'
-            }
-          >
+          <FormField key={field.name} label={field.label} wide>
             <input
               type={field.name === 'url' ? 'text' : 'password'}
               autoComplete="new-password"
@@ -395,9 +369,11 @@ function ConfigSectionModal({
               placeholder={
                 field.name !== 'url'
                   ? undefined
-                  : activeKind.kind === 'nats'
-                    ? 'nats://'
-                    : 'redis:// 或 rediss://'
+                  : maskedUrl
+                    ? '保留 *** 沿用原密码'
+                    : activeKind.kind === 'nats'
+                      ? 'nats://'
+                      : 'redis:// 或 rediss://'
               }
             />
           </FormField>
@@ -971,7 +947,6 @@ function MergedSection({
 export function KindConfigPage({
   kindId,
   title,
-  lede,
   extraKindIds = [],
   allowMultiple = false,
   merged = false,
@@ -981,7 +956,6 @@ export function KindConfigPage({
 }: {
   kindId: string
   title: string
-  lede?: string
   extraKindIds?: string[]
   allowMultiple?: boolean
   merged?: boolean
@@ -1009,13 +983,12 @@ export function KindConfigPage({
 
   return (
     <div className="page">
-      {lede ? <p className="lede">{lede}</p> : null}
       {error ? <Banner tone="bad" text={error} /> : null}
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       {view && !view.key_ready ? (
         <Banner
           tone="bad"
-          text="还没有解密密钥。部署时先运行 python -m app.migrate_secrets，它会生成 data/secrets.key 并把 .env 里的密钥迁入数据库。"
+          text="还没有解密密钥，先运行 python -m app.migrate_secrets。"
         />
       ) : null}
       {!view && !error ? <p className="empty">正在读取…</p> : null}

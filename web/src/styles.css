@@ -3521,8 +3521,9 @@ p.empty {
   box-shadow: -10px 0 14px -12px rgba(18, 20, 50, 0.22);
 }
 
-.models-table.config-rows-table tbody tr.is-default td:last-child {
-  background: #f7fbff;
+.models-table.config-rows-table tbody tr.is-default td:last-child,
+.models-table.config-rows-table tbody tr.is-selected td:last-child {
+  background: var(--accent-soft);
 }
 
 .models-table.config-rows-table tbody tr:hover td:last-child {
@@ -4677,7 +4678,7 @@ label.switch .switch-state {
   --ink: #191b21;
   --ink-strong: #12141a;
   --muted: #5f646e;
-  --faint: #8b909b;
+  --faint: #6e7480;
   --line: #e4e6eb;
   --line-strong: #cfd3da;
   --control-border: rgba(16, 24, 40, 0.13);
@@ -8490,7 +8491,7 @@ html[data-theme='apple'] {
   --ink: #1d1d1f;
   --ink-strong: #1d1d1f;
   --muted: #6e6e73;
-  --faint: #8e8e93;
+  --faint: #7a7a80;
   --line: #e5e5ea;
   --line-strong: #d1d1d6;
   --control-border: rgba(0, 0, 0, 0.11);
@@ -8557,7 +8558,7 @@ html[data-theme='ocean'] {
   --ink: #112a3f;
   --ink-strong: #0b2032;
   --muted: #54708a;
-  --faint: #839bb0;
+  --faint: #627d95;
   --line: #d8e6f0;
   --line-strong: #c0d5e4;
   --control-border: rgba(17, 42, 63, 0.14);
@@ -8623,7 +8624,7 @@ html[data-theme='emerald'] {
   --ink: #122a20;
   --ink-strong: #0c2118;
   --muted: #567065;
-  --faint: #81988d;
+  --faint: #627a6f;
   --line: #dbe9e1;
   --line-strong: #c3d9cd;
   --control-border: rgba(18, 42, 32, 0.14);
@@ -8690,7 +8691,7 @@ html[data-theme='neon'] {
   --ink: #e7ecff;
   --ink-strong: #f4f6ff;
   --muted: #96a1c9;
-  --faint: #6b7599;
+  --faint: #8a95bb;
   --line: rgba(255, 255, 255, 0.09);
   --line-strong: rgba(255, 255, 255, 0.18);
   --control-border: rgba(255, 255, 255, 0.13);
@@ -8711,10 +8712,10 @@ html[data-theme='neon'] {
   --warn: #fbbf24;
   --warn-soft: rgba(251, 191, 36, 0.12);
   --warn-border: rgba(251, 191, 36, 0.32);
-  --btn-success: #10b981;
-  --btn-success-hover: #059669;
-  --btn-warning: #8b5cf6;
-  --btn-warning-hover: #7c3aed;
+  --btn-success: #047857;
+  --btn-success-hover: #036b4e;
+  --btn-warning: #7c3aed;
+  --btn-warning-hover: #6d28d9;
   --btn-danger: #e11d48;
   --btn-danger-hover: #be123c;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
@@ -8872,7 +8873,7 @@ html[data-theme='eyecare'] {
   --ink: #223529;
   --ink-strong: #18291e;
   --muted: #576d5d;
-  --faint: #7c9282;
+  --faint: #5f7866;
   --line: #c8dac2;
   --line-strong: #b2c9ac;
   --control-border: rgba(34, 53, 41, 0.16);
@@ -8939,7 +8940,7 @@ html[data-theme='github'] {
   --ink: #1f2328;
   --ink-strong: #1f2328;
   --muted: #59636e;
-  --faint: #818b98;
+  --faint: #6e7884;
   --line: #d1d9e0;
   --line-strong: #afb8c1;
   --control-border: #d1d9e0;
@@ -9473,4 +9474,635 @@ html[data-theme] .tabs button[aria-pressed='true']::after {
   html[data-theme] .history-filter input[type='date'] {
     width: 100%;
   }
+}
+
+/* ==========================================================================
+   视觉收敛：页面节奏、模块标题、筛选条与卡片留白
+   ========================================================================== */
+
+html[data-theme] .page {
+  padding-bottom: 64px;
+}
+
+html[data-theme] .page-tabs {
+  padding-top: 20px;
+}
+
+html[data-theme] .page-tabs + .page {
+  padding-top: 14px;
+}
+
+/* 模块标题统一：轻量、左对齐、与右侧操作同一基线 */
+html[data-theme] .overview-head {
+  margin-bottom: 12px;
+}
+
+html[data-theme] .overview-head h2,
+html[data-theme] .config-block > h2 {
+  margin: 0;
+  color: var(--ink-strong);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+html[data-theme] .config-block {
+  margin-top: 24px;
+}
+
+html[data-theme] .config-block > h2 {
+  margin-bottom: 10px;
+}
+
+/* 筛选条统一成轻量浅底：比内容卡片低一层，减少视觉噪音 */
+html[data-theme] .fields,
+html[data-theme] .history-filters,
+html[data-theme] .diag-filters {
+  gap: 8px 10px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+
+html[data-theme] .fields > label,
+html[data-theme] .history-filter > span,
+html[data-theme] .diag-field {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+html[data-theme] .diag-filters {
+  margin: 0;
+}
+
+/* 说明文字只做辅助，不再抢占版面 */
+html[data-theme] .help {
+  margin: 6px 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+html[data-theme] .muted-hint {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 诊断页头与空状态收紧 */
+html[data-theme] .diag-head {
+  margin-bottom: 4px;
+}
+
+html[data-theme] .diag-head-text p {
+  max-width: 60ch;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+html[data-theme] .diag-panel {
+  gap: 12px;
+  margin-top: 14px;
+}
+
+html[data-theme] .diag-empty {
+  gap: 4px;
+  padding: 30px 16px;
+}
+
+html[data-theme] .diag-empty span {
+  max-width: 44ch;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 卡片留白统一，标题层级一致 */
+html[data-theme] .card {
+  padding: 16px 18px;
+}
+
+html[data-theme] .card h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+html[data-theme] .card-head {
+  margin-bottom: 10px;
+}
+
+html[data-theme] .diag-card.card {
+  padding: 16px 18px;
+}
+
+/* 数据维护卡片去掉渐变与高色块，只用细色条区分危险操作 */
+html[data-theme] .maint .card {
+  gap: 10px;
+  padding: 16px;
+  background: var(--surface);
+}
+
+html[data-theme] .maint .card:hover {
+  background: var(--surface);
+}
+
+html[data-theme] .maint-card-head {
+  min-height: 0;
+}
+
+/* 表格与表单节奏略收紧 */
+html[data-theme] .models-table thead th {
+  padding: 10px 14px;
+  font-size: 11.5px;
+}
+
+html[data-theme] .models-table tbody td {
+  padding: 11px 14px;
+}
+
+html[data-theme] .model-form-body {
+  gap: 14px;
+}
+
+html[data-theme] .model-form-body--two-col {
+  column-gap: 16px;
+}
+
+html[data-theme] .model-form-body label {
+  gap: 6px;
+}
+
+/* 合并页标签条与页面之间留白一致 */
+html[data-theme] .tabs {
+  gap: 4px;
+}
+
+html[data-theme] .tabs button {
+  min-height: 36px;
+  padding: 0 12px;
+}
+
+@media (max-width: 560px) {
+  html[data-theme] .page {
+    padding-top: 18px;
+    padding-bottom: 48px;
+  }
+}
+
+/* ---------- 知识图谱页：工具栏、画布卡片与空状态 ---------- */
+
+html[data-theme] .graph-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+html[data-theme] .graph-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+
+.graph-toolbar-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.graph-toolbar-field input {
+  width: 112px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.graph-toolbar-field input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.graph-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.graph-toolbar .btn {
+  min-height: 36px;
+}
+
+html[data-theme] .graph-stage {
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+.graph-stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.graph-stage-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-strong);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.graph-stage-meta {
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.graph-stage-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.graph-stage-legend::before {
+  content: '';
+  width: 18px;
+  height: 2px;
+  border-radius: 2px;
+  background: #9db3d6;
+}
+
+html[data-theme] .graph-canvas-wrap {
+  height: clamp(460px, calc(100vh - 240px), 780px);
+  margin-top: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface);
+}
+
+html[data-theme] .graph-canvas {
+  background:
+    radial-gradient(circle at 1px 1px, var(--line) 1px, transparent 0) 0 0 / 22px 22px,
+    linear-gradient(180deg, var(--surface) 0%, var(--surface-2) 100%);
+}
+
+html[data-theme] .graph-empty {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 24px;
+  color: var(--muted);
+  text-align: center;
+  pointer-events: none;
+}
+
+.graph-empty svg {
+  width: 54px;
+  height: 54px;
+  margin-bottom: 4px;
+  color: var(--line-strong);
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.graph-empty strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.graph-empty span {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.graph-loading {
+  gap: 10px;
+}
+
+.graph-spinner {
+  width: 26px;
+  height: 26px;
+  border: 3px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: graph-spin 0.8s linear infinite;
+}
+
+@keyframes graph-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+html[data-theme] .graph-picked {
+  top: 12px;
+  right: 12px;
+  bottom: auto;
+  left: auto;
+  width: min(340px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+html[data-theme] .entity-admin {
+  margin-top: 0;
+  padding: 0;
+}
+
+.entity-admin > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 18px;
+  color: var(--ink-strong);
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
+}
+
+.entity-admin > summary::-webkit-details-marker {
+  display: none;
+}
+
+.entity-admin > summary::after {
+  content: '展开';
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.entity-admin[open] > summary {
+  border-bottom: 1px solid var(--line);
+}
+
+.entity-admin[open] > summary::after {
+  content: '收起';
+}
+
+.entity-admin-body {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px 18px;
+}
+
+.entity-admin-body .fields {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.entity-admin-body > h3 {
+  margin: 4px 0 0;
+}
+
+.entity-admin-body .help {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  html[data-theme] .graph-canvas-wrap {
+    height: 70vh;
+    min-height: 420px;
+  }
+
+  .graph-toolbar-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  html[data-theme] .graph-picked {
+    top: auto;
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    width: auto;
+    max-height: 58%;
+  }
+}
+
+.graph-toolbar label.graph-toolbar-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+
+/* ==========================================================================
+   合并页标签条与备份恢复页布局
+   ========================================================================== */
+
+/* 标签页外壳本身也是 .page，底部不再留下 64px 空白 */
+html[data-theme] .page.page-tabs {
+  padding-top: 16px;
+  padding-bottom: 0;
+}
+
+html[data-theme] .page-tabs + .page {
+  padding-top: 14px;
+}
+
+html[data-theme] .maint-four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 0;
+}
+
+html[data-theme] .maint-four .card {
+  padding: 15px 16px;
+  gap: 10px;
+}
+
+html[data-theme] .maint-four .maint-card-head {
+  align-items: center;
+}
+
+html[data-theme] .maint-four .maint-card-head h2 {
+  margin: 0;
+}
+
+.maint-card-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.maint-card-status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.maint-card-status.is-ok::before {
+  background: var(--good);
+  box-shadow: 0 0 0 3px var(--good-soft);
+}
+
+.maint-card-status.is-idle::before {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px var(--warn-soft);
+}
+
+.maint-card-status b {
+  margin-left: auto;
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-theme] .maint-four .maint-field input {
+  min-height: 36px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+
+html[data-theme] .maint-four .card > .btn.maint-action {
+  width: 100%;
+  min-height: 34px;
+  margin-top: auto;
+}
+
+html[data-theme] .maint-four .card > .banner {
+  margin: 0;
+}
+
+html[data-theme] .maint-four + .config-block {
+  margin-top: 20px;
+}
+
+@media (max-width: 1150px) {
+  html[data-theme] .maint-four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  html[data-theme] .maint-four {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* 独立页面顶部留白同标签页对齐，且首个区块不再叠加额外上边距 */
+html[data-theme] .page {
+  padding-top: 24px;
+}
+
+html[data-theme] .page > :first-child {
+  margin-top: 0;
+}
+
+/* ==========================================================================
+   跨主题修正：仍写死浅色的标签、图标按钮与悬浮控件
+   ========================================================================== */
+
+html[data-theme] .type-badge.kind,
+html[data-theme] .type-badge.type-embedding {
+  border-color: var(--good-border);
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+html[data-theme] .type-badge.type-rerank {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+html[data-theme] .search-input-wrap .search-icon {
+  color: var(--faint);
+}
+
+html[data-theme] .clear-button:hover {
+  background: var(--surface-3);
+}
+
+html[data-theme] .chrome-side .clear-button:hover,
+html[data-theme] .chrome-top .clear-button:hover {
+  background: var(--chrome-hover);
+}
+
+html[data-theme] .icon-btn {
+  border-color: var(--control-border);
+  color: var(--muted);
+}
+
+html[data-theme] .pager button:disabled {
+  border-color: var(--line);
+  color: var(--faint);
+}
+
+html[data-theme] .side-reveal {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+html[data-theme] .side-reveal:hover {
+  border-color: var(--accent-line);
+  background: var(--surface-2);
+  color: var(--accent);
 }

@@ -122,7 +122,7 @@ export function CorePage() {
           {loading ? '读取中' : '刷新'}
         </Button>
       </section>
-      {dirty ? <p className="help">项目还没应用，写操作先等这一下。</p> : null}
+      {dirty ? <p className="help">项目未应用，暂不能写入。</p> : null}
       {error ? <Banner tone="bad" text={error} /> : null}
       {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
       {loading && !data ? <p className="empty">正在读取…</p> : null}
@@ -232,9 +232,7 @@ function SlotCard({
           上限 {limit} 字
           {open ? ` · 当前 ${length}` : current ? ` · 已用 ${codePointLength(current)}` : ''}
         </p>
-      ) : (
-        <p className="help">上限以后端返回的 limits 为准。</p>
-      )}
+      ) : null}
       {current ? <p className="pre">{current}</p> : <p>未设置</p>}
       <div className="row-actions">
         {current ? <CopyButton text={current} label="复制" /> : null}

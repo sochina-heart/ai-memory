@@ -176,15 +176,12 @@ function ModelFormModal({
         )}
       </FormField>
 
-      <FormField
-        label="名字"
-        hint={isNew ? '以字母或数字开头，可包含字母、数字、点、下划线和连字符' : undefined}
-      >
+      <FormField label="名字">
         <input
           value={draft.name}
           disabled={locked || !isNew}
           onChange={(event) => patch('name', event.target.value)}
-          placeholder="例如 my-llm-01"
+          placeholder={isNew ? '字母/数字开头，可含 . _ -' : undefined}
         />
       </FormField>
 
@@ -218,18 +215,14 @@ function ModelFormModal({
         />
       </FormField>
 
-      <FormField
-        label="密钥"
-        wide
-        hint={isNew ? '密钥保存后不会再回显' : '密钥留空表示不变'}
-      >
+      <FormField label="密钥" wide>
         <input
           type="password"
           autoComplete="new-password"
           value={draft.api_key}
           disabled={locked}
           onChange={(event) => patch('api_key', event.target.value)}
-          placeholder="sk-..."
+          placeholder={isNew ? '保存后不回显' : '留空表示不变'}
         />
       </FormField>
 
@@ -248,9 +241,6 @@ function ModelFormModal({
             disabled={locked}
             onChange={setForEval}
           />
-          <p className="muted-hint span-2 eval-switch-hint">
-            只给造题脚本用。勾上后，其他语言模型的这项会取消，默认模型不变。
-          </p>
         </>
       ) : null}
     </ConfigFormModal>
@@ -376,7 +366,7 @@ export function ModelsPage() {
       {view && !view.key_ready ? (
         <Banner
           tone="bad"
-          text="还没有解密密钥。部署时先运行 python -m app.migrate_secrets，它会生成 data/secrets.key 并把 .env 里的密钥迁入数据库。"
+          text="还没有解密密钥，先运行 python -m app.migrate_secrets。"
         />
       ) : null}
       {!view && !error ? <p className="empty">正在读取…</p> : null}

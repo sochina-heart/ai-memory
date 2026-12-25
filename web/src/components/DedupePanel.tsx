@@ -398,8 +398,7 @@ export function DedupePanel() {
             <p className="dedupe-tool-summary">{preReviewText(preReview)}</p>
             <p className="muted-hint">
               定时：{preReview.enabled ? '开' : '关'}
-              {preReview.enabled ? ` · 每 ${durationText(preReview.interval)}` : ''} · 在「定时任务 → 近重
-              AI 预审」修改开关和频率，只生成建议，不自动合并。
+              {preReview.enabled ? ` · 每 ${durationText(preReview.interval)}` : ''}
             </p>
             {preReview.report ? <p className="mono scope dedupe-tool-report">{preReview.report}</p> : null}
           </div>
@@ -432,7 +431,6 @@ export function DedupePanel() {
             />
           </label>
         </div>
-        <p className="help">合并只把没被选中的那条标成失效，不从库里删掉。受保护的记忆和核心槽不能被合并掉。定时任务「存量近重」默认每天扫一次并写入候选，不自动合并。</p>
       </div>
       {!records || records.length === 0 ? (
         <p className="empty">

@@ -98,7 +98,7 @@ export function TimelinePage() {
     <div className="page wide">
       <section className="fields">
         <label className="project-label">
-          项目
+          <span className="sr-only">项目</span>
           <ProjectField
             value={projectDraft}
             onChange={setProjectDraft}
@@ -107,9 +107,10 @@ export function TimelinePage() {
           />
         </label>
         <label className="grow">
-          实体
+          <span className="sr-only">实体</span>
           <ClearableInput
             value={entityDraft}
+            aria-label="实体"
             placeholder="在正文里匹配"
             maxLength={80}
             onChange={setEntityDraft}
@@ -151,7 +152,7 @@ export function TimelinePage() {
       ) : null}
       {data?.note === 'qdrant_unavailable' ? <Banner text="向量库不可用，时间线是空的。" /> : null}
       {!loading && !error && !scopeBlocked && !asOfInvalid && chains.length === 0 ? (
-        <p className="help">这个范围里没有可列出的版本链。私密记忆不在这里。</p>
+        <p className="help">这个范围内没有版本链。</p>
       ) : null}
       <div className="timeline">
         {chains.map((chain) => (

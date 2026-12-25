@@ -171,9 +171,9 @@ export function EntityAdminPanel({
   }
 
   return (
-    <section className="card entity-admin">
-      <h2>实体别名与合并</h2>
-      <p className="help">别名只记名字。合并会把选中实体的关系挪到目标 uuid，然后删掉源实体，并记下被带走的事实。无主实体是没有关系、也没有被片段提及的节点。</p>
+    <details className="card entity-admin">
+      <summary>实体别名与合并</summary>
+      <div className="entity-admin-body">
       {error ? <Banner tone="bad" text={error} /> : null}
       {data?.note ? <Banner text={data.note} /> : null}
       <div className="fields">
@@ -214,9 +214,6 @@ export function EntityAdminPanel({
         <p className="help">还没有别名。</p>
       )}
       <h3>AI 对齐建议</h3>
-      <p className="help">
-        先用名称相似度筛出候选对，再由对话模型判断是否同义 / 缩写 / 别名。只出建议；采纳只写别名表，不改图、不删实体，可撤回。
-      </p>
       {alignError ? <Banner tone="bad" text={alignError} /> : null}
       {alignNotice ? <Banner text={alignNotice} /> : null}
       <div className="fields">
@@ -348,6 +345,7 @@ export function EntityAdminPanel({
           onCancel={() => setPending(null)}
         />
       ) : null}
-    </section>
+      </div>
+    </details>
   )
 }

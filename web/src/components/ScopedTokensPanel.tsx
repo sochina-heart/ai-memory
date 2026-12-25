@@ -238,7 +238,6 @@ export function ScopedTokensPanel({ onClose }: { onClose: () => void }) {
         footer={<Button onClick={onClose}>关闭</Button>}
       >
         <div className="dialog-body">
-          <p className="form-note">签发只读或可写的分权限令牌。明文只显示一次，列表不返回明文。</p>
           {error ? <Banner tone="bad" text={error} /> : null}
           {notice ? <FlashBanner text={notice} onClose={() => setNotice(null)} /> : null}
           <div className="toolbar">
@@ -451,7 +450,6 @@ export function ScopedTokensPanel({ onClose }: { onClose: () => void }) {
               void onRotate()
             }}
           >
-            <p className="form-note">会签发一把新令牌。旧令牌在宽限结束前仍可用，之后作废。</p>
             <label>
               宽限小时
               <input
@@ -478,7 +476,6 @@ export function ScopedTokensPanel({ onClose }: { onClose: () => void }) {
             </>
           }
         >
-          <p className="form-note">关闭后无法再查看明文。列表里只保留编号和权限。</p>
           <p className="pre mono">{issued.token}</p>
         </Modal>
       ) : null}

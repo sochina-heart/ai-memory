@@ -57,7 +57,7 @@ export function ActivityPage() {
     if (dayInvalid) {
       setLoading(false)
       setReport(null)
-      setError('日期需要是 YYYY-MM-DD，这次没有发请求。')
+      setError('日期格式为 YYYY-MM-DD。')
       return
     }
     const controller = new AbortController()
@@ -136,10 +136,10 @@ export function ActivityPage() {
     : error
       ? '没有可显示的记录。'
       : filtered && (report?.summary.total ?? 0) > 0
-        ? '没有符合当前筛选的调用。这些记录是被筛掉的，不是这一天没有调用。'
+        ? '没有符合筛选的调用。'
         : (report?.summary.total ?? 0) > 0
           ? '这一页没有记录。'
-          : '这一天还没有调用。记录从服务开启后开始，不回放旧日志。'
+          : '这一天还没有调用。'
 
   return (
     <div className="page wide">
@@ -204,9 +204,6 @@ export function ActivityPage() {
       </section>
 
       {error ? <Banner tone="bad" text={error} /> : null}
-      {report?.truncated ? (
-        <p className="banner">这一天的记录很长，表格和小时分布只显示最近 2000 条。上方的总数仍是全天。</p>
-      ) : null}
 
       <section className="overview card">
         <header className="overview-head">

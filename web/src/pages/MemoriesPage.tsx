@@ -103,7 +103,7 @@ export function MemoriesPage() {
 
   useEffect(() => {
     if (scopeBlocked) {
-      setBlocked('范围选了「仅当前项目」但没填 project。请填写 project 后再查询。这次没有发请求。')
+      setBlocked('「仅当前项目」需要填写项目。')
       setRows([])
       setTotal(0)
       setError(null)
@@ -113,7 +113,7 @@ export function MemoriesPage() {
     if (categoryInvalid || asOfInvalid) {
       setBlocked(null)
       setRows([])
-      setError(categoryInvalid ? '类别不在可选范围内，这次没有发请求。' : '回看日期需要是 YYYY-MM-DD，这次没有发请求。')
+      setError(categoryInvalid ? '类别无效。' : '日期格式为 YYYY-MM-DD。')
       setLoading(false)
       return
     }
@@ -199,21 +199,21 @@ export function MemoriesPage() {
         ? '没有可显示的记录。'
         : rows.length > 0 && visibleRows.length === 0
           ? only === 'cold'
-            ? '本页没有冷藏记忆。只看冷藏按当前页筛，翻页可能还有。'
+            ? '本页无冷藏记忆。'
             : only === 'private'
-              ? '本页没有私密记忆。只看私密按当前页筛，翻页可能还有。'
-              : `本页没有「${label('memory_status', status, MEMORY_STATUS_LABELS[status])}」状态的记录。状态筛选只作用于当前页，翻页可能还有。`
+              ? '本页无私密记忆。'
+              : `本页无「${label('memory_status', status, MEMORY_STATUS_LABELS[status])}」状态记录。`
           : !includePrivate && !includeCold
-            ? '私密和冷藏记忆默认不在列表里。在「范围」里选「冷藏」「私密」或「全部包含」后才会出现。这是被筛选隐藏，列表为空不代表记忆库是空的。'
+            ? '私密和冷藏记忆默认隐藏，请在「范围」中开启。'
             : otherFilters
-              ? '当前筛选没有列出记忆。这是被筛掉的，列表为空不代表记忆库是空的。'
+              ? '当前筛选没有匹配的记忆。'
               : '没有记录。'
 
   return (
     <div className="page wide">
       <section className="fields">
         <label className="project-label">
-          项目
+          <span className="sr-only">项目</span>
           <ProjectField
             value={projectDraft}
             placeholder={allProjects ? '全部项目' : '留空为 global'}
@@ -225,9 +225,10 @@ export function MemoriesPage() {
           />
         </label>
         <label className="grow">
-          正文
+          <span className="sr-only">正文</span>
           <ClearableInput
             value={keywordDraft}
+            aria-label="正文"
             placeholder="按正文内容搜索"
             onChange={setKeywordDraft}
             onClear={() => setKeywordDraft('')}
@@ -251,10 +252,11 @@ export function MemoriesPage() {
           />
         </label>
         <label>
-          标签
+          <span className="sr-only">标签</span>
           <ClearableInput
             value={tagsDraft}
-            placeholder="逗号分隔，全部命中"
+            placeholder="标签，逗号分隔"
+            aria-label="标签"
             onChange={setTagsDraft}
             onClear={() => setTagsDraft('')}
             onBlur={() => flushTags()}
@@ -294,9 +296,6 @@ export function MemoriesPage() {
           only={only}
           onChange={setQuery}
         />
-        {project.trim() && includeGlobal && !includeCold && !includePrivate && !only ? (
-          <span className="scope-hint">只看项目请选「仅当前项目」</span>
-        ) : null}
         <Button variant="primary" className="refresh" disabled={loading} onClick={() => setReloadKey((value) => value + 1)}>
           {loading ? '读取中' : '刷新'}
         </Button>

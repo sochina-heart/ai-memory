@@ -241,11 +241,12 @@ export function GraphPage() {
 
   return (
     <div className="page wide graph-page">
-      <section className="fields graph-toolbar">
-        <label>
-          上限
+      <section className="graph-toolbar">
+        <label className="graph-toolbar-field">
+          <span>节点上限</span>
           <input
             type="number"
+            aria-label="节点上限"
             min={10}
             max={2000}
             step={10}
@@ -257,68 +258,91 @@ export function GraphPage() {
           />
         </label>
         <Button variant="primary" disabled={busy} onClick={() => void run()}>
-          {busy ? '加载中' : '加载图谱'}
+          {busy ? '加载中…' : '加载图谱'}
         </Button>
-        <Button variant="default" disabled={!stat} onClick={toggleLabels}>
-          {showLabels ? '隐藏名称' : '显示名称'}
-        </Button>
-        <Button variant="default" disabled={!stat} onClick={fit}>
-          适配视图
-        </Button>
-        <Button variant="default" disabled={!stat} onClick={exportPng}>
-          导出 PNG
-        </Button>
+        <div className="graph-toolbar-actions">
+          <Button variant="default" size="sm" disabled={!stat} onClick={toggleLabels}>
+            {showLabels ? '隐藏名称' : '显示名称'}
+          </Button>
+          <Button variant="default" size="sm" disabled={!stat} onClick={fit}>
+            适配视图
+          </Button>
+          <Button variant="default" size="sm" disabled={!stat} onClick={exportPng}>
+            导出 PNG
+          </Button>
+        </div>
       </section>
-
-      <p className="help">
-        后端用配置里的图库凭据直查 Entity → RELATES_TO → Entity；点节点看实体摘要和它发出的关系事实，连线悬停看具体事实。
-      </p>
-      <EntityAdminPanel sourceId={picked?.id ?? ''} sourceName={picked?.name ?? ''} onMerged={() => void run()} />
 
       {error ? <Banner tone="bad" text={error} /> : null}
       {note ? <Banner text={note} /> : null}
 
-      <div className="graph-canvas-wrap">
-        <div ref={mountRef} className="graph-canvas" />
-        {picked ? (
-          <div className="graph-picked">
-            <div className="graph-picked-head">
-              <b>{picked.name}</b>
-              <button
-                type="button"
-                className="graph-picked-close"
-                onClick={() => {
-                  setPicked(null)
-                  networkRef.current?.unselectAll()
-                }}
-                aria-label="关闭"
-              >
-                ×
-              </button>
+      <section className="graph-stage" aria-label="知识图谱画布">
+        <header className="graph-stage-head">
+          <div className="graph-stage-title">
+            实体关系
+            <span className="graph-stage-meta">
+              {busy ? '加载中…' : stat ? `${stat.nodes} 节点 · ${stat.edges} 关系` : '未加载'}
+            </span>
+          </div>
+          <span className="graph-stage-legend">RELATES_TO</span>
+        </header>
+        <div className="graph-canvas-wrap">
+          <div ref={mountRef} className="graph-canvas" />
+          {!stat && !busy ? (
+            <div className="graph-empty">
+              <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                <circle cx="12" cy="14" r="5" />
+                <circle cx="36" cy="12" r="5" />
+                <circle cx="26" cy="36" r="5" />
+                <path d="m16.5 15.5 15-2.5M14.5 18.5l9 13M33.5 16l-5.5 15.5" />
+              </svg>
+              <strong>尚未加载图谱</strong>
+              <span>点上方「加载图谱」查看实体关系</span>
             </div>
-            <p className="graph-picked-meta">{picked.degree} 条关系</p>
-            {picked.summary ? <p className="graph-picked-summary">{picked.summary}</p> : null}
-            {picked.facts.length ? (
-              <ul className="graph-picked-facts">
-                {picked.facts.map((fact) => (
-                  <li key={fact}>{fact}</li>
-                ))}
-              </ul>
-            ) : (
-              <p className="graph-picked-meta">这个实体只作为关系终点出现，没有发出的事实。</p>
-            )}
-          </div>
-        ) : null}
-        {stat ? (
-          <div className="graph-legend">
-            <b>
-              {stat.nodes} 节点 / {stat.edges} 关系
-            </b>
-            <span>RELATES_TO</span>
-          </div>
-        ) : null}
-        {!stat && !busy ? <p className="graph-empty">点「加载图谱」拉取实体关系</p> : null}
-      </div>
+          ) : null}
+          {busy && !stat ? (
+            <div className="graph-empty graph-loading">
+              <span className="graph-spinner" aria-hidden="true" />
+              <span>正在加载图谱…</span>
+            </div>
+          ) : null}
+          {picked ? (
+            <aside className="graph-picked">
+              <div className="graph-picked-head">
+                <b>{picked.name}</b>
+                <button
+                  type="button"
+                  className="graph-picked-close"
+                  onClick={() => {
+                    setPicked(null)
+                    networkRef.current?.unselectAll()
+                  }}
+                  aria-label="关闭"
+                >
+                  ×
+                </button>
+              </div>
+              <p className="graph-picked-meta">{picked.degree} 条关系</p>
+              {picked.summary ? <p className="graph-picked-summary">{picked.summary}</p> : null}
+              {picked.facts.length ? (
+                <ul className="graph-picked-facts">
+                  {picked.facts.map((fact) => (
+                    <li key={fact}>{fact}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="graph-picked-meta">只有入边，没有发出的事实。</p>
+              )}
+            </aside>
+          ) : null}
+        </div>
+      </section>
+
+      <EntityAdminPanel
+        sourceId={picked?.id ?? ''}
+        sourceName={picked?.name ?? ''}
+        onMerged={() => void run()}
+      />
     </div>
   )
 }

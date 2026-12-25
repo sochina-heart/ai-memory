@@ -45,7 +45,7 @@ export function CryptoPage() {
       {view && !view.key_ready ? (
         <Banner
           tone="bad"
-          text="还没有解密密钥。部署时先运行 python -m app.migrate_secrets，它会生成 data/secrets.key 并把 .env 里的密钥迁入数据库。"
+          text="还没有解密密钥，先运行 python -m app.migrate_secrets。"
         />
       ) : null}
       {!view && !error ? <p className="empty">正在读取…</p> : null}
@@ -77,15 +77,10 @@ export function CryptoPage() {
                   inputMode="numeric"
                   value={days}
                   disabled={locked}
+                  placeholder="天数"
                   onChange={(event) => setDays(event.target.value)}
                 />
               </label>
-
-              {crypto.key_in_environment ? (
-                <p className="form-note span-2">
-                  解密密钥来自环境变量 AI_MEMORY_SECRETS_KEY，定时轮换已停。去掉它、只留 data/secrets.key 才能轮换。
-                </p>
-              ) : null}
 
               <div className="crypto-meta span-2">
                 <div>

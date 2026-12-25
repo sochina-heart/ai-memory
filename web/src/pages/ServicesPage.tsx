@@ -38,7 +38,6 @@ export function ServicesPage() {
         <KindConfigPage
           kindId="graphiti"
           title="Graphiti"
-          lede="实体边写在这个库。"
           allowMultiple
           showFields={['uri', 'user', 'database']}
         />

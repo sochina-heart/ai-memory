@@ -262,10 +262,6 @@ function JobModal({
     >
       {viewingLogs ? (
         <div className="dialog-body">
-          <p className="muted-hint">
-            每次运行写一份 data/{job.key}/&lt;编号&gt;.json，编号从 1
-            开始自增；点一行可看完整内容。这里只列最新的 100 份。
-          </p>
           {logsError ? <Banner tone="bad" text={logsError} /> : null}
           {loadingLogs && logs.length === 0 ? (
             <p className="empty">正在读取…</p>
@@ -340,7 +336,6 @@ function JobModal({
             ) : (
               <label key={field.name}>
                 {field.label}
-                {field.optional ? "（可留空）" : ""}
                 <input
                   inputMode={
                     field.input === "float"
@@ -356,15 +351,14 @@ function JobModal({
                       ? "HH:MM"
                       : field.name.endsWith("_at")
                         ? "HH:MM"
-                        : undefined
+                        : field.low !== undefined || field.high !== undefined
+                          ? `${field.low ?? 0}–${field.high ?? "—"}`
+                          : field.optional
+                            ? "可留空"
+                            : undefined
                   }
                   onChange={(event) => patch(field.name, event.target.value)}
                 />
-                {field.low !== undefined || field.high !== undefined ? (
-                  <span className="muted-hint">
-                    范围 {field.low ?? "—"} 到 {field.high ?? "—"}
-                  </span>
-                ) : null}
               </label>
             ),
           )}
@@ -429,9 +423,6 @@ function StaggerBar({
         <Button size="sm" type="submit" disabled={busy}>
           保存错峰
         </Button>
-        <span className="muted-hint">
-          相邻优先级任务按该间隔依次错开，保存后动态生效；日终总结与每日备份仍按固定钟点。
-        </span>
       </form>
       {localError ? <Banner tone="bad" text={localError} /> : null}
     </section>
@@ -597,10 +588,11 @@ export function SchedulesPage() {
         </header>
         <div className="fields">
           <label className="grow">
-            筛选
+            <span className="sr-only">筛选</span>
             <ClearableInput
               value={query}
               placeholder="按任务名、标识或节奏筛选"
+              aria-label="筛选"
               onChange={setQuery}
               onClear={() => setQuery('')}
               clearLabel="清除任务筛选"

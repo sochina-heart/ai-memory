@@ -135,7 +135,7 @@ export function SearchPage() {
 
   useEffect(() => {
     if (scopeBlocked) {
-      setBlocked('范围选了「仅当前项目」但没填 project。请填写 project 后再查询。这次没有发请求。')
+      setBlocked('「仅当前项目」需要填写 project。')
       setData(null)
       setError(null)
       setLoading(false)
@@ -384,9 +384,11 @@ export function SearchPage() {
       <section className={view === 'brief' ? 'fields' : 'fields fields-search'}>
         {view !== 'brief' ? (
           <label className="grow">
-            查询
+            <span className="sr-only">查询</span>
             <ClearableInput
               value={queryDraft}
+              placeholder="输入查询内容…"
+              aria-label="查询"
               onChange={setQueryDraft}
               onClear={() => setQueryDraft('')}
               onBlur={() => flushQuery()}
@@ -395,8 +397,9 @@ export function SearchPage() {
           </label>
         ) : null}
         <label className="project-label">
-          项目
+          <span className="sr-only">项目</span>
           <ProjectField
+            placeholder="项目（留空看全局）"
             value={projectDraft}
             onChange={setProjectDraft}
             onSelect={commitProject}
@@ -454,9 +457,6 @@ export function SearchPage() {
           onChange={setQuery}
           brief={view === 'brief'}
         />
-        {project.trim() && includeGlobal && !includeCold && !includePrivate && !only ? (
-          <span className="scope-hint">只看项目请选「仅当前项目」</span>
-        ) : null}
         <Button variant="primary" className="refresh" disabled={loadingNow} onClick={() => setReloadKey((value) => value + 1)}>
           {loadingNow ? '读取中' : '刷新'}
         </Button>
@@ -527,23 +527,23 @@ function searchEmpty(input: {
   }
   if (input.blocked) return input.blocked
   if (input.fallback) {
-    if (input.defaultLoading) return '正在准备默认记忆…'
+    if (input.defaultLoading) return '正在读取…'
     if (input.defaultError) return '默认记忆接口不可用。输入查询可改为检索。'
-    if (input.memoriesLength === 0) return '简报没有返回可列出的记忆。输入查询可改为检索。'
+    if (input.memoriesLength === 0) return '暂无记忆，输入查询开始检索。'
     return ''
   }
-  if (input.note === 'no_relevant_match') return '本页最高原始余弦低于弃答门槛，结果已清空。'
-  if (input.waitingQuery) return input.view === 'trial' ? '输入查询后开始试调。' : '输入查询后开始检索。'
+  if (input.note === 'no_relevant_match') return '低于弃答门槛，结果已清空。'
+  if (input.waitingQuery) return '输入查询开始检索。'
   if (input.loading) return '正在读取…'
   if (input.error) return '没有可显示的记录。'
-  if (input.view === 'brief') return '简报不包含私密记忆。这里没有可列出的其他记忆。'
+  if (input.view === 'brief') return '简报不含私密记忆。'
   if (input.rowsLength > 0 && input.visibleLength === 0) {
     return input.only === 'cold'
-      ? '本页没有冷藏记忆。只看冷藏按当前页筛，翻页可能还有。'
-      : '本页没有私密记忆。只看私密按当前页筛，翻页可能还有。'
+      ? '本页无冷藏记忆。'
+      : '本页无私密记忆。'
   }
   if (!input.includePrivate || !input.includeCold || Boolean(input.category || input.asOf || input.project || !input.includeGlobal)) {
-    return '这次没有命中。私密和冷藏默认不返回，可在「范围」里选「冷藏」「私密」或「全部包含」。'
+    return '没有命中；可放宽筛选范围。'
   }
   return '没有记录。'
 }
@@ -568,7 +568,6 @@ function TrialFields({
   )
   return (
     <section className="fields fields-trial">
-      <p className="help trial-note">留空用线上配置。填了的数只覆盖这一次检索，不写回配置。</p>
       {TRIAL_KNOBS.map((knob) => (
         <TrialField
           key={knob.key}
@@ -620,7 +619,6 @@ function TrialExplain({ data, onOpen }: { data: SearchResponse; onOpen: (id: str
   return (
     <section className="card explain-panel">
       <h2>这次为什么是这些结果</h2>
-      <p className="help">{box.trial ? '本次用了页面上的旋钮，没有写回配置。' : '本次用的是线上旋钮。'}</p>
       <p className="help">
         k {formatFactor(weights.rrf_k)} · 向量 {formatFactor(weights.dense)} · 关键词 {formatFactor(weights.bm25)} ·
         实体 {formatFactor(weights.graph)} · MMR λ {formatFactor(weights.mmr_lambda)} · 弃答门槛{' '}
@@ -628,8 +626,8 @@ function TrialExplain({ data, onOpen }: { data: SearchResponse; onOpen: (id: str
       </p>
       {abstain ? (
         <p className="help">
-          本页最高原始余弦 {formatFactor(abstain.page_best)}，门槛 {formatFactor(abstain.floor)}
-          {rejected ? '。低于门槛，note 为 no_relevant_match，结果已清空。' : '。没有因弃答清空。'}
+          最高余弦 {formatFactor(abstain.page_best)}，门槛 {formatFactor(abstain.floor)}
+          {rejected ? '（低于门槛，已弃答）' : ''}
         </p>
       ) : null}
       {data.note && data.note !== 'no_relevant_match' ? (
@@ -640,16 +638,14 @@ function TrialExplain({ data, onOpen }: { data: SearchResponse; onOpen: (id: str
       ) : null}
       {dropped.length > 0 ? (
         <p className="help">
-          MMR 没放进本页：
+          MMR 未放入本页：
           {dropped.map((id) => (
             <button key={id} type="button" className="linkish" onClick={() => onOpen(id)}>
               {id}
             </button>
           ))}
         </p>
-      ) : (
-        <p className="help">MMR 没有丢掉本页之外的候选。</p>
-      )}
+      ) : null}
     </section>
   )
 }

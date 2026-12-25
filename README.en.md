@@ -189,7 +189,7 @@ Emerald, Eyecare, GitHub Light, Neon) via a picker in the nav bar (top-right in 
 of the sidebar in sidebar layout); each theme drives semantic CSS variables (`html[data-theme]`)
 for surface, text, accent, status, chrome, radii and shadows, and the choice is persisted in
 `localStorage` as `ai-memory.theme`. Buttons, inputs, selects and filter bars follow a consistent
-sizing rhythm, with dark surfaces and high-contrast focus states in the Neon theme.
+sizing rhythm, with dark surfaces and high-contrast focus states in the Neon theme. UI copy stays trimmed: field explanations and optional hints live in input placeholders, merged tab pages share one tab-strip and content spacing, the backup/restore cards are compact with the last successful backup inline in the backup card, and the entity alias/merge panel on the knowledge graph page is collapsed by default. Tags, badges, buttons, disabled states and secondary text all follow theme semantic variables, so no hardcoded light patches appear in dark mode.
 
 For development (first run the service on local port `8765`; Vite proxies `/activity` and
 `/dashboard` to `VITE_API_PROXY`, default `http://127.0.0.1:8765`):

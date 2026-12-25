@@ -255,23 +255,6 @@ export function MaintenancePage() {
   return (
     <div className="page">
       {healthError ? <Banner tone="bad" text={healthError} /> : null}
-      <div
-        className={`maint-status ${
-          health?.backup_last_ok ? 'is-ok' : health ? 'is-idle' : 'is-unknown'
-        }`}
-      >
-        <span className="maint-status-dot" aria-hidden="true" />
-        <span>
-          上次成功备份：
-          <b>
-            {health?.backup_last_ok
-              ? formatStamp(health.backup_last_ok)
-              : health
-                ? '尚未成功'
-                : '还没读到。'}
-          </b>
-        </span>
-      </div>
       {formError ? <Banner tone="bad" text={formError} /> : null}
       <section className="maint maint-four" aria-label="数据操作">
         <article className="card maint-card maint-card--backup">
@@ -279,13 +262,25 @@ export function MaintenancePage() {
             <MaintIcon kind="backup" />
             <div>
               <h2>立即备份</h2>
-              <p className="maint-card-note">生成归档，并上传到已配置的远端。</p>
             </div>
           </div>
+          <p
+            className={`maint-card-status ${
+              health?.backup_last_ok ? 'is-ok' : health ? 'is-idle' : 'is-unknown'
+            }`}
+          >
+            上次成功备份
+            <b>
+              {health?.backup_last_ok
+                ? formatStamp(health.backup_last_ok)
+                : health
+                  ? '尚未成功'
+                  : '未读取'}
+            </b>
+          </p>
           {results.memory_backup ? (
             <Banner tone={results.memory_backup.tone} text={results.memory_backup.text} />
           ) : null}
-          <p className="maint-card-hint">无需填写参数，确认后立即生成归档。</p>
           <Button
             variant="primary"
             className="maint-action"
@@ -307,15 +302,15 @@ export function MaintenancePage() {
             <MaintIcon kind="restore" />
             <div>
               <h2>从归档恢复</h2>
-              <p className="maint-card-note">重算向量并回放图谱，会改写记忆库。</p>
             </div>
           </div>
-          <label className="stack maint-field">
-            <span>归档文件名</span>
+          <label className="maint-field">
+            <span className="sr-only">归档文件名</span>
             <input
               type="text"
               value={restoreName}
-              placeholder="例如 ai-memory-20261202T000000Z.tar.gz"
+              aria-label="归档文件名"
+              placeholder="归档文件名，留空用最新"
               spellCheck={false}
               onChange={(event) => setRestoreName(event.target.value)}
             />
@@ -347,15 +342,15 @@ export function MaintenancePage() {
             <MaintIcon kind="export" />
             <div>
               <h2>导出</h2>
-              <p className="maint-card-note">写入 data/exports/，不超过 32 MiB。</p>
             </div>
           </div>
-          <label className="stack maint-field">
-            <span>文件名</span>
+          <label className="maint-field">
+            <span className="sr-only">导出文件名</span>
             <input
               type="text"
               value={exportName}
-              placeholder="例如 memories.json.gz"
+              aria-label="导出文件名"
+              placeholder="memories.json.gz，留空自动命名"
               spellCheck={false}
               onChange={(event) => setExportName(event.target.value)}
             />
@@ -386,14 +381,14 @@ export function MaintenancePage() {
             <MaintIcon kind="import" />
             <div>
               <h2>导入</h2>
-              <p className="maint-card-note">从 data/exports/ 导入并重算向量。</p>
             </div>
           </div>
-          <label className="stack maint-field">
-            <span>文件名</span>
+          <label className="maint-field">
+            <span className="sr-only">导入文件名</span>
             <input
               type="text"
               value={importName}
+              aria-label="导入文件名"
               placeholder="例如 memories.json.gz"
               spellCheck={false}
               onChange={(event) => setImportName(event.target.value)}

@@ -178,11 +178,12 @@ function StorageFormModal({
       </FormField>
 
       {publicShort.map((field) => (
-        <FormField key={field.name} label={`${field.label}${field.optional ? '（可留空）' : ''}`}>
+        <FormField key={field.name} label={field.label}>
           <input
             value={draft[field.name] ?? ''}
             disabled={locked}
             inputMode={field.input === 'int' ? 'numeric' : undefined}
+            placeholder={field.optional ? '可留空' : undefined}
             onChange={(event) => patch(field.name, event.target.value)}
           />
         </FormField>
@@ -201,16 +202,12 @@ function StorageFormModal({
       ))}
 
       {publicWide.map((field) => (
-        <FormField
-          key={field.name}
-          label={`${field.label}${field.optional ? '（可留空）' : ''}`}
-          wide
-        >
+        <FormField key={field.name} label={field.label} wide>
           <input
             value={draft[field.name] ?? ''}
             disabled={locked}
             onChange={(event) => patch(field.name, event.target.value)}
-            placeholder="https://"
+            placeholder={field.optional ? '可留空' : 'https://'}
           />
         </FormField>
       ))}
@@ -326,7 +323,7 @@ export function StoragePage() {
       {view && !view.key_ready ? (
         <Banner
           tone="bad"
-          text="还没有解密密钥。部署时先运行 python -m app.migrate_secrets，它会生成 data/secrets.key 并把 .env 里的密钥迁入数据库。"
+          text="还没有解密密钥，先运行 python -m app.migrate_secrets。"
         />
       ) : null}
       {!view && !error ? <p className="empty">正在读取…</p> : null}
@@ -390,7 +387,7 @@ export function StoragePage() {
                 />
               ),
             }))}
-            emptyText="还没有任何对象存储，点右上角「新增」开始吧。"
+            emptyText="还没有对象存储。"
             filtered={profiles.length > 0 && search.trim() !== ''}
             resetKey={search}
           />

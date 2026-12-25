@@ -29,7 +29,6 @@ export function ParserPage() {
         <KindConfigPage
           kindId="parser"
           title="文档解析"
-          lede="文件改过才会重新解析；也可以点「立即解析」手动跑一次。"
           allowMultiple
           hideDefault
           trackRuns

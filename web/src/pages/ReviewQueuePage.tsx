@@ -303,8 +303,8 @@ export function ReviewQueuePage() {
   const detailText = detailId ? texts[detailId] : undefined
 
   return (
-    <div className="page wide">
-      <div className="tabs-row">
+    <>
+      <div className="page page-tabs wide">
         <Tabs
           items={VIEWS}
           value={view}
@@ -312,6 +312,7 @@ export function ReviewQueuePage() {
           onChange={(next) => setQuery({ tab: next === 'queue' ? null : next })}
         />
       </div>
+      <div className="page wide">
       {view === 'dedupe' ? (
         <DedupePanel />
       ) : view === 'archive' ? (
@@ -344,9 +345,10 @@ export function ReviewQueuePage() {
             />
           </label>
           <label className="grow">
-            项目
+            <span className="sr-only">项目</span>
             <ClearableInput
               value={draft.project}
+              aria-label="项目"
               maxLength={256}
               placeholder="完整项目名"
               onChange={(value) => updateDraft({ project: value })}
@@ -355,9 +357,10 @@ export function ReviewQueuePage() {
             />
           </label>
           <label>
-            用户
+            <span className="sr-only">用户</span>
             <ClearableInput
               value={draft.userId}
+              aria-label="用户"
               maxLength={256}
               placeholder="完整用户 id"
               onChange={(value) => updateDraft({ userId: value })}
@@ -579,6 +582,7 @@ export function ReviewQueuePage() {
       ) : null}
         </>
       )}
-    </div>
+      </div>
+    </>
   )
 }
