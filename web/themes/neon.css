@@ -1,0 +1,118 @@
+/* 暗夜霓虹 —— 主题变量文件；修改后刷新页面即可生效 */
+html[data-theme='neon'] {
+  color-scheme: dark;
+
+  /* 页面底色与文字 */
+  --bg: #090c17;
+  --surface: #111627;
+  --surface-2: #161c30;
+  --surface-3: #1b2238;
+  --card-bg: #111627;
+  --ink: #e7ecff;
+  --ink-strong: #f4f6ff;
+  --muted: #96a1c9;
+  --faint: #8a95bb;
+
+  /* 描边与焦点 */
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.18);
+  --control-border: rgba(255, 255, 255, 0.13);
+  --control-border-hover: rgba(255, 255, 255, 0.26);
+  --ring: rgba(34, 211, 238, 0.28);
+
+  /* 强调色 */
+  --accent: #22d3ee;
+  --accent-hover: #67e8f9;
+  --accent-soft: rgba(34, 211, 238, 0.12);
+  --accent-line: rgba(34, 211, 238, 0.34);
+  --accent-2: #a78bfa;
+  --accent-contrast: #06121b;
+
+  /* 状态色 */
+  --good: #34d399;
+  --good-soft: rgba(52, 211, 153, 0.12);
+  --good-border: rgba(52, 211, 153, 0.32);
+  --bad: #fb7185;
+  --bad-soft: rgba(251, 113, 133, 0.12);
+  --bad-border: rgba(251, 113, 133, 0.34);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.12);
+  --warn-border: rgba(251, 191, 36, 0.32);
+
+  /* 按钮色 */
+  --btn-success: #047857;
+  --btn-success-hover: #036b4e;
+  --btn-warning: #7c3aed;
+  --btn-warning-hover: #6d28d9;
+  --btn-danger: #e11d48;
+  --btn-danger-hover: #be123c;
+
+  /* 导航壳 */
+  --chrome-bg1: #060912;
+  --chrome-bg2: #0a0e1c;
+  --chrome-panel: #0a0e1c;
+  --chrome-ink: #e7ecff;
+  --chrome-muted: #96a1c9;
+  --chrome-line: rgba(255, 255, 255, 0.08);
+  --chrome-hover: rgba(255, 255, 255, 0.06);
+  --chrome-active-bg: linear-gradient(120deg, rgba(34, 211, 238, 0.22), rgba(167, 139, 250, 0.2));
+  --chrome-active-ink: #ffffff;
+  --chrome-glow-a: rgba(34, 211, 238, 0.65);
+  --chrome-glow-b: rgba(167, 139, 250, 0.55);
+  --chrome-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  --chrome-border: rgba(255, 255, 255, 0.06);
+  --chrome-blur: 0px;
+  --chrome: #0c1024;
+  --chrome-2: #121936;
+  --chrome-3: #1a2246;
+  --chrome-glow: rgba(91, 82, 232, 0.42);
+  --chrome-cyan: #0ea5c6;
+
+  /* 旧侧栏变量（保留兼容） */
+  --sidebar: #fbfbfc;
+  --sidebar-2: #0e142d;
+  --sidebar-ink: #edf0ff;
+  --sidebar-muted: #98a2c8;
+
+  /* 页面光晕 */
+  --page-glow-1: rgba(34, 211, 238, 0.06);
+  --page-glow-2: rgba(167, 139, 250, 0.06);
+  --page-glow-3: transparent;
+
+  /* 阴影、圆角与控件底 */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 28px 64px rgba(0, 0, 0, 0.58);
+  --radius: 12px;
+  --radius-sm: 8px;
+  --radius-control: 9px;
+  --radius-lg: 16px;
+  --control-bg: #161c30;
+
+  /* 滚动条与字体 */
+  --scroll-thumb: #2b3350;
+  --scroll-thumb-hover: #414c72;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", Inter, sans-serif;
+  --font-mono: "SFMono-Regular", ui-monospace, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+/* 暗夜主题下默认行 / 选中行不能再用浅色底 */
+html[data-theme='neon'] .models-table tbody tr.is-default td {
+  background: rgba(34, 211, 238, 0.08);
+  color: var(--ink);
+}
+
+html[data-theme='neon'] .models-table tbody tr.is-default td:first-child {
+  border-left-color: var(--accent);
+}
+
+html[data-theme='neon'] .models-table tbody tr.is-selected td {
+  background: rgba(34, 211, 238, 0.12);
+  color: var(--ink);
+}
+
+/* 暗夜主题：焦点环带一点霓虹感 */
+html[data-theme='neon'] :focus-visible {
+  outline-color: var(--accent);
+  outline-offset: 2px;
+}

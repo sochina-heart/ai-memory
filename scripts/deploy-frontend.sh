@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # ai-memory 前端部署脚本（部署目标：NAS 正式环境）
-# 构建 web/ → 备份远端旧版 → scp 上传（先 assets 再 index.html）→ 线上验证
+# 构建 web/ → 备份远端旧版 → scp 上传（先 assets 与 themes，再 index.html）→ 线上验证
 # 只上传到 8443 nginx 的 ai-memory-web。8765 是 API，不托管页面。
+# 主题样式在 web/themes/（index.json + <主题id>.css），支持页面动态加载与自定义主题。
 # 用法：scripts/deploy-frontend.sh [--skip-build] [--skip-backup]
 # 环境变量（均有默认值，可覆盖）：
 #   DEPLOY_HOST DEPLOY_PORT DEPLOY_USER SSH_KEY
@@ -78,7 +79,7 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
     fi
     [ -d node_modules ] || { echo "  node_modules 不存在，先 npm install..."; npm install; }
     rm -rf "$DIST"
-    npm run build 2>&1 | tail -20
+    VITE_DEPLOY_BUILD=1 npm run build 2>&1 | tail -20
     [ -f "$DIST/index.html" ] || { echo "  错误：构建产物缺失"; exit 1; }
 else
     echo
@@ -93,18 +94,25 @@ backup_root() {
         echo "    备份: $whole"
     else
         local only_index="$WEB_ROOT/index.html.bak-${TIMESTAMP}"
-        ssh "${SSH_OPTS[@]}" "$TARGET" "cp '$WEB_ROOT/index.html' '$only_index'"
+        local themes_bak="$WEB_ROOT/themes.bak-${TIMESTAMP}"
+        ssh "${SSH_OPTS[@]}" "$TARGET" "cp '$WEB_ROOT/index.html' '$only_index'; if [ -d '$WEB_ROOT/themes' ]; then cp -a '$WEB_ROOT/themes' '$themes_bak'; fi"
         echo "    备份: $only_index"
+        echo "    主题备份: $themes_bak"
     fi
 }
 
 # 先 assets，再入口，避免旧页面引用新资源 404
 upload_root() {
-    ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p '$WEB_ROOT/assets'"
+    ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p '$WEB_ROOT/assets' '$WEB_ROOT/themes'"
     if [ -d "$DIST/assets" ]; then
         scp "${SCP_OPTS[@]}" "$DIST/assets/"* "$TARGET:$WEB_ROOT/assets/"
     fi
-    scp "${SCP_OPTS[@]}" "$DIST/index.html" "$DIST/favicon.svg" "$TARGET:$WEB_ROOT/"
+    if [ -d "$WEB_DIR/themes" ]; then
+        scp "${SCP_OPTS[@]}" "$WEB_DIR/themes/"*.css "$WEB_DIR/themes/index.json" "$TARGET:$WEB_ROOT/themes/"
+    fi
+    local favicon="$DIST/favicon.svg"
+    [ -f "$favicon" ] || favicon="$WEB_DIR/public/favicon.svg"
+    scp "${SCP_OPTS[@]}" "$DIST/index.html" "$favicon" "$TARGET:$WEB_ROOT/"
 }
 
 # --- 2. 备份远端旧版 ---
@@ -127,8 +135,10 @@ echo
 echo "[4/5] 正式环境验证..."
 INDEX_CODE=$(curl -sk -o /dev/null -w '%{http_code}' "${WEB_URL}/" 2>/dev/null || echo "000")
 API_CODE=$(curl -sk -o /dev/null -w '%{http_code}' "${WEB_URL}/dashboard/summary" 2>/dev/null || echo "000")
+THEMES_CODE=$(curl -sk -o /dev/null -w '%{http_code}' "${WEB_URL}/themes/index.json" 2>/dev/null || echo "000")
 echo "  $WEB_URL"
 echo "    index.html : HTTP $INDEX_CODE"
+echo "    /themes/index.json : HTTP $THEMES_CODE"
 echo "    /dashboard/summary : HTTP $API_CODE （401=未带令牌，属正常）"
 [ "$INDEX_CODE" = "200" ] || echo "    警告：入口返回 $INDEX_CODE"
 
@@ -137,6 +147,8 @@ echo
 echo "[5/5] 产物摘要"
 echo "  assets:"
 ls "$DIST/assets/" 2>/dev/null | sed 's/^/    /'
+echo "  themes:"
+ls "$WEB_DIR/themes/" 2>/dev/null | sed 's/^/    /'
 
 echo
 echo "=========================================="

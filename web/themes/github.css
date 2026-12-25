@@ -1,0 +1,97 @@
+/* GitHub 浅色 —— 主题变量文件；修改后刷新页面即可生效 */
+html[data-theme='github'] {
+  color-scheme: light;
+
+  /* 页面底色与文字 */
+  --bg: #f6f8fa;
+  --surface: #ffffff;
+  --surface-2: #f6f8fa;
+  --surface-3: #eaeef2;
+  --card-bg: #ffffff;
+  --ink: #1f2328;
+  --ink-strong: #1f2328;
+  --muted: #59636e;
+  --faint: #6e7884;
+
+  /* 描边与焦点 */
+  --line: #d1d9e0;
+  --line-strong: #afb8c1;
+  --control-border: #d1d9e0;
+  --control-border-hover: #8c959f;
+  --ring: rgba(9, 105, 218, 0.20);
+
+  /* 强调色 */
+  --accent: #0969da;
+  --accent-hover: #0550ae;
+  --accent-soft: #ddf4ff;
+  --accent-line: #a5d6ff;
+  --accent-2: #1a7f37;
+  --accent-contrast: #ffffff;
+
+  /* 状态色 */
+  --good: #1a7f37;
+  --good-soft: #dafbe1;
+  --good-border: #aceebb;
+  --bad: #cf222e;
+  --bad-soft: #ffebe9;
+  --bad-border: #ffcecb;
+  --warn: #9a6700;
+  --warn-soft: #fff8c5;
+  --warn-border: #f2df9a;
+
+  /* 按钮色 */
+  --btn-success: #1f883d;
+  --btn-success-hover: #1a7f37;
+  --btn-warning: #9a6700;
+  --btn-warning-hover: #825600;
+  --btn-danger: #cf222e;
+  --btn-danger-hover: #a40e26;
+
+  /* 导航壳 */
+  --chrome-bg1: #ffffff;
+  --chrome-bg2: #f6f8fa;
+  --chrome-panel: #ffffff;
+  --chrome-ink: #1f2328;
+  --chrome-muted: #59636e;
+  --chrome-line: #d1d9e0;
+  --chrome-hover: rgba(175, 184, 193, 0.18);
+  --chrome-active-bg: #ddf4ff;
+  --chrome-active-ink: #0969da;
+  --chrome-glow-a: rgba(9, 105, 218, 0.18);
+  --chrome-glow-b: transparent;
+  --chrome-shadow: 0 1px 3px rgba(31, 35, 40, 0.06);
+  --chrome-border: #d1d9e0;
+  --chrome-blur: 0px;
+  --chrome: #0c1024;
+  --chrome-2: #121936;
+  --chrome-3: #1a2246;
+  --chrome-glow: rgba(91, 82, 232, 0.42);
+  --chrome-cyan: #54aeff;
+
+  /* 旧侧栏变量（保留兼容） */
+  --sidebar: #fbfbfc;
+  --sidebar-2: #0e142d;
+  --sidebar-ink: #edf0ff;
+  --sidebar-muted: #98a2c8;
+
+  /* 页面光晕 */
+  --page-glow-1: transparent;
+  --page-glow-2: transparent;
+  --page-glow-3: transparent;
+
+  /* 阴影、圆角与控件底 */
+  --shadow-sm: 0 1px 0 rgba(31, 35, 40, 0.04);
+  --shadow-md: 0 3px 6px rgba(140, 149, 159, 0.12);
+  --shadow-lg: 0 12px 28px rgba(31, 35, 40, 0.12);
+  --radius: 6px;
+  --radius-sm: 6px;
+  --radius-control: 6px;
+  --radius-lg: 10px;
+  --control-bg: #f6f8fa;
+
+  /* 滚动条与字体 */
+  --scroll-thumb: #c8d1da;
+  --scroll-thumb-hover: #96a0aa;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", Inter, sans-serif;
+  --font-mono: "SFMono-Regular", ui-monospace, Menlo, Consolas, "Liberation Mono", monospace;
+}

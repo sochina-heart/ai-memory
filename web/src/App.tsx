@@ -14,25 +14,13 @@ import { ExplorePage } from './pages/ExplorePage.tsx'
 import { ROUTES, toHash, useRoute, RouteProvider, type RouteId } from './route.tsx'
 import { SessionProvider, useSession } from './session.tsx'
 import { DictionaryProvider } from './dictionaries.tsx'
+import { DEFAULT_THEME_ID, DEFAULT_THEMES, ensureThemeCss, loadThemeCatalog, readThemeId, writeThemeId, type ThemeMeta } from './theme.ts'
 
 type RouteEntry = (typeof ROUTES)[number]
 type NavLayout = 'left' | 'top' | 'both'
-type ThemeKey = 'aurora' | 'apple' | 'ocean' | 'emerald' | 'eyecare' | 'github' | 'neon'
-
-const THEMES: { key: ThemeKey; label: string; colors: [string, string, string] }[] = [
-  { key: 'aurora', label: '深空极光', colors: ['#0c1024', '#5b52e8', '#0ea5c6'] },
-  { key: 'apple', label: '苹果清透', colors: ['#f5f5f7', '#0071e3', '#5ac8fa'] },
-  { key: 'ocean', label: '海洋蓝调', colors: ['#071b2c', '#0369a1', '#0d9488'] },
-  { key: 'emerald', label: '翡翠轻商务', colors: ['#f3f8f5', '#0d7d56', '#2a9d8f'] },
-  { key: 'eyecare', label: '护眼豆沙绿', colors: ['#dcead6', '#3c7550', '#edf4e9'] },
-  { key: 'github', label: 'GitHub 浅色', colors: ['#f6f8fa', '#0969da', '#1f2328'] },
-  { key: 'neon', label: '暗夜霓虹', colors: ['#090c17', '#22d3ee', '#a78bfa'] },
-]
-
 const NAV_LAYOUT_KEY = 'ai-memory.nav-layout'
 const NAV_GROUPS_KEY = 'ai-memory.nav-groups'
 const NAV_HIDDEN_KEY = 'ai-memory.nav-hidden'
-const NAV_THEME_KEY = 'ai-memory.theme'
 
 const NAV_GROUPS = Array.from(new Set(ROUTES.map((item) => item.group))).map((name) => ({
   name,
@@ -97,23 +85,6 @@ function readNavHidden(): boolean {
 function writeNavHidden(value: boolean) {
   try {
     localStorage.setItem(NAV_HIDDEN_KEY, value ? '1' : '0')
-  } catch {
-    // 隐私模式下只保留当前会话的状态。
-  }
-}
-
-function readTheme(): ThemeKey {
-  try {
-    const value = localStorage.getItem(NAV_THEME_KEY)
-    return THEMES.some((item) => item.key === value) ? (value as ThemeKey) : 'aurora'
-  } catch {
-    return 'aurora'
-  }
-}
-
-function writeTheme(value: ThemeKey) {
-  try {
-    localStorage.setItem(NAV_THEME_KEY, value)
   } catch {
     // 隐私模式下只保留当前会话的状态。
   }
@@ -507,17 +478,19 @@ function SearchMenu({
 }
 
 function ThemePicker({
+  themes,
   value,
   onChange,
   placement = 'up',
 }: {
-  value: ThemeKey
-  onChange: (next: ThemeKey) => void
+  themes: ThemeMeta[]
+  value: string
+  onChange: (next: string) => void
   placement?: 'up' | 'down'
 }) {
   const [open, setOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
-  const current = THEMES.find((item) => item.key === value) ?? THEMES[0]
+  const current = themes.find((item) => item.id === value) ?? themes[0] ?? DEFAULT_THEMES[0]
 
   useEffect(() => {
     if (!open) return
@@ -550,19 +523,19 @@ function ThemePicker({
             <i key={color} style={{ background: color }} />
           ))}
         </span>
-        <span className="theme-label">{current.label}</span>
+        <span className="theme-label">{current.name}</span>
       </button>
       {open ? (
         <div className={`theme-menu theme-menu--${placement}`} role="menu" aria-label="主题">
-          {THEMES.map((theme) => (
+          {themes.map((theme) => (
             <button
-              key={theme.key}
+              key={theme.id}
               type="button"
               role="menuitemradio"
-              aria-checked={theme.key === value}
+              aria-checked={theme.id === value}
               className="theme-option"
               onClick={() => {
-                onChange(theme.key)
+                onChange(theme.id)
                 setOpen(false)
               }}
             >
@@ -571,7 +544,7 @@ function ThemePicker({
                   <i key={color} style={{ background: color }} />
                 ))}
               </span>
-              {theme.label}
+              {theme.name}
             </button>
           ))}
         </div>
@@ -585,7 +558,8 @@ function Shell() {
   const { token } = useSession()
   const narrow = useNarrow()
   const [layout, setLayout] = useState<NavLayout>(readLayout)
-  const [theme, setTheme] = useState<ThemeKey>(readTheme)
+  const [theme, setTheme] = useState<string>(readThemeId)
+  const [themes, setThemes] = useState<ThemeMeta[]>(DEFAULT_THEMES)
   const [sideHidden, setSideHidden] = useState(readNavHidden)
   const [open, setOpen] = useState(false)
   const [openGroups, setOpenGroups] = useState(readOpenGroups)
@@ -610,9 +584,35 @@ function Shell() {
     document.documentElement.dataset.theme = theme
   }, [theme])
 
-  function changeTheme(next: ThemeKey) {
-    setTheme(next)
-    writeTheme(next)
+  useEffect(() => {
+    let cancelled = false
+    void loadThemeCatalog().then(async (list) => {
+      if (cancelled) return
+      setThemes(list)
+      const fallback = list.find((item) => item.id === DEFAULT_THEME_ID) ?? list[0]
+      let next = list.find((item) => item.id === readThemeId()) ?? fallback
+      if (!next) return
+      let loaded = await ensureThemeCss(next.id)
+      if (!loaded && fallback && fallback.id !== next.id) {
+        next = fallback
+        loaded = await ensureThemeCss(next.id)
+      }
+      if (cancelled || !loaded) return
+      if (next.id !== readThemeId()) writeThemeId(next.id)
+      setTheme(next.id)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  function changeTheme(next: string) {
+    if (next === theme) return
+    void ensureThemeCss(next).then((ok) => {
+      if (!ok) return
+      setTheme(next)
+      writeThemeId(next)
+    })
   }
 
   const current = ROUTES.find((item) => item.id === route)
@@ -733,7 +733,7 @@ function Shell() {
                   </div>
                   <LoginControl />
                   <LayoutSwitch value={layout} onChange={changeLayout} />
-                  <ThemePicker value={theme} onChange={changeTheme} placement="down" />
+                  <ThemePicker themes={themes} value={theme} onChange={changeTheme} placement="down" />
                 </>
               ) : null}
             </div>
@@ -820,7 +820,7 @@ function Shell() {
             <LoginControl />
             <p>{token ? '令牌只在这次浏览器会话里。' : '还没有填写令牌。'}</p>
             <LayoutSwitch value={layout} onChange={changeLayout} />
-            <ThemePicker value={theme} onChange={changeTheme} placement="up" />
+            <ThemePicker themes={themes} value={theme} onChange={changeTheme} placement="up" />
           </div>
         </nav>
       ) : null}

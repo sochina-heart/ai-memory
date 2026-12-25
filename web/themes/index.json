@@ -1,0 +1,67 @@
+{
+  "themes": [
+    {
+      "id": "aurora",
+      "name": "深空极光",
+      "colors": [
+        "#0c1024",
+        "#5b52e8",
+        "#0ea5c6"
+      ]
+    },
+    {
+      "id": "apple",
+      "name": "苹果清透",
+      "colors": [
+        "#f5f5f7",
+        "#0071e3",
+        "#5ac8fa"
+      ]
+    },
+    {
+      "id": "ocean",
+      "name": "海洋蓝调",
+      "colors": [
+        "#071b2c",
+        "#0369a1",
+        "#0d9488"
+      ]
+    },
+    {
+      "id": "emerald",
+      "name": "翡翠轻商务",
+      "colors": [
+        "#f3f8f5",
+        "#0d7d56",
+        "#2a9d8f"
+      ]
+    },
+    {
+      "id": "eyecare",
+      "name": "护眼豆沙绿",
+      "colors": [
+        "#dcead6",
+        "#3c7550",
+        "#edf4e9"
+      ]
+    },
+    {
+      "id": "github",
+      "name": "GitHub 浅色",
+      "colors": [
+        "#f6f8fa",
+        "#0969da",
+        "#1f2328"
+      ]
+    },
+    {
+      "id": "neon",
+      "name": "暗夜霓虹",
+      "colors": [
+        "#090c17",
+        "#22d3ee",
+        "#a78bfa"
+      ]
+    }
+  ]
+}

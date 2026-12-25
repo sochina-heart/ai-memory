@@ -1,0 +1,97 @@
+/* 翡翠轻商务 —— 主题变量文件；修改后刷新页面即可生效 */
+html[data-theme='emerald'] {
+  color-scheme: light;
+
+  /* 页面底色与文字 */
+  --bg: #f3f8f5;
+  --surface: #ffffff;
+  --surface-2: #f8fbf9;
+  --surface-3: #ebf3ee;
+  --card-bg: #ffffff;
+  --ink: #122a20;
+  --ink-strong: #0c2118;
+  --muted: #567065;
+  --faint: #627a6f;
+
+  /* 描边与焦点 */
+  --line: #dbe9e1;
+  --line-strong: #c3d9cd;
+  --control-border: rgba(18, 42, 32, 0.14);
+  --control-border-hover: rgba(18, 42, 32, 0.27);
+  --ring: rgba(13, 125, 86, 0.22);
+
+  /* 强调色 */
+  --accent: #0d7d56;
+  --accent-hover: #0a6647;
+  --accent-soft: #e6f5ee;
+  --accent-line: #b9e2d0;
+  --accent-2: #2a9d8f;
+  --accent-contrast: #ffffff;
+
+  /* 状态色 */
+  --good: #147a4c;
+  --good-soft: #e8f7ef;
+  --good-border: #c1e5d1;
+  --bad: #c63c4b;
+  --bad-soft: #fdf0f2;
+  --bad-border: #f2c9cf;
+  --warn: #a26b11;
+  --warn-soft: #fdf7e9;
+  --warn-border: #eee0bd;
+
+  /* 按钮色 */
+  --btn-success: #147a4c;
+  --btn-success-hover: #0f613c;
+  --btn-warning: #a26b11;
+  --btn-warning-hover: #87590e;
+  --btn-danger: #bf3543;
+  --btn-danger-hover: #9c2834;
+
+  /* 导航壳 */
+  --chrome-bg1: rgba(251, 253, 251, 0.94);
+  --chrome-bg2: rgba(242, 248, 244, 0.94);
+  --chrome-panel: #ffffff;
+  --chrome-ink: #122a20;
+  --chrome-muted: #567065;
+  --chrome-line: rgba(18, 42, 32, 0.08);
+  --chrome-hover: rgba(13, 125, 86, 0.07);
+  --chrome-active-bg: #e2f3ea;
+  --chrome-active-ink: #0d7d56;
+  --chrome-glow-a: rgba(13, 125, 86, 0.26);
+  --chrome-glow-b: rgba(42, 157, 143, 0.18);
+  --chrome-shadow: 0 6px 20px rgba(12, 33, 24, 0.05);
+  --chrome-border: rgba(18, 42, 32, 0.07);
+  --chrome-blur: 0px;
+  --chrome: #0c1024;
+  --chrome-2: #121936;
+  --chrome-3: #1a2246;
+  --chrome-glow: rgba(91, 82, 232, 0.42);
+  --chrome-cyan: #0ea5c6;
+
+  /* 旧侧栏变量（保留兼容） */
+  --sidebar: #fbfbfc;
+  --sidebar-2: #0e142d;
+  --sidebar-ink: #edf0ff;
+  --sidebar-muted: #98a2c8;
+
+  /* 页面光晕 */
+  --page-glow-1: rgba(13, 125, 86, 0.045);
+  --page-glow-2: rgba(42, 157, 143, 0.03);
+  --page-glow-3: transparent;
+
+  /* 阴影、圆角与控件底 */
+  --shadow-sm: 0 1px 2px rgba(12, 33, 24, 0.03);
+  --shadow-md: 0 6px 18px rgba(12, 33, 24, 0.05);
+  --shadow-lg: 0 20px 48px rgba(12, 33, 24, 0.14);
+  --radius: 10px;
+  --radius-sm: 7px;
+  --radius-control: 8px;
+  --radius-lg: 14px;
+  --control-bg: #ebf3ee;
+
+  /* 滚动条与字体 */
+  --scroll-thumb: #c0d5c9;
+  --scroll-thumb-hover: #92b3a2;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", Inter, sans-serif;
+  --font-mono: "SFMono-Regular", ui-monospace, Menlo, Consolas, "Liberation Mono", monospace;
+}
