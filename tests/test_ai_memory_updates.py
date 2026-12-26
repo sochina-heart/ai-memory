@@ -61,7 +61,10 @@ def test_update_clear_expiration_passes_none(world: World) -> None:
 
 def test_update_rejects_incomplete_or_conflicting_arguments(world: World) -> None:
     assert ai_memory_mcp.memory_update("")["error"] == "memory_id is required"
-    assert ai_memory_mcp.memory_update("p1")["error"] == "pass text, category, or expiration_date"
+    assert (
+        ai_memory_mcp.memory_update("p1")["error"]
+        == "pass text, category, expiration_date, protected, or tags"
+    )
     assert (
         ai_memory_mcp.memory_update("p1", category="auto")["error"] == "category auto requires text"
     )

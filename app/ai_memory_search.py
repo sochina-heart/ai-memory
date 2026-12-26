@@ -2781,9 +2781,7 @@ def memory_list(
         if keyword_text:
             needle = keyword_text.casefold()
             collected = [
-                item
-                for item in collected
-                if needle in str(item.get("memory") or "").casefold()
+                item for item in collected if needle in str(item.get("memory") or "").casefold()
             ]
         ordered = sorted(
             rt._dedupe(collected),
