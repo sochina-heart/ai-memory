@@ -138,8 +138,11 @@ def test_question_model_refuses_a_marked_profile_missing_a_required_part(
     monkeypatch.setattr(
         secret_store_module,
         "eval_generate_profile",
-        lambda: ("broken", {"model": marked["model"], "base_url": marked["base_url"]},
-                 {"api_key": marked["api_key"]}),
+        lambda: (
+            "broken",
+            {"model": marked["model"], "base_url": marked["base_url"]},
+            {"api_key": marked["api_key"]},
+        ),
     )
     # 缺项时直接失败，不能悄悄退回默认模型。
     assert eval_recall._question_model(object()) is None

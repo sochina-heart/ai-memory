@@ -1010,9 +1010,10 @@ def test_guard_skips_mismatched_gold_ruler_and_compares_checked_reports(
     assert compared["ok"] is True
     assert compared["compared"] is True and compared["compatible"] is True
     assert compared["skip_reason"] == ""
-    assert {
-        (item["kind"], item["metric"]) for item in compared["issues"]
-    } == {("score_regression", "recall_at_5"), ("score_regression", "top1")}
+    assert {(item["kind"], item["metric"]) for item in compared["issues"]} == {
+        ("score_regression", "recall_at_5"),
+        ("score_regression", "top1"),
+    }
     assert capture.calls and capture.calls[0][0] == "eval_regression:eval_recall"
 
     summary_report = {

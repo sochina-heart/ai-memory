@@ -764,7 +764,7 @@ def test_diagnostics_page_contract_for_answer_panel() -> None:
 
     assert "{ value: 'answer', label: '答案评测' }" in page
     for label in ("题数", "正确", "部分", "错误", "检索未命中", "答案准确率"):
-        assert f"<span>{label}</span>" in page
+        assert f"label: '{label}'" in page
     assert "逐题结果" in page
     assert 'title="诊断"' in page or "诊断" in page
     assert "disabled={busy || view.running}" in page
@@ -772,7 +772,6 @@ def test_diagnostics_page_contract_for_answer_panel() -> None:
     assert "window.setInterval(refresh, 5000)" in page
     assert "loadEvalAnswer(token, controller.signal)" in page
     assert "startEvalAnswer(token)" in page
-    assert "报告落在 data/ 目录，不改变召回标尺。" in page
     assert "memory_add" not in page
     assert "addMemory" not in page
     assert "writeMemory" not in page

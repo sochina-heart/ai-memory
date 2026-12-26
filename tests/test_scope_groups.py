@@ -189,9 +189,7 @@ def test_memory_add_with_only_group_writes_group_scope(world: World) -> None:
 
 
 def test_group_scope_rejects_private_sensitivity(world: World) -> None:
-    result = ai_memory_mcp.memory_add(
-        "group private", group="platform", sensitivity="private"
-    )
+    result = ai_memory_mcp.memory_add("group private", group="platform", sensitivity="private")
     assert result["ok"] is False
     assert "private" in result["error"]
     assert world.memory.add_calls == []
@@ -202,9 +200,7 @@ def test_dashboard_groups_returns_bindings(tmp_path: Path) -> None:
     assert bound["ok"] is True
     journal = ActivityLog(tmp_path, enabled=False)
 
-    status, payload = dashboard.handle(
-        "GET", "/dashboard/groups", {}, None, journal=journal
-    )
+    status, payload = dashboard.handle("GET", "/dashboard/groups", {}, None, journal=journal)
 
     assert status == 200
     assert payload["ok"] is True

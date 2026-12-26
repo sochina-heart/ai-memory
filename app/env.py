@@ -17,6 +17,7 @@ _ENV_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=")
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 
+
 def _get(name: str) -> str | None:
     return os.getenv(name)
 

@@ -1060,8 +1060,7 @@ def test_env_draft_lifts_the_new_knobs_and_drops_bad_ones() -> None:
 
 def test_rerank_timeout_field_label_shows_new_default_and_bounds() -> None:
     fields = {
-        field["name"]: field
-        for field in secret_store.field_views("runtime", ["rerank_timeout_ms"])
+        field["name"]: field for field in secret_store.field_views("runtime", ["rerank_timeout_ms"])
     }
 
     field = fields["rerank_timeout_ms"]
@@ -1270,9 +1269,7 @@ def test_runtime_review_queue_group_saves_auto_apply_switches_and_thresholds(
     assert all(view["group"] == "审核队列" for view in views.values())
 
 
-def test_conflict_archive_low_defaults_off(
-    monkeypatch: pytest.MonkeyPatch, live: None
-) -> None:
+def test_conflict_archive_low_defaults_off(monkeypatch: pytest.MonkeyPatch, live: None) -> None:
     monkeypatch.delenv("AI_MEMORY_CONFLICT_ARCHIVE_LOW", raising=False)
     monkeypatch.delenv("AI_MEMORY_CONFLICT_ARCHIVE_LOW_SCORE", raising=False)
     monkeypatch.delenv("AI_MEMORY_CONFLICT_ARCHIVE_LOW_LAYER_SCORE", raising=False)

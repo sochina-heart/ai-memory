@@ -206,7 +206,8 @@ class _ReplaySpy:
     def relate(self, **kwargs: Any) -> None:
         self.relate_calls.append(kwargs)
 
-    def model(self, prompt: str, system: str | None = None) -> str:
+    def model(self, prompt: str, system: str | None = None, **kwargs: Any) -> str:
+        del kwargs
         self.model_calls.append((prompt, system))
         if self.raises is not None:
             raise self.raises

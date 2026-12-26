@@ -275,7 +275,7 @@ def test_dashboard_routes_scheduler_wiring_and_page_contract(
         "弃答误返回",
         "回退",
         "p50 / p95",
-        "还没有报告。点击「运行改写评测」或运行 scripts/eval-rewrite.py。",
+        "运行一次改写评测或执行脚本生成。",
         "view.running ? '评测中…' : '运行改写评测'",
         "usePoll(view?.running",
     ):

@@ -182,9 +182,7 @@ def test_timeline_entity_filter_matches_any_version_case_insensitively(
     world.add("other", "gamma only", created_at="2026-01-03T00:00:00+00:00")
 
     matched = search.memory_timeline(entity="  QDRANT ")
-    assert [[v["id"] for v in chain["versions"]] for chain in _chain(matched)] == [
-        ["e1", "e2"]
-    ]
+    assert [[v["id"] for v in chain["versions"]] for chain in _chain(matched)] == [["e1", "e2"]]
     assert matched["entity"] == "qdrant"
     none = search.memory_timeline(entity="missing")
     assert none["ok"] is True and none["chains"] == []
@@ -215,9 +213,7 @@ def test_timeline_limit_defaults_to_40_and_rejects_out_of_range(world: World) ->
     assert bad["ok"] is False and "limit" in bad["error"]
 
 
-def test_timeline_truncates_scan_at_2000(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_timeline_truncates_scan_at_2000(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     for index in range(2001):
         world.add(
             f"p{index:04d}",
@@ -270,13 +266,11 @@ def test_timeline_without_global_or_project_matches_memory_list_error(
 
 def test_timeline_page_slider_and_active_card_contract() -> None:
     root = Path(__file__).resolve().parents[1]
-    source = (root / "web" / "src" / "pages" / "TimelinePage.tsx").read_text(
-        encoding="utf-8"
-    )
+    source = (root / "web" / "src" / "pages" / "TimelinePage.tsx").read_text(encoding="utf-8")
     # 滑块右端是今天，不带 as_of；往回拖写 as_of=YYYY-MM-DD。
     assert "const today = utcDay(new Date().toISOString())" in source
     assert "max={span}" in source
-    assert "type=\"range\"" in source
+    assert 'type="range"' in source
     assert "setQuery({ as_of: atNow ? null : next }, 'replace')" in source
     # 当时有效的卡片高亮，并写出失效时间。
     assert "version.active ? 'timeline-version active' : 'timeline-version'" in source

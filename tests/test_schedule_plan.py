@@ -18,10 +18,7 @@ def test_priority_offsets_are_unique_ordered_and_higher_priority_first() -> None
     assert len(offsets) == len(set(offsets))
     assert offsets[0] == 0.0
     assert all(offset >= 0.0 for offset in offsets)
-    assert all(
-        offset - prev == 600.0
-        for prev, offset in zip(offsets, offsets[1:], strict=False)
-    )
+    assert all(offset - prev == 600.0 for prev, offset in zip(offsets, offsets[1:], strict=False))
     assert schedule_plan.stagger_seconds("unknown-job") == 0.0
     expected_wait = 3600 + schedule_plan.stagger_seconds("eval_answer")
     assert schedule_plan.wait_seconds("eval_answer", 3600) == expected_wait
@@ -35,12 +32,9 @@ def test_priority_places_skill_draft_right_after_ai_decision() -> None:
     assert order.index("ai_decision") == order.index("cross_scope") + 1
     assert order.index("ai_decision") > order.index("conflict_review")
     assert order.index("skill_draft") < order.index("workflow_review")
-    assert schedule_plan.priority_index("skill_draft") > schedule_plan.priority_index(
-        "ai_decision"
-    )
+    assert schedule_plan.priority_index("skill_draft") > schedule_plan.priority_index("ai_decision")
     assert (
-        schedule_plan.stagger_seconds("skill_draft")
-        - schedule_plan.stagger_seconds("ai_decision")
+        schedule_plan.stagger_seconds("skill_draft") - schedule_plan.stagger_seconds("ai_decision")
         == 600.0
     )
 
@@ -133,6 +127,8 @@ def test_tick_adds_stagger_to_success_waits_and_arms_but_not_failures_or_continu
     )
     scheduler.tick([job], deadlines, now=100.0, namespace=object())
     assert deadlines["fake"] == 100.0 + 600.0 + schedule_plan.stagger_seconds("backfill")
+
+
 def test_schedule_rows_keep_fixed_clocks_and_shift_lower_priority_minutes() -> None:
     jobs = [
         {"key": "backup", "next_at": "2026-12-21T01:00+08:00"},

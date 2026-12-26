@@ -47,10 +47,7 @@ _PROMPT = """把下面每条记忆压缩成更短的一句话，用于控制简�
 
 
 def _digest(items: Sequence[Mapping[str, Any]], budget: int) -> str:
-    rows = [
-        [str(item.get("id") or ""), str(item.get("memory") or "")]
-        for item in items
-    ]
+    rows = [[str(item.get("id") or ""), str(item.get("memory") or "")] for item in items]
     payload = json.dumps(
         {
             "model": str(getattr(rt, "LLM_MODEL", "")),
@@ -159,9 +156,7 @@ def apply(body: dict[str, Any], budget: int) -> dict[str, Any]:
     if not isinstance(memories, list) or not memories:
         return body
     total_chars = sum(
-        len(str(item.get("memory") or ""))
-        for item in memories
-        if isinstance(item, dict)
+        len(str(item.get("memory") or "")) for item in memories if isinstance(item, dict)
     )
     if rt._text_tokens(total_chars) <= budget:
         return body

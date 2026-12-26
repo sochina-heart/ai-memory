@@ -371,7 +371,7 @@ def test_diagnostics_page_and_review_filter_contracts() -> None:
         "撤回",
         "draft_enabled",
         "view.drafts",
-        "makeDraft(index)",
+        "makeDraft(clusterPage.start + index)",
         "revokeDraft(item.memory_id)",
     ):
         assert text in page

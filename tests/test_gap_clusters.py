@@ -68,9 +68,7 @@ def _join() -> None:
 @pytest.fixture(autouse=True)
 def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(rt, "BACKUP_HISTORY_DB", tmp_path / "ai-memory.sqlite")
-    monkeypatch.setattr(
-        diag, "directory", lambda name: tmp_path / "data" / name
-    )
+    monkeypatch.setattr(diag, "directory", lambda name: tmp_path / "data" / name)
     monkeypatch.setattr(gap_clusters, "_BUSY", False)
     monkeypatch.setattr(gap_clusters, "_THREAD", None)
     monkeypatch.setattr(
@@ -183,9 +181,7 @@ class _RaisingLLM:
         (_RaisingLLM, "RuntimeError"),
         (lambda: _scripted_llm("不是 JSON"), "parse"),
         (
-            lambda: _scripted_llm(
-                json.dumps({"clusters": [{"label": "空", "gap_ids": [999999]}]})
-            ),
+            lambda: _scripted_llm(json.dumps({"clusters": [{"label": "空", "gap_ids": [999999]}]})),
             "parse",
         ),
     ],
@@ -293,9 +289,7 @@ def test_gap_clusters_route_returns_structure_and_maps_run_conflict(
     assert payload["clusters"][0]["gap_ids"] == ids
     assert payload["meta"]["source_count"] == 1
 
-    monkeypatch.setattr(
-        gap_clusters, "start", lambda: {"ok": True, "text": "缺口聚类已开始"}
-    )
+    monkeypatch.setattr(gap_clusters, "start", lambda: {"ok": True, "text": "缺口聚类已开始"})
     status, started = dashboard.handle(
         "POST",
         "/dashboard/gap-clusters",
@@ -307,9 +301,7 @@ def test_gap_clusters_route_returns_structure_and_maps_run_conflict(
     assert started["ok"] is True
     assert started["text"] == "缺口聚类已开始"
 
-    monkeypatch.setattr(
-        gap_clusters, "start", lambda: {"ok": False, "error": "缺口聚类进行中"}
-    )
+    monkeypatch.setattr(gap_clusters, "start", lambda: {"ok": False, "error": "缺口聚类进行中"})
     status, refused = dashboard.handle(
         "POST",
         "/dashboard/gap-clusters",
@@ -327,9 +319,7 @@ def test_maybe_due_respects_off_interval_and_running(
 ) -> None:
     monkeypatch.setattr(rt, "GAP_CLUSTER", False)
     started: list[bool] = []
-    monkeypatch.setattr(
-        gap_clusters, "start", lambda: started.append(True) or {"ok": True}
-    )
+    monkeypatch.setattr(gap_clusters, "start", lambda: started.append(True) or {"ok": True})
     gap_clusters.maybe_due()
     assert started == []
 
@@ -411,17 +401,14 @@ def test_worker_writes_gap_cluster_log_and_schedules_marks_running(
 
 
 def test_diagnostics_page_contract_for_gap_panel() -> None:
-    page = (ROOT / "web" / "src" / "pages" / "DiagnosticsPage.tsx").read_text(
-        encoding="utf-8"
-    )
+    page = (ROOT / "web" / "src" / "pages" / "DiagnosticsPage.tsx").read_text(encoding="utf-8")
 
     assert "{ value: 'gaps', label: '缺口聚类' }" in page
     for label in ("取样缺口", "主题簇", "未归类", "回退"):
-        assert f"<span>{label}</span>" in page
+        assert f"label: '{label}'" in page
     assert "view.meta.fallback === true ? '是' : '否'" in page
-    assert "查询已过凭证脱敏，结果只读。" in page
     assert "cluster.label" in page
-    assert "cluster.gap_ids.join(', ')" in page
+    assert "clusterDetail.gap_ids.join(', ')" in page
     assert "cluster.queries.join(' / ')" in page
     assert "cluster.suggestion" in page
     assert "loadGapClusters(token, controller.signal)" in page

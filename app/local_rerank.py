@@ -434,9 +434,7 @@ def _load_service(*key: Any) -> RerankService | None:
     return None
 
 
-_SERVICE = onnx_support.LazyService(
-    label="rerank", key_fn=_service_key, loader=_load_service
-)
+_SERVICE = onnx_support.LazyService(label="rerank", key_fn=_service_key, loader=_load_service)
 
 
 def get_service() -> RerankService | None:
@@ -462,9 +460,7 @@ def create_eval_model(
         model_name = str(getattr(rt, "RERANK_MODEL", "") or "").strip()
         api_key = str(getattr(rt, "RERANK_API_KEY", "") or "").strip()
         if not base_url or not model_name or not api_key:
-            raise RuntimeError(
-                f"远程重排（{provider}）配置不完整：需要 base_url、model 和 api_key"
-            )
+            raise RuntimeError(f"远程重排（{provider}）配置不完整：需要 base_url、model 和 api_key")
         if provider == "dashscope":
             return (
                 DashScopeRerankModel(

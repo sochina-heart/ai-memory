@@ -161,9 +161,7 @@ def test_abstain_rate_uses_last_50_successes_and_minimum_samples(
     # 失败检索不计入成功窗口；继续补到 50 个成功并让弃答占一半
     metrics.record_search(10.0, note="", ok=False)
     for index in range(29):
-        metrics.record_search(
-            10.0, note="no_relevant_match" if index < 24 else "", ok=True
-        )
+        metrics.record_search(10.0, note="no_relevant_match" if index < 24 else "", ok=True)
         if seen:
             break
     assert metrics._abstain_window.maxlen == 50
@@ -316,9 +314,7 @@ def _graph_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AI_MEMORY_GRAPHITI_URI", "bolt://127.0.0.1:7687")
     monkeypatch.setenv("AI_MEMORY_GRAPHITI_PASSWORD", "graphiti-pass")
     monkeypatch.setenv("AI_MEMORY_NEO4J_URI", "")
-    monkeypatch.setattr(
-        "app.secret_store.overlay_process_environ", lambda: False
-    )
+    monkeypatch.setattr("app.secret_store.overlay_process_environ", lambda: False)
 
 
 def test_graphiti_http_circuit_opens_after_three_transport_failures_and_skips(

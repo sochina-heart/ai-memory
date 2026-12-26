@@ -164,16 +164,12 @@ def run(
 
     answered = [row for row in results if row["ok"]]
     count = len(answered)
-    baseline_recall = (
-        sum(1 for row in answered if row["baseline_rank"]) / count if count else 0.0
-    )
+    baseline_recall = sum(1 for row in answered if row["baseline_rank"]) / count if count else 0.0
     rerank_recall = sum(1 for row in answered if row["rerank_rank"]) / count if count else 0.0
     baseline_top1 = (
         sum(1 for row in answered if row["baseline_rank"] == 1) / count if count else 0.0
     )
-    rerank_top1 = (
-        sum(1 for row in answered if row["rerank_rank"] == 1) / count if count else 0.0
-    )
+    rerank_top1 = sum(1 for row in answered if row["rerank_rank"] == 1) / count if count else 0.0
     median_rerank = _percentile(rerank_latencies, 0.5)
     meets = (
         count > 0

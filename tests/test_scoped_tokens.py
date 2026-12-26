@@ -147,9 +147,7 @@ def test_token_create_validation_returns_plaintext_once_and_stores_only_hash(
     assert row["role"] == "read" and row["scope_kind"] == "all"
 
 
-def test_bad_hash_missing_id_and_expired_tokens_are_401(
-    token_db: Path, tmp_path: Path
-) -> None:
+def test_bad_hash_missing_id_and_expired_tokens_are_401(token_db: Path, tmp_path: Path) -> None:
     future = (datetime.now(UTC) + timedelta(days=30)).isoformat()
     created = _create(role="read", scope="all", expires_at=future)
     token = created["token"]
@@ -192,9 +190,7 @@ def test_non_admin_tokens_cannot_manage_tokens(token_db: Path) -> None:
     assert access_tokens.memory_token_revoke(token_id)["error"] == "forbidden"
 
 
-def test_read_token_allows_read_tools_and_forbids_writes(
-    token_db: Path, world: World
-) -> None:
+def test_read_token_allows_read_tools_and_forbids_writes(token_db: Path, world: World) -> None:
 
     world.add("m1", "alpha memory", score=0.9)
     created = _create(role="read", scope="all")
@@ -239,9 +235,7 @@ def test_project_token_narrows_calls_and_denies_other_project_or_group(
     assert [item["id"] for item in with_global["results"]] == ["p1"]
 
     # 带别的项目和 group 直接拒绝。
-    assert (
-        ai_memory_mcp.memory_search("alpha", project="other/repo")["error"] == "forbidden"
-    )
+    assert ai_memory_mcp.memory_search("alpha", project="other/repo")["error"] == "forbidden"
     assert ai_memory_mcp.memory_list(group="platform")["error"] == "forbidden"
     # 按 id 读别项目的点也被拒绝。
     assert ai_memory_mcp.memory_get("p3")["error"] == "forbidden"
@@ -254,9 +248,7 @@ def test_project_token_narrows_calls_and_denies_other_project_or_group(
     assert world.points[point_id]["user_id"] == project_id
 
 
-def test_all_projects_requires_unscoped_token(
-    token_db: Path, world: World, tmp_path: Path
-) -> None:
+def test_all_projects_requires_unscoped_token(token_db: Path, world: World, tmp_path: Path) -> None:
     from app import policy
 
     project_id = policy.project_user_id("ai-memory")
@@ -373,9 +365,7 @@ def test_token_rotate_validates_grace_and_rejects_revoked(token_db: Path) -> Non
     assert again["ok"] is False and "already revoked" in again["error"]
 
 
-def test_token_revoke_invalidates_immediately_even_in_grace(
-    token_db: Path, tmp_path: Path
-) -> None:
+def test_token_revoke_invalidates_immediately_even_in_grace(token_db: Path, tmp_path: Path) -> None:
     created = _create(role="read", scope="all")
     old_id = created["id"]
     old_token = created["token"]

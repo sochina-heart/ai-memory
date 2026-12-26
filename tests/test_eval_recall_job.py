@@ -1,4 +1,4 @@
-"""召回测评任务：时钟、手动动作、页面数据和设置页契约。
+"""召回测评任务：时钟、手动动作和页面数据。
 
 造题与跑分都是假的：脚本模块直接挂在 `app.eval_recall._CLI` 上，不执行
 scripts/eval-recall.py 的正文，不连 Qdrant、嵌入或对话模型。目录用
@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sqlite3
 import threading
 import time
@@ -204,9 +203,7 @@ def test_maybe_due_is_silent_when_the_switch_is_off(
     assert not _state_path().exists()
 
 
-def test_maybe_due_waits_out_the_interval(
-    monkeypatch: pytest.MonkeyPatch, cli: _FakeCli
-) -> None:
+def test_maybe_due_waits_out_the_interval(monkeypatch: pytest.MonkeyPatch, cli: _FakeCli) -> None:
     """开关开着但 last_finished 还在间隔内，时钟什么都不做。"""
     monkeypatch.setattr(rt, "EVAL_RECALL", True)
     monkeypatch.setattr(rt, "EVAL_RECALL_INTERVAL", 86400)
@@ -293,9 +290,7 @@ def test_start_run_without_questions_is_refused_and_records_one_row(
     assert rows[0]["ok"] is False
 
 
-def test_second_start_while_busy_is_refused(
-    monkeypatch: pytest.MonkeyPatch, cli: _FakeCli
-) -> None:
+def test_second_start_while_busy_is_refused(monkeypatch: pytest.MonkeyPatch, cli: _FakeCli) -> None:
     """已有线程在跑时，run 和 generate 都返回「测评进行中」，不另起线程。"""
     _write_questions(eval_recall.questions_path())
     entered, release = threading.Event(), threading.Event()
@@ -320,9 +315,7 @@ def test_second_start_while_busy_is_refused(
     finally:
         release.set()
         _join()
-    assert cli.scored == [
-        (eval_recall.questions_path(), eval_recall.report_path(), 5, "hybrid")
-    ]
+    assert cli.scored == [(eval_recall.questions_path(), eval_recall.report_path(), 5, "hybrid")]
 
 
 def test_start_returns_before_the_background_pass_finishes(
@@ -591,9 +584,7 @@ def test_out_of_range_interval_and_count_are_refused(
     assert rt.EVAL_RECALL_INTERVAL == interval_before
     assert rt.EVAL_RECALL_QUESTIONS == questions_before
 
-    reopened = secret_store.SecretStore.open(
-        tmp_path / "secrets.sqlite", "wrapping-key-for-tests"
-    )
+    reopened = secret_store.SecretStore.open(tmp_path / "secrets.sqlite", "wrapping-key-for-tests")
     try:
         selected = reopened.get_selected("runtime")
     finally:
@@ -623,9 +614,7 @@ def test_in_range_interval_and_count_are_saved(
     assert status == 200
     assert payload["ok"] is True
 
-    reopened = secret_store.SecretStore.open(
-        tmp_path / "secrets.sqlite", "wrapping-key-for-tests"
-    )
+    reopened = secret_store.SecretStore.open(tmp_path / "secrets.sqlite", "wrapping-key-for-tests")
     try:
         public, _secret = reopened.get_selected("runtime")
     finally:
@@ -665,43 +654,14 @@ def test_schedules_config_updates_the_eval_page_clock(
     assert view["questions_limit"] == 40
 
 
-def test_system_settings_and_eval_page_contract() -> None:
-    """系统设置页有「召回测评」标签，页上只留展示与手动动作，定时项在定时任务页。"""
+def test_system_settings_has_no_eval_recall_tab() -> None:
+    """召回测评只保留「定时任务 → 召回测评」入口，设置页不再有独立标签页。"""
     settings = (ROOT / "web" / "src" / "pages" / "SystemSettingsPage.tsx").read_text(
         encoding="utf-8"
     )
-    assert "{ value: 'eval', label: '召回测评' }," in settings
-    assert "{tab === 'eval' ? <EvalRecallPage /> : null}" in settings
-
-    page = (ROOT / "web" / "src" / "pages" / "EvalRecallPage.tsx").read_text(encoding="utf-8")
-    assert "<h2>召回测评</h2>" in page
-    assert "定时开关、间隔和造题条数在「定时任务 → 召回测评」" in page
-    # 页上不再放定时开关、间隔秒数、造题条数输入框和保存按钮。
-    assert 'type="checkbox"' not in page
-    assert "<input" not in page
-    assert "间隔秒数" not in page
-    # 「造题条数」只在帮助文字里提一句，不再对应输入框。
-    assert page.count("造题条数") == 1
-    assert "范围 3600 到 31622400" not in page
-    assert "范围 20 到 400" not in page
-    assert not re.search(r"<Button[^>]*>\s*保存\s*</Button>", page)
-    # 仍显示定时开/关，造题、立即测评、造题记录、评测记录仍可用。
-    assert "{view?.enabled ? '定时开' : '定时关'}" in page
-    assert "造题记录" in page
-    assert "评测记录" in page
-    # 造题按钮总是可用（除了忙或在跑），立即测评还要求已有题面。
-    assert re.search(
-        r"<Button disabled=\{busy \|\| !view \|\| running\} "
-        r"onClick=\{\(\) => void onStart\('generate'\)\}>\s*造题",
-        page,
-    )
-    assert re.search(
-        r"<Button disabled=\{busy \|\| !view \|\| running \|\| !ready\} "
-        r"onClick=\{\(\) => void onStart\('run'\)\}>\s*立即测评",
-        page,
-    )
-    assert "const ready = (view?.questions?.count ?? 0) > 0" in page
-    assert "!ready" in page
+    assert "EvalRecallPage" not in settings
+    assert "召回测评" not in settings
+    assert not (ROOT / "web" / "src" / "pages" / "EvalRecallPage.tsx").exists()
 
 
 def _archive_rows(table: str) -> list[dict[str, Any]]:
@@ -713,12 +673,6 @@ def _archive_rows(table: str) -> list[dict[str, Any]]:
         return [dict(row) for row in connection.execute(f"SELECT * FROM {table}")]
     finally:
         connection.close()
-
-
-def _css_rule(css: str, selector: str) -> str:
-    """取一条 CSS 规则的正文，断言钉在规则上而不是整份样式表。"""
-    start = css.index(selector)
-    return css[start : css.index("}", start)]
 
 
 def test_successful_generate_archives_the_question_file(tmp_path: Path, cli: _FakeCli) -> None:
@@ -809,9 +763,7 @@ def test_archive_endpoints_expose_metadata_without_question_text(
     _join()
 
     for route in ("/dashboard/eval-recall/questions", "/dashboard/eval-recall/runs"):
-        status, payload = dashboard.handle(
-            "GET", route, {}, None, journal=_journal(tmp_path)
-        )
+        status, payload = dashboard.handle("GET", route, {}, None, journal=_journal(tmp_path))
         assert status == 200
         assert payload["ok"] is True
         records = payload["records"]
@@ -826,42 +778,6 @@ def test_archive_endpoints_expose_metadata_without_question_text(
         assert HIT_TEXT not in body
         assert "库里没有的主题" not in body
 
-
-def test_eval_recall_page_has_two_record_buttons_and_a_wide_dialog() -> None:
-    """两个记录按钮打开宽窗口，表格按列宽铺满、长文本省略可悬停、不出横向滚动条。"""
-    page = (ROOT / "web" / "src" / "pages" / "EvalRecallPage.tsx").read_text(encoding="utf-8")
-    assert "onClick={() => openRecords('questions')}" in page
-    assert "onClick={() => openRecords('runs')}" in page
-    assert "造题记录" in page
-    assert "评测记录" in page
-    assert "<Modal wide title={drawer === 'questions' ? '造题记录' : '评测记录'}" in page
-    assert "loadEvalQuestions(token)" in page
-    assert "loadEvalRuns(token)" in page
-    assert "eval-question-table" in page
-    assert "eval-run-table" in page
-    assert "<HoverText text={model}>{model}</HoverText>" in page
-    assert "<HoverText text={row.path}>{row.path}</HoverText>" in page
-    assert "<colgroup>" in page
-
-    css = (ROOT / "web" / "src" / "styles.css").read_text(encoding="utf-8")
-    assert "1040px" in _css_rule(css, ".dialog.wide:has(.eval-record-table)")
-    assert "overflow-x: hidden" in _css_rule(
-        css, ".dialog-body:has(.eval-record-table),"
-    )
-    assert "table-layout: fixed" in _css_rule(css, ".eval-record-table {")
-    table_rule = _css_rule(css, ".eval-record-table th,")
-    assert "text-overflow: ellipsis" in table_rule
-    assert "white-space: nowrap" in table_rule
-    clip_rule = _css_rule(css, ".eval-record-table td.clip > span,")
-    assert "text-overflow: ellipsis" in clip_rule
-    for selector in (
-        ".eval-question-table col.id",
-        ".eval-question-table col.model",
-        ".eval-question-table col.path",
-        ".eval-run-table col.id",
-        ".eval-run-table col.path",
-    ):
-        assert selector in css
 
 # --- 负反馈回归题与分数趋势 ------------------------------------------------
 
@@ -980,14 +896,6 @@ def test_eval_pages_hide_question_and_feedback_query_text(
         assert text not in runs_body
 
 
-def test_eval_trend_explains_when_a_question_set_has_fewer_than_two_runs() -> None:
-    page = (ROOT / "web" / "src" / "pages" / "EvalRecallPage.tsx").read_text(encoding="utf-8")
-    assert "同一套题至少跑完两次，才会画出 recall@5 和 top1 的走势" in page
-    assert "row.question_set_id === setId" in page
-    assert "series.length < 2" in page
-    assert "<EvalTrend rows={runRows} />" in page
-
-
 # --- 负反馈回归独立定时任务与结果接口 --------------------------------------
 
 
@@ -1083,9 +991,7 @@ def test_eval_feedback_result_endpoint_reads_latest_and_runs_manually(
         "misses": 1,
     }
     monkeypatch.setattr(eval_feedback, "score", lambda: summary)
-    monkeypatch.setattr(
-        eval_feedback, "snapshot", lambda: {"count": 3, "report": summary}
-    )
+    monkeypatch.setattr(eval_feedback, "snapshot", lambda: {"count": 3, "report": summary})
     assert dashboard.methods_for("/dashboard/eval-feedback") == "GET, POST, OPTIONS"
 
     status, before = dashboard.handle(

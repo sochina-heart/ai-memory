@@ -8,7 +8,14 @@ from typing import Any
 
 import pytest
 
-from app import ai_memory_background, dashboard, health_check, schedule_plan, schedule_state, scheduler
+from app import (
+    ai_memory_background,
+    dashboard,
+    health_check,
+    schedule_plan,
+    schedule_state,
+    scheduler,
+)
 from app import ai_memory_runtime as rt
 from app.activity import ActivityLog
 
@@ -123,9 +130,7 @@ def test_health_check_maybe_due_waits_first_then_runs_and_respects_shorter_inter
 def _request(
     method: str, path: str, *, tmp_path: Any, body: dict[str, Any] | None = None
 ) -> tuple[int, dict[str, Any]]:
-    return dashboard.handle(
-        method, path, {}, body, journal=ActivityLog(tmp_path, enabled=False)
-    )
+    return dashboard.handle(method, path, {}, body, journal=ActivityLog(tmp_path, enabled=False))
 
 
 def test_health_check_result_endpoint_returns_latest_and_manual_run(

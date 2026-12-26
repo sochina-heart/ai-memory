@@ -18,7 +18,14 @@ import pytest
 
 from app import ai_memory_background as bg
 from app import ai_memory_runtime as rt
-from app import collection_scan, dashboard, memory_health, schedule_plan, schedule_state, secret_store
+from app import (
+    collection_scan,
+    dashboard,
+    memory_health,
+    schedule_plan,
+    schedule_state,
+    secret_store,
+)
 from tests import marks
 from tests.fakes import World
 
@@ -278,7 +285,9 @@ def test_purge_maintenance_waits_the_job_interval_after_a_full_pass(
     started = time.monotonic()
     stamps = _purge_tick(monkeypatch, collection_scan.Pass(2, True, False, 1))
 
-    assert stamps[3] == pytest.approx(started + rt.PURGE_INTERVAL + schedule_plan.stagger_seconds("purge"), abs=5)
+    assert stamps[3] == pytest.approx(
+        started + rt.PURGE_INTERVAL + schedule_plan.stagger_seconds("purge"), abs=5
+    )
     assert stamps[4] is True
     latest = schedule_state.snapshot()["purge"][0]
     assert latest["text"] == "清理 2 条"
@@ -438,7 +447,9 @@ def test_summary_slice_waits_for_the_cursor_to_round_before_the_model(
     monkeypatch.setattr(rt, "SCAN_PAGE", 1)
     monkeypatch.setattr(rt, "SCAN_PAGES", 1)
     calls: list[str] = []
-    monkeypatch.setattr(rt, "_llm_summary", lambda prompt, system=None: calls.append(prompt) or "")
+    monkeypatch.setattr(
+        rt, "_llm_summary", lambda prompt, system=None, **kwargs: calls.append(prompt) or ""
+    )
 
     assert bg._summary_slice(day) == (False, False, None)
     assert calls == []
@@ -507,7 +518,9 @@ def test_manual_summary_still_reads_the_whole_day_in_one_go(
     _summary_point(world, "s2", "再重启网关", day)
     monkeypatch.setattr(rt, "SCAN_PAGE", 1)
     monkeypatch.setattr(rt, "SCAN_PAGES", 1)
-    monkeypatch.setattr(rt, "_llm_summary", lambda prompt, system=None: "迁移和网关都已经跑通。")
+    monkeypatch.setattr(
+        rt, "_llm_summary", lambda prompt, system=None, **kwargs: "迁移和网关都已经跑通。"
+    )
 
     result = bg.run_schedule_now("summary")
 
@@ -704,7 +717,9 @@ def test_tally_maintenance_reports_progress_and_its_interval(
     started = time.monotonic()
     tick()
 
-    assert bg._tally_next == pytest.approx(started + rt.TALLY_INTERVAL + schedule_plan.stagger_seconds("tally"), abs=5)
+    assert bg._tally_next == pytest.approx(
+        started + rt.TALLY_INTERVAL + schedule_plan.stagger_seconds("tally"), abs=5
+    )
     assert schedule_state.snapshot()["tally"][0]["text"] == "盘点完成"
 
     world.qdrant.fail_scroll = True

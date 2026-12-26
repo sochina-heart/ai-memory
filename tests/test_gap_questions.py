@@ -195,8 +195,7 @@ def test_ask_cluster_passes_task_name_and_handles_failures(
     monkeypatch.setattr(
         rt,
         "_llm_summary",
-        lambda prompt, system, *, task="": summary_calls.append(task)
-        or _answer(["默认模型问题"]),
+        lambda prompt, system, *, task="": summary_calls.append(task) or _answer(["默认模型问题"]),
     )
     assert gap_questions._ask_cluster(cluster, None)[0] == ["默认模型问题"]
     assert summary_calls == ["gap_questions"]
@@ -247,14 +246,13 @@ def test_run_orders_by_count_and_writes_report(monkeypatch: pytest.MonkeyPatch) 
         "source",
     }
     assert first["source"] == "llm"
-    expected_cluster = gap_questions._cluster_text(
-        _cluster("大簇", 8, ["大问题"], [1, 2])
-    )
+    expected_cluster = gap_questions._cluster_text(_cluster("大簇", 8, ["大问题"], [1, 2]))
     assert first["question_id"].startswith(gap_questions._signature(expected_cluster))
     archive = Path(result["report"])
     assert archive.parent == gap_questions.directory()
-    assert json.loads(gap_questions.latest_path().read_text(encoding="utf-8"))["questions"] == (
-        result["questions"]
+    assert (
+        json.loads(gap_questions.latest_path().read_text(encoding="utf-8"))["questions"]
+        == (result["questions"])
     )
 
 

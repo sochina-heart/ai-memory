@@ -110,9 +110,7 @@ def test_render_commit_orders_diff_before_message_and_truncates() -> None:
     assert "D" * 4000 in rendered and "D" * 4001 not in rendered
     assert "M" * 2000 in rendered and "M" * 2001 not in rendered
 
-    aliased = git_import.render_commit(
-        {"id": "def456", "diff_summary": 12345, "message": "说明"}
-    )
+    aliased = git_import.render_commit({"id": "def456", "diff_summary": 12345, "message": "说明"})
     assert aliased.startswith("commit: def456\n\ndiff summary:\n12345")
     assert "commit message:\n说明" in aliased
 
@@ -293,9 +291,7 @@ def test_mcp_exposes_guarded_tool_and_read_token_is_denied() -> None:
     assert list(signature.parameters) == ["commits", "project", "dry_run"]
     assert "memory_import_git" not in access_tokens._WRITE
 
-    token = access_tokens._CURRENT.set(
-        access_tokens.Grant("read", "project", "p1", "t")
-    )
+    token = access_tokens._CURRENT.set(access_tokens.Grant("read", "project", "p1", "t"))
     try:
         denied = tool(_commits([_long_commit()]))
         assert denied["ok"] is False

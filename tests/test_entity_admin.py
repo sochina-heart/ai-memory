@@ -240,9 +240,7 @@ def test_list_admin_keeps_sqlite_rows_when_graph_is_unavailable(
     assert payload["ok"] is True
     assert payload["note"] == "图库没有配置"
     assert payload["orphans"] == []
-    assert [(row["alias"], row["canonical"]) for row in payload["aliases"]] == [
-        ("Old", "New")
-    ]
+    assert [(row["alias"], row["canonical"]) for row in payload["aliases"]] == [("Old", "New")]
     assert len(payload["merges"]) == 1
     assert payload["merges"][0]["facts"] == ["fact"]
 
@@ -276,9 +274,7 @@ def test_dashboard_entity_routes_validate_and_forward(
     )
     assert status == 200 and payload["ok"] is True
 
-    status, payload = dashboard.handle(
-        "GET", "/dashboard/entities", {}, None, journal=journal
-    )
+    status, payload = dashboard.handle("GET", "/dashboard/entities", {}, None, journal=journal)
     assert status == 200 and payload["aliases"][0]["alias"] == "Qdrant"
 
 
@@ -287,10 +283,8 @@ def test_entity_admin_page_requires_selection_then_refreshes() -> None:
     panel = (root / "web" / "src" / "components" / "EntityAdminPanel.tsx").read_text(
         encoding="utf-8"
     )
-    page = (root / "web" / "src" / "pages" / "GraphPage.tsx").read_text(
-        encoding="utf-8"
-    )
-    assert "EntityAdminPanel sourceId={picked?.id ?? ''}" in page
+    page = (root / "web" / "src" / "pages" / "GraphPage.tsx").read_text(encoding="utf-8")
+    assert "<EntityAdminPanel" in page and "sourceId={picked?.id ?? ''}" in page
     assert "target" in panel and "目标实体 uuid" in panel
     assert "disabled={busy || !sourceId || !target.trim()}" in panel
     assert "保存别名" in panel and "删除无主实体" not in panel

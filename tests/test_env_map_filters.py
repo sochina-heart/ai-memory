@@ -75,15 +75,14 @@ def test_all_filters_are_combined_with_and(page: str) -> None:
         "if (sourceQuery && field.source !== sourceQuery) continue",
     ]
     assert all(guard in block for guard in guards)
-    assert [block.index(guard) for guard in guards] == sorted(block.index(guard) for guard in guards)
+    assert [block.index(guard) for guard in guards] == sorted(
+        block.index(guard) for guard in guards
+    )
     assert "found.push({ kindLabel: kind.label, field })" in block
     assert "||" not in block
 
 
 def test_changing_any_filter_resets_pagination_to_first_page(page: str) -> None:
-    assert (
-        "resetKey: `${kindQuery}\\n${fieldQuery}\\n${envQuery}\\n${sourceQuery}`"
-        in page
-    )
+    assert "resetKey: `${kindQuery}\\n${fieldQuery}\\n${envQuery}\\n${sourceQuery}`" in page
     pager = (ROOT / "web" / "src" / "components" / "Pager.tsx").read_text(encoding="utf-8")
     assert "useEffect(() => {\n    setPage(1)\n  }, [resetKey])" in pager

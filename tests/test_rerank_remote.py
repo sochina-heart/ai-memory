@@ -540,5 +540,7 @@ def test_timeout_fallback_still_records_rerank_ms_timing(
     assert [item["id"] for item in result["results"]] == ["p1", "p2"]
     timing_lines = [line for line in logged if "timing" in line and "rerank_ms=" in line]
     assert timing_lines
-    values = [float(match) for line in timing_lines for match in re.findall(r"rerank_ms=([0-9.]+)", line)]
+    values = [
+        float(match) for line in timing_lines for match in re.findall(r"rerank_ms=([0-9.]+)", line)
+    ]
     assert max(values) > 0

@@ -559,6 +559,7 @@ def test_dashboard_config_hides_the_secret_and_can_select_another_profile(
     assert methods_for("/dashboard/config/delete") == "POST, OPTIONS"
     assert methods_for("/dashboard/config/crypto") == "POST, OPTIONS"
 
+
 def test_gm_primitives_match_the_legacy_implementation() -> None:
     samples = [b"", b"abc", b"abcd" * 16, "中文".encode(), b"\x00\xff" * 37]
     for data in samples:
@@ -651,4 +652,3 @@ def test_gm_derived_key_labels_are_stable() -> None:
     assert gm_cipher.derive_keys(wrapping_key, salt) == expected
     assert len(expected[0]) == 16
     assert len(expected[1]) == 32
-

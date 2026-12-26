@@ -236,9 +236,7 @@ def test_pick_prefers_best_passing_candidate_and_reports_reason() -> None:
     chosen, reason = tuning_suggest._pick(baseline, [blocked, alt, best], 10)
     assert chosen is not None and chosen["name"] == "best" and reason == ""
     assert chosen["issues"] == []
-    tied_recall, _ = tuning_suggest._pick(
-        baseline, [_row(recall=0.8, top1=0.5)], 0
-    )
+    tied_recall, _ = tuning_suggest._pick(baseline, [_row(recall=0.8, top1=0.5)], 0)
     assert tied_recall is not None and tied_recall["recall_at_5"] == 0.8
 
 
@@ -298,8 +296,9 @@ def test_run_sweeps_baseline_candidates_writes_report(
     assert "recommendation" in result and "reason" in result and "regressions" in result
     archive = Path(result["report"])
     assert archive.is_file() and archive.parent == tuning_suggest.directory()
-    assert json.loads(tuning_suggest.latest_path().read_text(encoding="utf-8"))["candidates"] == (
-        result["candidates"]
+    assert (
+        json.loads(tuning_suggest.latest_path().read_text(encoding="utf-8"))["candidates"]
+        == (result["candidates"])
     )
 
 
@@ -469,9 +468,7 @@ def test_runtime_switches_scheduler_and_secret_fields(
     assert {"tuning_suggest", "tuning_suggest_interval", "tuning_suggest_limit"} <= set(fields)
     assert "tuning_suggest" in schedule_plan.PRIORITY
     assert schedule_plan.stagger_seconds("tuning_suggest") == 9600.0
-    assert any(
-        name == "检索参数调优" and group == "测评" for _, name, group in schedule_state.JOBS
-    )
+    assert any(name == "检索参数调优" and group == "测评" for _, name, group in schedule_state.JOBS)
 
     calls: list[str] = []
     monkeypatch.setattr(tuning_suggest, "start", lambda: calls.append("start") or {"ok": True})
@@ -513,9 +510,7 @@ def test_dashboard_tuning_suggest_and_schedules_row(
     monkeypatch.setattr(
         tuning_suggest, "apply_variant", lambda name, report=None: {"ok": True, "name": name}
     )
-    monkeypatch.setattr(
-        tuning_suggest, "revert_applied", lambda: {"ok": True, "reverted": True}
-    )
+    monkeypatch.setattr(tuning_suggest, "revert_applied", lambda: {"ok": True, "reverted": True})
     status, applied = dashboard.handle(
         "POST",
         "/dashboard/tuning-suggest",

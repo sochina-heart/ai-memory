@@ -73,9 +73,7 @@ def _thread_result(fn: Callable[[], Any], *, timeout: float = 3.0) -> Any:
 
 def _embed_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [
-        record.getMessage()
-        for record in caplog.records
-        if "embed lane=" in record.getMessage()
+        record.getMessage() for record in caplog.records if "embed lane=" in record.getMessage()
     ]
 
 
@@ -89,9 +87,7 @@ class _FakeEmbedder(store.OpenAICompatEmbedder):
         request_hook: Callable[[int, str], Any] | None = None,
         fail_batch: bool = False,
     ) -> None:
-        super().__init__(
-            base_url="http://127.0.0.1:9", api_key="k", model="m", dims=4
-        )
+        super().__init__(base_url="http://127.0.0.1:9", api_key="k", model="m", dims=4)
         self.batch_hook = batch_hook
         self.request_hook = request_hook
         self.fail_batch = fail_batch

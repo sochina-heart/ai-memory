@@ -156,7 +156,7 @@ def _load_samples(path: Path | None) -> list[dict[str, str]]:
     body = json.loads(path.read_text(encoding="utf-8"))
     rows = body.get("samples") if isinstance(body, dict) else body
     if not isinstance(rows, list):
-        raise ValueError("samples file must be a list or {\"samples\": [...]}")
+        raise ValueError('samples file must be a list or {"samples": [...]}')
     kept: list[dict[str, str]] = []
     for row in rows:
         if not isinstance(row, dict):
@@ -259,8 +259,7 @@ def run(
         f"（讨论注入文档 {discussion_fp}/{len(discussion)}）"
     )
     print(
-        f"阈值 {threshold:.2f}/{high:.2f}，耗时 {total_ms:.1f}ms"
-        f"（{summary['per_item_ms']}ms/条）"
+        f"阈值 {threshold:.2f}/{high:.2f}，耗时 {total_ms:.1f}ms（{summary['per_item_ms']}ms/条）"
     )
     print(f"报告已写入 {archived or '未写入'}")
     return 0

@@ -1103,6 +1103,7 @@ def test_add_reports_a_busy_writer(world: World, monkeypatch: pytest.MonkeyPatch
     assert result["ok"] is False
     assert "busy" in result["error"]
 
+
 # --- 写入分段计量 ----------------------------------------------------------
 
 _WRITE_LOG = "ai-memory-mcp"
@@ -1219,8 +1220,7 @@ def _feedback_rows() -> list[dict[str, Any]]:
     connection.row_factory = sqlite3.Row
     try:
         return [
-            dict(row)
-            for row in connection.execute("SELECT * FROM eval_feedback_case ORDER BY id")
+            dict(row) for row in connection.execute("SELECT * FROM eval_feedback_case ORDER BY id")
         ]
     finally:
         connection.close()

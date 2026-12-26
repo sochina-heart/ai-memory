@@ -86,6 +86,7 @@ def test_import_creates_the_collection_and_reembeds(
         "norm_hash",
         "kind",
         "category",
+        "tags",
         "workflow_review",
         "superseded_by",
         "expiration_date",

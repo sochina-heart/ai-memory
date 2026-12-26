@@ -171,9 +171,7 @@ def test_review_decide_one_id_via_list_is_single_and_many_is_batch(
     assert all("staging" not in world.points[point_id] for point_id in ids)
 
 
-def test_review_decide_validation_does_not_change_queue(
-    review_db: Path, world: World
-) -> None:
+def test_review_decide_validation_does_not_change_queue(review_db: Path, world: World) -> None:
     added = ai_memory_write.memory_add("保持不变", provenance_writer="user")
     memory_id = added["added"][0]["id"]
     _enqueue(review_db, memory_id)
@@ -250,10 +248,7 @@ def test_cli_review_list_and_diff_output(
     assert "m1" in out and "pending" in out and "摘录正文" in out
 
     assert (
-        cli.main(
-            ["review", "list", "--status", "accepted", "--limit", "5", "--project", "p"]
-        )
-        == 0
+        cli.main(["review", "list", "--status", "accepted", "--limit", "5", "--project", "p"]) == 0
     )
     assert calls.calls[1][1] == {"status": "accepted", "limit": 5, "project": "p"}
 
@@ -298,9 +293,7 @@ def test_cli_review_approve_reject_multiple_and_edit_only_updates(
 
     before = len(calls.calls)
     assert cli.main(["review", "edit", "m1", "改后的", "正文"]) == 0
-    assert calls.calls[before:] == [
-        ("memory_update", {"memory_id": "m1", "text": "改后的 正文"})
-    ]
+    assert calls.calls[before:] == [("memory_update", {"memory_id": "m1", "text": "改后的 正文"})]
 
 
 def test_cli_review_without_subcommand_requires_tty(

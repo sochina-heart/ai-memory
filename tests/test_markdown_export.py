@@ -157,9 +157,7 @@ def test_markdown_response_has_counts_and_path_without_body(
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
 
 
-def test_markdown_export_requires_qdrant(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_markdown_export_requires_qdrant(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_hub(monkeypatch, "QDRANT_CLIENT", None)
 
     result = ai_memory_mcp.memory_export_markdown(path="no-qdrant.md")

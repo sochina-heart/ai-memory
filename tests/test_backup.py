@@ -982,9 +982,7 @@ def test_remote_xml_malformed_document_raises_backup_error() -> None:
 
 
 def test_remote_xml_internal_entity_raises_backup_error() -> None:
-    payload = (
-        b'<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">]><lolz>&lol;</lolz>'
-    )
+    payload = b'<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">]><lolz>&lol;</lolz>'
     with pytest.raises(BackupError) as excinfo:
         _xml_root(payload)
     assert str(excinfo.value) == "remote storage returned invalid XML"

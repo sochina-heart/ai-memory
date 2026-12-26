@@ -72,9 +72,7 @@ def live_runtime(monkeypatch: pytest.MonkeyPatch) -> Any:
         setattr(rt, name, value)
 
 
-def _runtime_store(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> secret_store.SecretStore:
+def _runtime_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> secret_store.SecretStore:
     database = tmp_path / "secrets.sqlite"
     key_file = tmp_path / "secrets.key"
     monkeypatch.setenv("AI_MEMORY_SECRETS_PATH", str(database))
@@ -95,10 +93,13 @@ def test_run_writes_report_and_returns_merge_and_dismiss_counts(
         ("b2", "右侧记忆丁"),
     ):
         world.add(point_id, text, user_id=USER)
-    assert dedupe_candidates.upsert(
-        rt.BACKUP_HISTORY_DB,
-        [_pair("a1", "a2"), _pair("b1", "b2", suggested_keep="b1")],
-    ) == 2
+    assert (
+        dedupe_candidates.upsert(
+            rt.BACKUP_HISTORY_DB,
+            [_pair("a1", "a2"), _pair("b1", "b2", suggested_keep="b1")],
+        )
+        == 2
+    )
     llm = FakeLLM()
     llm.responses = [
         json.dumps(
@@ -137,9 +138,7 @@ def test_run_writes_report_and_returns_merge_and_dismiss_counts(
 def test_run_parses_fenced_and_prose_json_answers(world: World) -> None:
     for point_id in ("a1", "a2", "b1", "b2"):
         world.add(point_id, f"记忆 {point_id}", user_id=USER)
-    dedupe_candidates.upsert(
-        rt.BACKUP_HISTORY_DB, [_pair("a1", "a2"), _pair("b1", "b2")]
-    )
+    dedupe_candidates.upsert(rt.BACKUP_HISTORY_DB, [_pair("a1", "a2"), _pair("b1", "b2")])
     llm = FakeLLM()
     llm.responses = [
         "```json\n"
@@ -251,9 +250,7 @@ def test_run_keeps_going_when_model_raises_and_logs_warning(
 ) -> None:
     for point_id in ("a1", "a2", "b1", "b2"):
         world.add(point_id, f"记忆 {point_id}", user_id=USER)
-    dedupe_candidates.upsert(
-        rt.BACKUP_HISTORY_DB, [_pair("a1", "a2"), _pair("b1", "b2")]
-    )
+    dedupe_candidates.upsert(rt.BACKUP_HISTORY_DB, [_pair("a1", "a2"), _pair("b1", "b2")])
 
     class FlakyLLM:
         def __init__(self) -> None:
@@ -445,9 +442,7 @@ def test_report_write_failure_still_returns_suggestions_and_worker_finishes(
 
 
 def test_dedupe_panel_contract_for_ai_pre_review() -> None:
-    panel = (ROOT / "web" / "src" / "components" / "DedupePanel.tsx").read_text(
-        encoding="utf-8"
-    )
+    panel = (ROOT / "web" / "src" / "components" / "DedupePanel.tsx").read_text(encoding="utf-8")
 
     assert "AI 预审" in panel
     assert "disabled={preReview.running || preReviewBusy}" in panel
@@ -523,9 +518,7 @@ def test_maybe_due_skips_not_due_and_running_and_starts_when_due(
     monkeypatch.setattr(rt, "DEDUPE_REVIEW", True)
     monkeypatch.setattr(rt, "DEDUPE_REVIEW_INTERVAL", 3600)
     started: list[bool] = []
-    monkeypatch.setattr(
-        dedupe_review, "start", lambda: started.append(True) or {"ok": True}
-    )
+    monkeypatch.setattr(dedupe_review, "start", lambda: started.append(True) or {"ok": True})
     monkeypatch.setattr(dedupe_candidates, "pending", lambda _path: [{"id": 1}])
 
     state_path = dedupe_review._state_path()
@@ -685,13 +678,16 @@ def test_auto_apply_dedupe_rejects_low_cosine_dismiss_and_protected(
     world.add("a2", "右侧记忆乙", user_id=USER)
     world.add("b1", "左侧记忆丙", user_id=USER)
     world.add("b2", "右侧记忆丁", user_id=USER)
-    assert dedupe_candidates.upsert(
-        rt.BACKUP_HISTORY_DB,
-        [
-            _pair("a1", "a2", cosine=0.95),
-            _pair("b1", "b2", cosine=0.5),
-        ],
-    ) == 2
+    assert (
+        dedupe_candidates.upsert(
+            rt.BACKUP_HISTORY_DB,
+            [
+                _pair("a1", "a2", cosine=0.95),
+                _pair("b1", "b2", cosine=0.5),
+            ],
+        )
+        == 2
+    )
     merges: list[tuple[int, str]] = []
     monkeypatch.setattr(
         dedupe_backfill,

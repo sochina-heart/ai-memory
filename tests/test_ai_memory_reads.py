@@ -616,14 +616,10 @@ def test_memory_list_all_projects_reads_every_scope_once(world: World) -> None:
         "group",
     ]
 
-    projects_only = ai_memory_mcp.memory_list(
-        all_projects=True, include_global=False, limit=10
-    )
+    projects_only = ai_memory_mcp.memory_list(all_projects=True, include_global=False, limit=10)
     assert [item["id"] for item in projects_only["results"]] == ["p1", "p2", "grp1"]
 
-    decisions = ai_memory_mcp.memory_list(
-        all_projects=True, category="decision", limit=10
-    )
+    decisions = ai_memory_mcp.memory_list(all_projects=True, category="decision", limit=10)
     assert [item["id"] for item in decisions["results"]] == ["p2"]
     assert decisions["total"] == 1
 
@@ -768,6 +764,7 @@ def test_search_requires_semantic_when_hybrid_is_disabled(
     assert result["mode"] == "semantic"
     assert [item["id"] for item in result["results"]] == ["p1"]
 
+
 # --- 检索分段计量 ----------------------------------------------------------
 
 _SEARCH_LOG = "ai-memory-mcp"
@@ -776,9 +773,7 @@ _SEARCH_TIMING_FIELDS = ("embed_ms", "query_ms", "payload_ms", "stamp_ms")
 
 def _search_timing_line(caplog: pytest.LogCaptureFixture, label: str) -> str:
     lines = [
-        record.getMessage()
-        for record in caplog.records
-        if f"{label} timing" in record.getMessage()
+        record.getMessage() for record in caplog.records if f"{label} timing" in record.getMessage()
     ]
     assert len(lines) == 1, lines
     return lines[0]
@@ -787,9 +782,7 @@ def _search_timing_line(caplog: pytest.LogCaptureFixture, label: str) -> str:
 def _search_timing_fields(line: str) -> dict[str, float]:
     return {
         name: float(value)
-        for name, value in re.findall(
-            r"(embed_ms|query_ms|payload_ms|stamp_ms)=([0-9.]+)", line
-        )
+        for name, value in re.findall(r"(embed_ms|query_ms|payload_ms|stamp_ms)=([0-9.]+)", line)
     }
 
 
@@ -835,9 +828,7 @@ def test_payload_timing_is_zero_for_semantic_and_positive_for_bm25_only_hybrid(
 
     monkeypatch.setattr(world.qdrant, "retrieve", slow_retrieve)
     with caplog.at_level(logging.INFO, logger=_SEARCH_LOG):
-        hybrid = ai_memory_mcp.memory_search(
-            "zqzq", mode="hybrid", abstain_cosine_min=0
-        )
+        hybrid = ai_memory_mcp.memory_search("zqzq", mode="hybrid", abstain_cosine_min=0)
 
     assert hybrid["ok"] is True
     assert "bm25-only" in [item["id"] for item in hybrid["results"]]

@@ -66,11 +66,7 @@ def _llm_body(memory_id: str, text: str) -> str | None:
     if not isinstance(raw, str) or not raw.strip():
         return None
     cleaned = _FENCE.sub("", raw.strip()).strip()
-    lines = [
-        line
-        for line in cleaned.splitlines()
-        if not _HEADER_LINE.match(line.strip())
-    ]
+    lines = [line for line in cleaned.splitlines() if not _HEADER_LINE.match(line.strip())]
     body = "\n".join(lines).strip()[:_BODY_CAP]
     if not body:
         logger.warning("skill draft llm returned empty body id=%s", memory_id)
@@ -114,8 +110,7 @@ def memory_skill_drafts() -> dict[str, Any]:
     started = time.perf_counter()
     try:
         minimum = policy.skill_draft_minimum(
-            os.getenv("AI_MEMORY_SKILL_DRAFT_MIN")
-            or str(getattr(rt, "SKILL_DRAFT_MIN", 3))
+            os.getenv("AI_MEMORY_SKILL_DRAFT_MIN") or str(getattr(rt, "SKILL_DRAFT_MIN", 3))
         )
         folder = directory()
         written: list[str] = []

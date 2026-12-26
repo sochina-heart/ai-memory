@@ -167,9 +167,7 @@ def test_disabled_falls_back_to_brief_without_model_or_list(
         ("no_valid_items", "parse_error"),
     ],
 )
-def test_fallback_reasons(
-    setup: str, reason: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_fallback_reasons(setup: str, reason: str, monkeypatch: pytest.MonkeyPatch) -> None:
     kwargs: dict[str, Any] = {}
     if setup == "no_qdrant":
         monkeypatch.setattr(rt, "QDRANT_CLIENT", None)
@@ -195,10 +193,7 @@ def test_fallback_reasons(
 def test_collect_memories_paginates_and_clamps_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rows = [
-        {"id": f"m{i}", "memory": f"记忆 {i}", "category": "fact"}
-        for i in range(250)
-    ]
+    rows = [{"id": f"m{i}", "memory": f"记忆 {i}", "category": "fact"} for i in range(250)]
     probes = _install(monkeypatch, rows=rows)
     collected, error = memory_digest._collect_memories(None, True, 250)
     assert error == ""
@@ -216,22 +211,26 @@ def test_collect_memories_paginates_and_clamps_limit(
 
 
 def test_parse_digest_filters_ids_duplicates_secrets_and_caps() -> None:
-    raw = "```json\n" + json.dumps(
-        {
-            "summary": "sk-abcdefghijklmnopqrstuvwxyz123456",
-            "decisions": [
-                {"text": "决定一", "memory_ids": ["m1", "m1", "m9", 123]},
-                {"text": "决定一", "memory_ids": ["m2"]},
-                {"text": "邮箱 alice@example.com", "memory_ids": ["m2"]},
-                {"text": "无合法 id", "memory_ids": ["m9"]},
-                *[{"text": f"决定{i}", "memory_ids": ["m1"]} for i in range(12)],
-            ],
-            "pitfalls": [],
-            "environment": [{"text": "端口 6333", "memory_ids": ["m2"]}],
-            "entities": [],
-        },
-        ensure_ascii=False,
-    ) + "\n```"
+    raw = (
+        "```json\n"
+        + json.dumps(
+            {
+                "summary": "sk-abcdefghijklmnopqrstuvwxyz123456",
+                "decisions": [
+                    {"text": "决定一", "memory_ids": ["m1", "m1", "m9", 123]},
+                    {"text": "决定一", "memory_ids": ["m2"]},
+                    {"text": "邮箱 alice@example.com", "memory_ids": ["m2"]},
+                    {"text": "无合法 id", "memory_ids": ["m9"]},
+                    *[{"text": f"决定{i}", "memory_ids": ["m1"]} for i in range(12)],
+                ],
+                "pitfalls": [],
+                "environment": [{"text": "端口 6333", "memory_ids": ["m2"]}],
+                "entities": [],
+            },
+            ensure_ascii=False,
+        )
+        + "\n```"
+    )
     parsed = memory_digest._parse_digest(raw, {"m1", "m2"})
     assert parsed is not None
     assert parsed["summary"] == ""
@@ -240,11 +239,7 @@ def test_parse_digest_filters_ids_duplicates_secrets_and_caps() -> None:
     assert len(parsed["environment"]) == 1
     many = memory_digest._parse_digest(
         json.dumps(
-            {
-                "decisions": [
-                    {"text": f"决定{i}", "memory_ids": ["m1"]} for i in range(12)
-                ]
-            },
+            {"decisions": [{"text": f"决定{i}", "memory_ids": ["m1"]} for i in range(12)]},
             ensure_ascii=False,
         ),
         {"m1"},
@@ -323,9 +318,7 @@ def test_mcp_read_token_signature_and_guard(monkeypatch: pytest.MonkeyPatch) -> 
     signature = inspect.signature(tool)
     assert list(signature.parameters) == ["project", "include_global", "limit", "refresh"]
     probes = _install(monkeypatch)
-    token = access_tokens._CURRENT.set(
-        access_tokens.Grant("read", "project", "p1", "t")
-    )
+    token = access_tokens._CURRENT.set(access_tokens.Grant("read", "project", "p1", "t"))
     try:
         result = tool()
         assert result["ok"] is True

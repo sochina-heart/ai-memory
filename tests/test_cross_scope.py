@@ -206,9 +206,7 @@ def test_candidate_pairs_jaccard_tiebreak_order_and_limit(world: World) -> None:
 
     _mem(world, "low1", project="p3", tags=["a"], text="低分")
     low_rows, _ = cross_scope._scan_memories(world.qdrant)
-    assert all(
-        pair["score"] >= 0.34 for pair in cross_scope._candidate_pairs(low_rows, 100)
-    )
+    assert all(pair["score"] >= 0.34 for pair in cross_scope._candidate_pairs(low_rows, 100))
 
 
 def test_parse_answer_and_ask_one(monkeypatch: pytest.MonkeyPatch, world: World) -> None:
@@ -337,9 +335,7 @@ def _install_decide_fakes(
 ) -> list[str]:
     calls: list[str] = []
 
-    def fake_add(
-        text: str, *, project: str | None, **kwargs: Any
-    ) -> dict[str, Any]:
+    def fake_add(text: str, *, project: str | None, **kwargs: Any) -> dict[str, Any]:
         calls.append("add")
         assert kwargs["source"] == "cross_scope"
         assert kwargs["kind"] == "fact"
@@ -403,9 +399,10 @@ def test_decide_accept_rejects_stale_or_missing_source(
     assert "来源记忆已变化" in cross_scope.decide(sid, "accepted")["error"]
 
     world.points["s1"]["sensitivity"] = "private"
-    assert "私密" in cross_scope.decide(sid, "accepted")["error"] or "失效" in cross_scope.decide(
-        sid, "accepted"
-    )["error"]
+    assert (
+        "私密" in cross_scope.decide(sid, "accepted")["error"]
+        or "失效" in cross_scope.decide(sid, "accepted")["error"]
+    )
 
 
 def test_decide_accept_dedupe_hit_and_dismiss(
@@ -609,9 +606,7 @@ def test_start_and_maybe_due(monkeypatch: pytest.MonkeyPatch, world: World) -> N
 
 
 def test_frontend_contract_for_cross_scope() -> None:
-    page = (ROOT / "web" / "src" / "pages" / "DiagnosticsPage.tsx").read_text(
-        encoding="utf-8"
-    )
+    page = (ROOT / "web" / "src" / "pages" / "DiagnosticsPage.tsx").read_text(encoding="utf-8")
     assert "{ value: 'cross-scope', label: '跨项目迁移' }" in page
     for token in ("loadCrossScope", "startCrossScope", "decideCrossScope"):
         assert token in page

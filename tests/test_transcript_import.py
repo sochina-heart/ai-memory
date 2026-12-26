@@ -155,7 +155,7 @@ def test_trust_low_extra_restores_the_previous_set_including_on_errors() -> None
 def test_absorb_import_writer_stages_fact_and_restores_names(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(rt, "_llm_summary", lambda prompt, system=None: FACT_LINE)
+    monkeypatch.setattr(rt, "_llm_summary", lambda prompt, system=None, **kwargs: FACT_LINE)
     seen: set[str] = set()
     original_add = ai_memory_write.memory_add
 
@@ -188,7 +188,7 @@ def test_absorb_import_writer_stages_fact_and_restores_names(
 
 
 def test_absorb_default_writer_stays_hook(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rt, "_llm_summary", lambda prompt, system=None: FACT_LINE)
+    monkeypatch.setattr(rt, "_llm_summary", lambda prompt, system=None, **kwargs: FACT_LINE)
     seen: set[str] = set()
     original_add = ai_memory_write.memory_add
 
@@ -218,7 +218,7 @@ def test_absorb_dry_run_previews_without_add_and_caps_prompt(
     monkeypatch.setattr(
         rt,
         "_llm_summary",
-        lambda prompt, system=None: prompts.append(prompt) or FACT_LINE,
+        lambda prompt, system=None, **kwargs: prompts.append(prompt) or FACT_LINE,
     )
 
     def refuse(*args: Any, **kwargs: Any) -> Any:
@@ -258,7 +258,7 @@ def test_absorb_queues_without_calling_the_model(
 def test_drain_writes_the_fact_and_empties_the_queue(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(rt, "_llm_summary", lambda prompt, system=None: FACT_LINE)
+    monkeypatch.setattr(rt, "_llm_summary", lambda prompt, system=None, **kwargs: FACT_LINE)
 
     assert bg.memory_absorb(_long_text())["queued"] is True
     assert world.points == {}

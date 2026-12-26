@@ -218,9 +218,7 @@ def test_upsert_rule_folds_one_scope_and_validates_fields(db: Path) -> None:
     assert second["ok"] is True and len(second["rules"]) == 1
     assert second["rules"][0]["ttl_days"] == 30
 
-    retention.upsert_rule(
-        db, project="repo", user_id=mark_user("bob"), category="fact", ttl_days=5
-    )
+    retention.upsert_rule(db, project="repo", user_id=mark_user("bob"), category="fact", ttl_days=5)
     assert len(retention.list_rules(db)) == 2
 
     invalid = (
@@ -515,6 +513,7 @@ def test_dedupe_candidates_route_still_guards_merge_and_dismiss(
     assert status == 200 and dismissed["ok"] is True
     assert world.points["drop"] == before
 
+
 # --- 近重候选的扫描与写库路由 ----------------------------------------------
 
 _DEDUPE_SCAN_DEFAULTS: dict[str, Any] = {
@@ -560,9 +559,7 @@ def test_dedupe_candidates_route_returns_scan_without_memory_body(
     body_text = "SECRET_MEMORY_BODY_ALPHA"
     world.add("a", body_text, user_id=mark_user("alice"))
     world.add("b", body_text + " more", user_id=mark_user("alice"))
-    pair = _dedupe_pair(
-        left_excerpt=body_text, right_excerpt=body_text + " more"
-    )
+    pair = _dedupe_pair(left_excerpt=body_text, right_excerpt=body_text + " more")
     monkeypatch.setattr(
         dedupe_backfill,
         "scan",
@@ -576,9 +573,7 @@ def test_dedupe_candidates_route_returns_scan_without_memory_body(
     )
     assert dedupe_backfill.run(write_rows=False, directory=tmp_path)["ok"] is True
 
-    status, payload = _request(
-        "GET", "/dashboard/dedupe-candidates", tmp_path=tmp_path
-    )
+    status, payload = _request("GET", "/dashboard/dedupe-candidates", tmp_path=tmp_path)
 
     assert status == 200 and payload["ok"] is True
     assert payload["scan"]["examined"] == 2
@@ -589,9 +584,7 @@ def test_dedupe_candidates_route_returns_scan_without_memory_body(
     assert pair["left_excerpt"] not in serialized
 
     assert dedupe_backfill.store_last()["ok"] is True
-    status, listed = _request(
-        "GET", "/dashboard/dedupe-candidates", tmp_path=tmp_path
-    )
+    status, listed = _request("GET", "/dashboard/dedupe-candidates", tmp_path=tmp_path)
     assert status == 200 and listed["pagination"]["total"] == 1
     assert body_text not in json.dumps(listed, ensure_ascii=False)
 

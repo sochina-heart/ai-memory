@@ -269,7 +269,7 @@ def test_brief_compress_page_and_readonly_contract() -> None:
         "耗时",
         "回退",
         "逐条压缩结果",
-        "还没有报告。在服务器上运行 scripts/eval-brief-compress.py。",
+        "运行一次简报压缩评测生成。",
     ):
         assert text in page
     start = page.index("function BriefCompressPanel")

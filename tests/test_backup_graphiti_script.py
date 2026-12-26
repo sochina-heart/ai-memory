@@ -116,9 +116,7 @@ def _write_executable(path: Path, body: str) -> None:
 
 
 def _write_ports(env: dict[str, str], *ports: str) -> None:
-    Path(env["FAKE_SS_PORTS"]).write_text(
-        "".join(f"{port}\n" for port in ports), encoding="utf-8"
-    )
+    Path(env["FAKE_SS_PORTS"]).write_text("".join(f"{port}\n" for port in ports), encoding="utf-8")
 
 
 def _run(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
@@ -133,20 +131,14 @@ def _run(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _conf_entries(text: str, key: str) -> list[str]:
-    return [
-        line.split("=", 1)[1]
-        for line in text.splitlines()
-        if line.startswith(key + "=")
-    ]
+    return [line.split("=", 1)[1] for line in text.splitlines() if line.startswith(key + "=")]
 
 
 def _make_archive(backups: Path, stamp: str, body: str = "fake-neo4j-dump\n") -> Path:
     dest = backups / stamp
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "neo4j.dump").write_text(body, encoding="utf-8")
-    (dest / "MANIFEST").write_text(
-        f"stamp={stamp}\ndump={dest / 'neo4j.dump'}\n", encoding="utf-8"
-    )
+    (dest / "MANIFEST").write_text(f"stamp={stamp}\ndump={dest / 'neo4j.dump'}\n", encoding="utf-8")
     return dest / "neo4j.dump"
 
 
@@ -353,9 +345,7 @@ def test_drill_loads_dump_on_separate_ports_and_stops_afterwards(
     assert _conf_entries(drill_conf, "server.directories.run") == [str(drill / "run")]
     assert _conf_entries(drill_conf, "server.bolt.listen_address") == [":17688"]
     assert _conf_entries(drill_conf, "server.http.listen_address") == [":17475"]
-    assert (graphiti_env["live"] / "conf" / "neo4j.conf").read_text(
-        encoding="utf-8"
-    ) == LIVE_CONF
+    assert (graphiti_env["live"] / "conf" / "neo4j.conf").read_text(encoding="utf-8") == LIVE_CONF
     neo4j_log = Path(env["FAKE_NEO4J_LOG"]).read_text(encoding="utf-8").splitlines()
     assert "start" in neo4j_log and "stop" in neo4j_log
     assert neo4j_log.index("start") < neo4j_log.index("stop")

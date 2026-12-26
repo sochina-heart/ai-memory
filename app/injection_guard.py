@@ -175,9 +175,7 @@ class InjectionService:
 
     def __init__(self, model: InjectionModel) -> None:
         self._model = model
-        self._runner = onnx_support.BoundedRunner(
-            "injection detection", metric_kind="injection"
-        )
+        self._runner = onnx_support.BoundedRunner("injection detection", metric_kind="injection")
         self.name = model.name
 
     def stats(self) -> dict[str, Any]:
@@ -216,8 +214,7 @@ class InjectionService:
 
 def _service_key() -> tuple[str, int, int] | None:
     if not (
-        bool(getattr(rt, "INJECTION_WRITE", False))
-        or bool(getattr(rt, "INJECTION_SEARCH", False))
+        bool(getattr(rt, "INJECTION_WRITE", False)) or bool(getattr(rt, "INJECTION_SEARCH", False))
     ):
         return None
     directory = str(getattr(rt, "INJECTION_DIR", "") or "").strip()
@@ -232,18 +229,12 @@ def _service_key() -> tuple[str, int, int] | None:
 
 def _load_service(directory: str, threads: int, max_length: int) -> InjectionService | None:
     if not model_ready(directory):
-        logger.warning(
-            "injection detection enabled but model files are missing in %s", directory
-        )
+        logger.warning("injection detection enabled but model files are missing in %s", directory)
         return None
     try:
-        model = InjectionModel(
-            Path(directory).expanduser(), max_length=max_length, threads=threads
-        )
+        model = InjectionModel(Path(directory).expanduser(), max_length=max_length, threads=threads)
         service = InjectionService(model)
-        logger.info(
-            "injection model=%s dir=%s threads=%s", service.name, directory, threads
-        )
+        logger.info("injection model=%s dir=%s threads=%s", service.name, directory, threads)
         return service
     except Exception as exc:  # noqa: BLE001 - keep requests up
         logger.warning("injection model load failed: %s", exc)

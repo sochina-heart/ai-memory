@@ -57,8 +57,8 @@ def _conclusion_model(monkeypatch: pytest.MonkeyPatch, replies: list[str]) -> li
     seen: list[str] = []
     queue = list(replies)
 
-    def fake(prompt: str, system: str | None = None) -> str:
-        del system
+    def fake(prompt: str, system: str | None = None, **kwargs: Any) -> str:
+        del system, kwargs
         seen.append(prompt)
         return queue.pop(0) if queue else CONCLUSION
 
@@ -190,7 +190,7 @@ def test_fifth_fact_queues_a_topic_job_without_fact_text(
     monkeypatch.setattr(
         rt,
         "_llm_summary",
-        lambda prompt, system=None: "FACT fact The queue uses Redis in production.",
+        lambda prompt, system=None, **kwargs: "FACT fact The queue uses Redis in production.",
     )
     for index in range(4):
         _fact(world, f"f{index}", f"fact {index}")

@@ -13,7 +13,14 @@ from typing import Any
 
 import pytest
 
-from app import ai_memory_mcp, dedupe_backfill, dedupe_candidates, schedule_plan, schedule_state, scheduler
+from app import (
+    ai_memory_mcp,
+    dedupe_backfill,
+    dedupe_candidates,
+    schedule_plan,
+    schedule_state,
+    scheduler,
+)
 from app import ai_memory_runtime as rt
 
 Vec = list[float]
@@ -840,7 +847,7 @@ def test_dedupe_panel_exposes_scan_store_and_layer_locks() -> None:
     assert "dropBlocked={locked(left)}" in panel
     assert "disabled={busy || missing || dropBlocked}" in panel
     assert "另一条是核心槽或受保护记忆，不能合并掉。" in panel
-    assert "定时任务「存量近重」默认每天扫一次并写入候选，不自动合并。" in panel
+    assert "只生成建议，不会自动合并" in panel
 
 
 # --- 四、定时一轮：写报告、写候选、自动合并 -------------------------------
@@ -909,8 +916,7 @@ def test_scheduled_pass_refreshes_pending_and_leaves_dismissed_rows_alone(
     )
     assert dedupe_backfill.scheduled_pass()["stored"] == 2
     rows = {
-        (row["left_id"], row["right_id"]): row
-        for row in dedupe_candidates.listing(db)["records"]
+        (row["left_id"], row["right_id"]): row for row in dedupe_candidates.listing(db)["records"]
     }
     assert dedupe_candidates.set_status(db, int(rows[("c", "d")]["id"]), "dismissed")
 

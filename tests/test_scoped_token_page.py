@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator
 
 import pytest
 
-from app import access_tokens, ai_memory_runtime as rt, dashboard
+from app import access_tokens, dashboard
+from app import ai_memory_runtime as rt
 from app.activity import ActivityLog
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,20 +75,20 @@ def test_create_dialog_fields_and_conditional_project_input() -> None:
     for text in (
         "到期（可留空）",
         "备注（可留空）",
-        "ariaLabel=\"权限\"",
-        "ariaLabel=\"范围\"",
+        'ariaLabel="权限"',
+        'ariaLabel="范围"',
         "{ value: 'read', label: '只读' }",
         "{ value: 'write', label: '可写' }",
         "{ value: 'all', label: '全部' }",
         "{ value: 'project', label: '某个项目' }",
         "{ value: 'global', label: '仅全局' }",
-        "type=\"datetime-local\"",
+        'type="datetime-local"',
     ):
         assert text in dialog
     assert "{draft.scope === 'project' ? (" in dialog
     assert "<ProjectField" in dialog
     assert dialog.index("{draft.scope === 'project' ? (") < dialog.index("<ProjectField")
-    assert dialog.index("ariaLabel=\"权限\"") < dialog.index("ariaLabel=\"范围\"")
+    assert dialog.index('ariaLabel="权限"') < dialog.index('ariaLabel="范围"')
     assert dialog.index("<ProjectField") < dialog.index("到期（可留空）")
     assert dialog.index("到期（可留空）") < dialog.index("备注（可留空）")
 

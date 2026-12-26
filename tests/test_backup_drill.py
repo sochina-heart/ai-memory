@@ -28,9 +28,7 @@ def _use_backup_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 
 def _archive(memories: list[dict[str, Any]]) -> bytes:
-    return backup_lib.build_archive(
-        memories, None, created_at="2026-12-16T00:00:00+00:00"
-    )
+    return backup_lib.build_archive(memories, None, created_at="2026-12-16T00:00:00+00:00")
 
 
 def _place(

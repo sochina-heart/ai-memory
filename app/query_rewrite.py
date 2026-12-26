@@ -139,14 +139,10 @@ def rewrite_queries(
     wanted = int(count if count is not None else getattr(rt, "QUERY_REWRITE_COUNT", _DEFAULT_COUNT))
     wanted = max(2, min(5, wanted))
     timeout = int(
-        timeout_ms
-        if timeout_ms is not None
-        else getattr(rt, "QUERY_REWRITE_TIMEOUT_MS", 5000)
+        timeout_ms if timeout_ms is not None else getattr(rt, "QUERY_REWRITE_TIMEOUT_MS", 5000)
     )
     started = time.perf_counter()
-    raw = _RUNNER.run(
-        lambda: _ask_llm(screened, chosen, wanted), timeout_ms=timeout
-    )
+    raw = _RUNNER.run(lambda: _ask_llm(screened, chosen, wanted), timeout_ms=timeout)
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     if not isinstance(raw, str) or not raw.strip():
         return None

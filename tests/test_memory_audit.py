@@ -65,9 +65,7 @@ def test_add_writes_add_supersede_and_dedupe_hit_writes_no_add(world: World) -> 
     assert duplicate["count"] == 0
     assert duplicate["deduped"]
     add_rows = [
-        row
-        for row in _all_rows()
-        if row["action"] == "add" and row["memory_id"] == first_id
+        row for row in _all_rows() if row["action"] == "add" and row["memory_id"] == first_id
     ]
     assert len(add_rows) == 1
 
@@ -176,9 +174,7 @@ def test_audit_database_failure_does_not_fail_the_memory_write(
 
 
 def test_one_call_records_at_most_500_ids() -> None:
-    memory_audit.remember(
-        "add", [f"one-{index}" for index in range(600)], tool="memory_add"
-    )
+    memory_audit.remember("add", [f"one-{index}" for index in range(600)], tool="memory_add")
 
     rows = _all_rows()
 
@@ -241,9 +237,7 @@ def test_audit_list_and_dashboard_return_newest_first_for_one_id(
     assert missing["ok"] is False
     assert missing["error"] == "memory_id is required"
 
-    status, payload = dashboard.handle(
-        "GET", "/dashboard/audit", {}, None, journal=journal
-    )
+    status, payload = dashboard.handle("GET", "/dashboard/audit", {}, None, journal=journal)
     assert status == 400
     assert payload["ok"] is False
     assert dashboard.methods_for("/dashboard/audit") == "GET, OPTIONS"
@@ -253,9 +247,7 @@ def test_audit_list_and_dashboard_return_newest_first_for_one_id(
 def test_machine_name_that_looks_like_secret_or_has_newline_is_unknown(
     monkeypatch: pytest.MonkeyPatch, host: str
 ) -> None:
-    monkeypatch.setattr(
-        memory_audit, "socket", SimpleNamespace(gethostname=lambda: host)
-    )
+    monkeypatch.setattr(memory_audit, "socket", SimpleNamespace(gethostname=lambda: host))
 
     memory_audit.remember("add", ["m1"], tool="memory_add")
 

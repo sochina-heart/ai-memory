@@ -1257,10 +1257,7 @@ def test_conflict_archive_low_disabled_leaves_low_suggestions_pending(
     assert result["meta"]["archived"] == 0
     assert conflict_review._read_decisions() == {}
     assert world.points == before
-    by_id = {
-        entry["suggestion_id"]: entry
-        for entry in conflict_review.snapshot()["suggestions"]
-    }
+    by_id = {entry["suggestion_id"]: entry for entry in conflict_review.snapshot()["suggestions"]}
     assert "decision" not in by_id["conflict:a1:a2"]
     assert "decision" not in by_id["conflict:a3:a4"]
 
@@ -1290,9 +1287,7 @@ def test_archive_low_dismisses_below_threshold_and_audits(
     assert result["meta"]["archived"] == 1
     latest = json.loads(conflict_review.latest_path().read_text(encoding="utf-8"))
     assert latest["meta"]["archived"] == 1
-    decisions = json.loads(
-        conflict_review._decisions_path().read_text(encoding="utf-8")
-    )
+    decisions = json.loads(conflict_review._decisions_path().read_text(encoding="utf-8"))
     assert decisions["conflict:a1:a2"]["decision"] == "dismissed"
     assert decisions["conflict:a1:a2"]["applied"] is False
     assert any(
@@ -1367,9 +1362,7 @@ def test_archive_low_does_not_auto_apply_supersede_or_stale(
     world.add("a1", "新决定：用 Debian 13", user_id=USER)
     world.add("a2", "旧决定：用 Debian 12", user_id=USER)
     before = {key: dict(value) for key, value in world.points.items()}
-    monkeypatch.setattr(
-        conflict_review, "_pairs", lambda limit: [_pair("a1", "a2", score=0.95)]
-    )
+    monkeypatch.setattr(conflict_review, "_pairs", lambda limit: [_pair("a1", "a2", score=0.95)])
     llm = FakeLLM()
     llm.responses = [
         json.dumps(
@@ -1434,10 +1427,7 @@ def test_pairs_skip_decided_pairs_and_allow_revoked_again(world: World) -> None:
         }
     )
 
-    keys = {
-        frozenset((pair["left_id"], pair["right_id"]))
-        for pair in conflict_review._pairs(10)
-    }
+    keys = {frozenset((pair["left_id"], pair["right_id"])) for pair in conflict_review._pairs(10)}
     assert frozenset(("core1", "sum1")) not in keys
     assert frozenset(("sum1", "fact1")) not in keys
     assert frozenset(("d1", "d2")) not in keys
@@ -1450,10 +1440,7 @@ def test_pairs_skip_decided_pairs_and_allow_revoked_again(world: World) -> None:
             "conflict:d1:d2": {**dismissed, "decision": "revoked"},
         }
     )
-    again = {
-        frozenset((pair["left_id"], pair["right_id"]))
-        for pair in conflict_review._pairs(10)
-    }
+    again = {frozenset((pair["left_id"], pair["right_id"])) for pair in conflict_review._pairs(10)}
     assert frozenset(("core1", "sum1")) in again
     assert frozenset(("d1", "d2")) in again
     assert frozenset(("sum1", "fact1")) not in again
@@ -1497,11 +1484,7 @@ def test_pairs_skip_pairs_with_a_hidden_side(world: World) -> None:
 
     pairs = conflict_review._pairs(10)
 
-    ids = {
-        point_id
-        for pair in pairs
-        for point_id in (pair["left_id"], pair["right_id"])
-    }
+    ids = {point_id for pair in pairs for point_id in (pair["left_id"], pair["right_id"])}
     assert frozenset(("core1", "sum1")) in {
         frozenset((pair["left_id"], pair["right_id"])) for pair in pairs
     }
@@ -1612,9 +1595,7 @@ def test_run_archives_previous_latest_before_selecting_new_pairs(
 
     assert result["ok"] is True
     assert set(seen["decisions"]) == {"conflict:a1:a2", "conflict:b1:b2"}
-    assert all(
-        record["decision"] == "dismissed" for record in seen["decisions"].values()
-    )
+    assert all(record["decision"] == "dismissed" for record in seen["decisions"].values())
 
 
 def test_run_reports_archived_count_in_meta_and_schedule_log(

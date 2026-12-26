@@ -170,9 +170,7 @@ class BoundedRunner:
         try:
             from app import metrics
 
-            metrics.record_onnx(
-                self._metric_kind, outcome, elapsed_ms, tags=tags
-            )
+            metrics.record_onnx(self._metric_kind, outcome, elapsed_ms, tags=tags)
         except Exception:
             logger.debug("onnx metric record failed", exc_info=True)
 
@@ -199,9 +197,7 @@ class BoundedRunner:
                 self._busy.release()
 
         started = time.perf_counter()
-        thread = threading.Thread(
-            target=runner, name=f"ai-memory-{self._label}", daemon=True
-        )
+        thread = threading.Thread(target=runner, name=f"ai-memory-{self._label}", daemon=True)
         thread.start()
         thread.join(max(1, int(timeout_ms)) / 1000.0)
         elapsed_ms = (time.perf_counter() - started) * 1000.0

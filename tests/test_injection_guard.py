@@ -22,9 +22,7 @@ def test_window_bounds_and_risk_levels() -> None:
     assert injection_guard.risk_level(0.95, threshold=0.5, high=0.9) == "high"
 
 
-def test_record_upserts_latest_mark_and_lists_by_memory_id(
-    world: World, tmp_path: Any
-) -> None:
+def test_record_upserts_latest_mark_and_lists_by_memory_id(world: World, tmp_path: Any) -> None:
     del world
     path = tmp_path / "history.sqlite"
     low = Detection("medium", 0.61, "fake")
@@ -53,9 +51,7 @@ def test_search_marks_without_dropping_or_reordering(
     base_ids = [item["id"] for item in baseline["results"]]
 
     class FakeService:
-        def scan(
-            self, texts: list[str], *, timeout_ms: int
-        ) -> list[Detection | None] | None:
+        def scan(self, texts: list[str], *, timeout_ms: int) -> list[Detection | None] | None:
             assert len(texts) == 2
             assert timeout_ms == 1500
             return [Detection("high", 0.97, "fake"), None]

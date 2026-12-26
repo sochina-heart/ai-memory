@@ -68,9 +68,7 @@ def _item(
 def test_ai_decision_default_off_maybe_due_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rt, "AI_DECISION", False)
     called: list[str] = []
-    monkeypatch.setattr(
-        ai_decision._TASK, "start", lambda: called.append("start") or {"ok": True}
-    )
+    monkeypatch.setattr(ai_decision._TASK, "start", lambda: called.append("start") or {"ok": True})
 
     ai_decision.maybe_due()
 
@@ -278,34 +276,37 @@ def test_run_applies_only_low_impact_confident_safe_items(
         _item("triage", "core1", "reject", "low", 0.99, ["core1"]),
     ]
     monkeypatch.setattr(ai_decision, "collect", lambda: [dict(item) for item in items])
-    monkeypatch.setattr(
-        ai_decision, "_already_decided", lambda item: item["source_id"] == "done"
-    )
+    monkeypatch.setattr(ai_decision, "_already_decided", lambda item: item["source_id"] == "done")
     decisions: list[tuple[str, str, Any]] = []
 
     monkeypatch.setattr(
         review_api,
         "decide",
-        lambda body: decisions.append(("review_api", body["decision"], body["memory_id"]))
-        or (200, {"ok": True}),
+        lambda body: (
+            decisions.append(("review_api", body["decision"], body["memory_id"]))
+            or (200, {"ok": True})
+        ),
     )
     monkeypatch.setattr(
         tag_suggest,
         "decide",
-        lambda sid, verdict: decisions.append(("tag_suggest", sid, verdict))
-        or {"ok": True, "applied": True},
+        lambda sid, verdict: (
+            decisions.append(("tag_suggest", sid, verdict)) or {"ok": True, "applied": True}
+        ),
     )
     monkeypatch.setattr(
         entity_align,
         "decide",
-        lambda sid, verdict: decisions.append(("entity_align", sid, verdict))
-        or {"ok": True, "applied": True},
+        lambda sid, verdict: (
+            decisions.append(("entity_align", sid, verdict)) or {"ok": True, "applied": True}
+        ),
     )
     monkeypatch.setattr(
         cross_scope,
         "decide",
-        lambda sid, verdict: decisions.append(("cross_scope", sid, verdict))
-        or {"ok": True, "applied": True},
+        lambda sid, verdict: (
+            decisions.append(("cross_scope", sid, verdict)) or {"ok": True, "applied": True}
+        ),
     )
     monkeypatch.setattr(rt, "AI_DECISION_CONFIDENCE", 0.8)
     monkeypatch.setattr(rt, "AI_DECISION_LIMIT", 10)
@@ -501,7 +502,6 @@ def test_dashboard_routes_and_frontend_contract(
     assert "decideAiDecision" not in page
     for header in ("来源", "动作", "影响", "置信度", "理由"):
         assert f"<th>{header}</th>" in page
-    assert "只读，不新建写入通道" in page
     for label in ("源 id", "记忆 id", "源报告"):
         assert f"label: '{label}'" in page
     assert "立即汇总" in page

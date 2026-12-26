@@ -21,9 +21,7 @@ _spec.loader.exec_module(release)
 
 
 def _git(cwd: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", *args], cwd=cwd, text=True, capture_output=True, check=False
-    )
+    result = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr or result.stdout
     return result.stdout.strip()
 
@@ -212,9 +210,9 @@ def test_publish_tags_pushes_without_force_and_calls_gitee_release(
     _pushes(monkeypatch, repo, pushes)
     releases: list[tuple[str, str, str, str]] = []
     monkeypatch.setattr(
-        release, "_gitee_release", lambda owner, repo_name, tag, body: releases.append(
-            (owner, repo_name, tag, body)
-        )
+        release,
+        "_gitee_release",
+        lambda owner, repo_name, tag, body: releases.append((owner, repo_name, tag, body)),
     )
     monkeypatch.setenv("GITEE_TOKEN", "top-secret-token")
 
@@ -294,9 +292,9 @@ def test_gitee_release_payload_and_failure_then_release_only(
     pushes.clear()
     calls: list[tuple[str, str, str, str]] = []
     monkeypatch.setattr(
-        release, "_gitee_release", lambda owner, name, tag, body: calls.append(
-            (owner, name, tag, body)
-        )
+        release,
+        "_gitee_release",
+        lambda owner, name, tag, body: calls.append((owner, name, tag, body)),
     )
     _run_main(monkeypatch, "publish", "--release-only")
     assert calls and calls[0][2] == "v0.0.2"

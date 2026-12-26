@@ -141,6 +141,7 @@ def test_bm25_matches_legacy_scores() -> None:
     for doc_id, expected in legacy_scores.items():
         assert math.isclose(current_scores[doc_id], expected)
 
+
 def _close_or_none(left: float | None, right: float | None) -> bool:
     if left is None or right is None:
         return left is right
@@ -255,4 +256,3 @@ def test_mmr_empty_ids_or_nonpositive_k_returns_empty() -> None:
 def test_mmr_lambda_is_keyword_only() -> None:
     with pytest.raises(TypeError):
         mmr_select(_CASE_IDS, _CASE_SCORES, _CASE_TOKENS, 2, 0.7)  # type: ignore[misc]
-

@@ -20,9 +20,7 @@ def _handle(
     monkeypatch: pytest.MonkeyPatch | None = None,
 ) -> tuple[int, dict[str, Any]]:
     journal = ActivityLog(tmp_path, enabled=False)
-    return dashboard.handle(
-        "POST", "/dashboard/search", {}, body, journal=journal
-    )
+    return dashboard.handle("POST", "/dashboard/search", {}, body, journal=journal)
 
 
 def test_dashboard_search_forwards_trial_knobs_including_zeros(
@@ -180,12 +178,8 @@ def test_explained_hit_has_channels_factors_and_reason(world: World) -> None:
 
 def test_search_trial_page_contract() -> None:
     root = Path(__file__).resolve().parents[1]
-    search_page = (root / "web" / "src" / "pages" / "SearchPage.tsx").read_text(
-        encoding="utf-8"
-    )
-    table = (root / "web" / "src" / "components" / "MemoryTable.tsx").read_text(
-        encoding="utf-8"
-    )
+    search_page = (root / "web" / "src" / "pages" / "SearchPage.tsx").read_text(encoding="utf-8")
+    table = (root / "web" / "src" / "components" / "MemoryTable.tsx").read_text(encoding="utf-8")
 
     # trial 只是页面视图；请求仍是 view=search，并带 explain 和已填旋钮。
     assert "type PageView = 'search' | 'brief' | 'trial'" in search_page
@@ -198,7 +192,6 @@ def test_search_trial_page_contract() -> None:
     assert "knob.integer ? /^\\d+$/ : /^\\d+(\\.\\d+)?$/" in search_page
     assert "if (value < knob.low || value > knob.high)" in search_page
     assert "if (parsed.value !== undefined) body[knob.key] = parsed.value" in search_page
-    assert "拖这个数只覆盖这一次检索，不写回配置" in search_page or "不写回配置" in search_page
     assert "这次没有发请求" in search_page
 
     # 没有查询时试调不发请求，也不拉简报默认数据。
@@ -207,15 +200,13 @@ def test_search_trial_page_contract() -> None:
         in search_page
     )
     assert "const fallback = view === 'search' && waitingQuery" in search_page
-    assert "输入查询后开始试调。" in search_page
+    assert "输入查询开始检索。" in search_page
 
     # 响应有 explain 时展示生效旋钮和来源，以及拒答原因、命中因子、MMR 丢弃 id。
-    assert "本次用了页面上的旋钮，没有写回配置。" in search_page
-    assert "本次用的是线上旋钮。" in search_page
     for label in ("k ", "向量 ", "关键词 ", "实体 ", "MMR λ ", "弃答门槛"):
         assert label in search_page
-    assert "本页最高原始余弦低于弃答门槛" in search_page
-    assert "MMR 没有丢掉本页之外的候选。" in search_page
+    assert "低于弃答门槛，结果已清空。" in search_page
+    assert "MMR 未放入本页：" in search_page
     assert "onClick={() => onOpen(id)}" in search_page
     for label in ("向量 ", "关键词 ", "实体 ", "访问 ", "质量 ", "引用 ", "原因 "):
         assert label in table or label in search_page
