@@ -2,25 +2,25 @@
 
 以下数字来自 NAS 正式环境实测与日志采样，只用于判断瓶颈和容量，不是基准承诺。工具语义见 [usage.md](../guides/usage.md)，部署方式见 [operations.md](../operations/operations.md)。
 
-当前口径（2026-12-24）：集合 `ai-memory-v5`，3527 个点，`indexed_vectors_count=0`；本机嵌入 `qwen3-embedding-0.6b` 1024 维，对话模型 `deepseek-v4.1-flash-1214`。DashScope 重排已开。采样窗口是 2026-12-23 23:20 重启之后的 `logs/service.out.log`。
+当前口径（2026-12-26）：集合 `ai-memory-v5`，3857 个点，`indexed_vectors_count=0`；本机嵌入 `qwen3-embedding-0.6b` 1024 维，对话模型 `deepseek-v4.1-flash-1214`。DashScope 重排已开。采样窗口是 2026-12-25 23:17 重启之后的 `logs/service.out.log`。
 
 ## 延迟概览
 
 | 场景 | 典型值 |
 |---|---|
-| `memory_search` | 2236 次，p50 717.6 ms，p90 1145.7 ms。分段：`embed_ms` p50 258.9，`query_ms` p50 9.6，`rerank_ms` p50 360.4 |
-| `memory_add` | 124 次，p50 597.6 ms。分段：嵌入 p50 106.7 ms，`wait=true` upsert p50 155.8 ms |
+| `memory_search` | 2421 次，p50 670.8 ms，p90 1139.5 ms。分段：`embed_ms` p50 229.6，`query_ms` p50 9.6，`rerank_ms` p50 349.6 |
+| `memory_add` | 46 次，p50 1384.1 ms。分段：嵌入 p50 104.6 ms，`wait=true` upsert p50 741.8 ms |
 | Qdrant 查询 | p50 约 10 ms。现网 `indexed_vectors_count=0`，全量扫描是正常现象 |
 | 读工具（`memory_get` / `memory_history` / 列表 / 简报 / 健康） | 小操作约数毫秒到十余毫秒；简报仍高于单次检索以外的轻量读 |
 
-远程重排超时已收到 3000 ms，NAS 运行时档案也是这个值。上一窗口（仍为 15000 ms）里有 3 次 `rerank timed out after 15000 ms`，对应检索约 15.3 s。成功重排 health 最大约 1.4 s。查询向量缓存按原文精确匹配，这批 2236 次检索里 `embed_ms` 低于 50 ms 的次数是 0。
+远程重排超时是 3000 ms。这一窗有 3 次 `rerank timed out after 3000 ms`，超时后回退原 RRF 顺序。查询向量缓存按原文精确匹配，这批 2421 次检索里 `embed_ms` 低于 50 ms 的次数是 0。写入变慢主要在 `wait=true` upsert，嵌入仍约 105 ms。
 
 2026-12-19 采样时嵌入车道已在跑，前台 `wait_ms` 为 0。新建 TLS 连接比 keep-alive 多约 10 ms；跨公网链路会增加网络往返延迟，批量操作建议从内网或同机发起。
 
 ## 并发与上限
 
 - 单进程（Granian 单 worker）不要随意放大 `workers`：BM25 索引、嵌入缓存和写锁各存一份。
-- 现网集合 3527 点，`indexed_vectors_count=0`，Qdrant 走全量扫描是正常现象，不要为「提前建 HNSW」调低 `full_scan_threshold`。
+- 现网集合 3857 点，`indexed_vectors_count=0`，Qdrant 走全量扫描是正常现象，不要为「提前建 HNSW」调低 `full_scan_threshold`。
 - 混合索引 TTL 过期后的首次查询会重建 BM25 索引，不是主要大头。
 - 复测仍看同一条搜索后面的 `timing` 行：`embed_ms`、`query_ms`、`payload_ms`、`stamp_ms`、`rerank_ms`。`memory_add` 看 `exact_ms`、`embed_ms`、`lock_ms`、`near_ms`、`upsert_ms`。
 
@@ -37,5 +37,6 @@
 
 - 2026-12-19 / 12-20：集合约 2700 点。hybrid 约 288 ms（同一句第二次），semantic 约 293 ms；`memory_add` 当天 p50 约 770 ms。2026-12-20 复核 `memory_search timing` 247 条：`embed_ms` 中位 551.2 ms，`query_ms` 中位 9.8 ms。当时热检索与写入的慢点都在本机嵌入。
 - 2026-12-24：采样窗口集合 3507 点，当次 health 为 3527 点。`memory_search` p50 718 ms，其中嵌入 p50 259 ms、重排 p50 360 ms、Qdrant 查询 p50 10 ms；`memory_add` p50 598 ms。热路径仍靠近这组外部等待，不为这组数字加 worker、拆进程、换嵌入或强制 HNSW。
+- 2026-12-26：当次 health 为 3857 点。`memory_search` p50 671 ms，其中嵌入 p50 230 ms、重排 p50 350 ms、Qdrant 查询 p50 10 ms；`memory_add` p50 1384 ms，其中嵌入 p50 105 ms、`wait=true` upsert p50 742 ms。检索仍靠近嵌入和远程重排；写入这窗的大头在 Qdrant upsert，不为这组数字加 worker、拆进程、换嵌入或强制 HNSW。
 - 缓存换持久化实现、队列换 NATS 不改变热路径延迟，带来的是重启后可复用和任务不丢。
 - 单次异常长尾优先查写锁超时（`AI_MEMORY_WRITE_LOCK_TIMEOUT`）、远程重排超时和 MCP 会话初始化，而不是先怀疑 Qdrant。

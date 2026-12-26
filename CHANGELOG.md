@@ -7,6 +7,10 @@
 - 00:01 前端部署到 NAS 正式环境（本轮界面与主题调整上线，无后端改动）：构建产物 index-qHIsQhIT.js + index-CbA-w5Eq.css，远端旧版备份 index.html.bak-20261226-000133，8443 入口 HTTP 200，/dashboard/summary 未带令牌返回 401 属正常。
 - 管理界面支持自定义主题：七套默认主题变量从 `web/src/styles.css` 迁到 `web/themes/<id>.css`，由 `web/themes/index.json` 清单索引并按需加载；新增 `web/src/theme.ts` 在首屏预加载已保存主题、校验清单，文件缺失或加载失败回退默认 `aurora`，主题选择器自动列出清单里的自定义主题。`web/themes/README.md` 给出目录约定、变量分组与新增步骤。Vite 开发服务器直接提供 `/themes/`，普通构建复制到 `dist/themes`，`scripts/deploy-frontend.sh` 上传主题文件、备份远端 `themes/` 并在跳过 public 复制时直接取 `web/public/favicon.svg`。
 - 00:12 前端部署到 NAS 正式环境（自定义主题机制上线，无后端改动）：主题清单与七套默认主题 CSS 上传到远端 `themes/`，备份 `index.html.bak-20261226-001248` 与 `themes.bak-20261226-001248`；构建产物 `index-CRvAbVHM.js` + `index-Dx9-6joe.css`，8443 入口、`/themes/index.json` 与各主题 CSS 均返回 200，`/dashboard/summary` 未带令牌返回 401 属正常。
+- 冲突低分建议归档与跳过已决对：巡检跳过已接受 / 已忽略及一侧已失效的建议对，新增 `AI_MEMORY_CONFLICT_ARCHIVE_LOW`（默认关）/ `_SCORE`（0.8）/ `_LAYER_SCORE`（0.5）开关与两道门槛，诊断页显示当轮归档数；2026-12-26 11:42 已部署到 NAS，低分自动归档开关仍关。用例见 `tests/test_conflict_review.py`、`tests/test_runtime_switches.py`、`tests/test_schedules_api.py`。
+- Graphiti 图库定时备份：`scripts/graphiti-backup.service` 与 `scripts/graphiti-backup.timer` 已在 VPS 启用，每日 03:20 运行 `/opt/backup-graphiti.sh backup`；2026-12-26 当前库归档 `/opt/graphiti-backups/20261226-110443/neo4j.dump`（157149700 字节），同日演练读到 6710 节点 / 12669 关系，与线上一致，详见 [operations.md](docs/operations/operations.md)。
+- 补齐 2026-12-25 两份待生成清单的全部测试用例（分权限令牌窗口契约与管理接口权限、配置前缀页四项筛选），新增 `tests/test_scoped_token_page.py`、`tests/test_env_map_filters.py`，删除已完成清单并同步 [tests.md](docs/testing/tests.md)。
+- 文档集中清理：删除已完成且过时的四份需求 / 计划文档（`new-features.md`、`ai-requirements.md`、`ai-dev-plan.md`、`ai-automation-requirements.md`），把仍有效的「不做 / 暂不排期」结论收拢到 [remaining.md](docs/plans/remaining.md) 并更新为 2026-12-26 现网口径；清理 [eval-history.md](docs/testing/eval-history.md) 的空 LongMemEval 表、合并 [tests.md](docs/testing/tests.md) 的重复用例落点；修正三份客户端集成 / CLI 文档中的 MCP 工具数与 schema 大小（42 个、约 39 KB / ≈10k tokens）；同步中英文 README、usage、operations 与性能记录。
 
 ## 未发布 — 2026-12-25
 
@@ -16,12 +20,12 @@
 - 客户端 CLI 健壮性改进：项目层 core 查询失败时降级保留 global 注入；`Client` 增加总 deadline，hook 在整次调用预算内发请求并读响应；连接超时/4xx 错误提示更明确，`call --args` 非法 JSON 或缺失 `@文件` 返回用法错误（退出码 2）；cache/state 写入改为同目录临时文件 + `os.replace` 原子替换。
 - 客户端接入补齐 Cursor 与 Qoder：`CLIENTS` 注册表新增 Cursor（扁平 `hooks.json`、camelCase 事件键、`additional_context` 输出、`workspace_roots` cwd 解析）和 Qoder（`~/.qoder/settings.json`）；`doctor` 增加 wrapper 可执行权限检查与真实 `SessionStart` 探针；补齐 `cli/{linux,windows}/hooks/` 的 grok/cursor/qoder 模板并同步中英文集成文档。用例见 `tests/test_cli.py`。
 - 12:54 前后端整包部署到 NAS 正式环境（技能草稿定时任务、SVN 项目标识与补齐测试随之上线）：后端备份 `app.bak-20261225-125438` / `data.bak-20261225-125438`，`ai-memory-mcp.service` active，/dashboard/summary 等接口返回 401（未带令牌）；前端产物 `index-uk3Tw4ie.js` + `index-DFw1kwMX.css`，备份 `index.html.bak-20261225-125542`，8443 入口 HTTP 200。
-- 仪表盘界面整理：应用配置页把「分权限令牌」并入配置种类表，通过「查看」打开签发 / 轮换 / 撤销窗口；配置前缀页改为按种类、页面字段、环境变量、当前来源四项分别筛选；记忆列表新增正文关键字搜索（`GET /dashboard/memories` 与 `memory_list` 支持 `keyword`，分页前子串过滤）；记忆详情在记忆列表页改为弹窗，各筛选输入框补一键清除按钮。待生成用例清单见 `docs/testing/2026-12-25-pending-scoped-token-page.md`、`docs/testing/2026-12-25-pending-env-map-filters.md`。
+- 仪表盘界面整理：应用配置页把「分权限令牌」并入配置种类表，通过「查看」打开签发 / 轮换 / 撤销窗口；配置前缀页改为按种类、页面字段、环境变量、当前来源四项分别筛选；记忆列表新增正文关键字搜索（`GET /dashboard/memories` 与 `memory_list` 支持 `keyword`，分页前子串过滤）；记忆详情在记忆列表页改为弹窗，各筛选输入框补一键清除按钮。对应用例已补齐，落点见 [tests.md](docs/testing/tests.md)。
 - 23:17 前后端整包部署到 NAS 正式环境（分权限令牌窗口、配置前缀四项筛选、记忆列表正文搜索与界面调整上线）：后端备份 `app.bak-20261225-231710` / `data.bak-20261225-231710`，`ai-memory-mcp.service` active，/dashboard/summary 等接口返回 401（未带令牌）；前端产物 `index-TOO8cTYY.js` + `index-BjQEN7Cb.css`，备份 `index.html.bak-20261225-231807`，8443 入口 HTTP 200。
 
 ## 未发布 — 2026-12-24
 
-- 定时结果 AI 自动化四项能力开发并部署到 NAS（均默认关闭、可审计可回滚，详见 [ai-automation-requirements.md](docs/plans/ai-automation-requirements.md)）：
+- 定时结果 AI 自动化四项能力开发并部署到 NAS（均默认关闭、可审计可回滚，行为见 [usage.md](docs/guides/usage.md) 与 [operations.md](docs/operations/operations.md)）：
   - 审核队列语义疑难项 LLM 复核与置信度打分：`app/triage_llm.py`，规则先分桶，仅 `hold` 与非安全工具低置信 `suggest` 批量送模型；新增 `AI_MEMORY_TRIAGE_LLM_REVIEW` / `TRIAGE_LLM_LIMIT` / `TRIAGE_LLM_BATCH` / `TRIAGE_LLM_TIMEOUT_MS`，模型失败、超时或解析失败回退规则结论，自动接受 / 驳回写 `triage_llm_accepted` / `triage_llm_rejected` 审计。
   - 建议自动应用扩展：`app/auto_apply.py` 共享入口，新增总开关 `AI_MEMORY_ADVISORY_AUTO_APPLY` 与 `cross_scope` / `dedupe_review` / `conflict_review` / `entity_align` 四类独立开关及门槛，核心槽 / 受保护 / 私密记忆受护栏保护，失败保持 pending；实体对齐 `review` 行补 `alias_name` / `canonical_name` 与相似度分数，冲突建议支持 `decision=revoked` 撤回失效。
   - 统一「AI 决策汇总」定时任务：`app/ai_decision.py`，汇总审核分类、标签、实体对齐、跨项目、近重预审与冲突建议的最新结果；只有低影响、达 `AI_MEMORY_AI_DECISION_CONFIDENCE`、未决定且非受保护项才自动处理，高影响项只进只读清单；`GET/POST /dashboard/ai-decision`，页面「智能诊断 → AI 决策汇总」只读展示来源、动作、影响、置信度和理由。

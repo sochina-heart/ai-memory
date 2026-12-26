@@ -149,7 +149,7 @@ uv run pytest
 - 不管客户端上下文窗口（滑动和挤出留给客户端）；没有会话记忆层。
 - 不做端到端加密，远程备份可用 AES-GCM 加密。
 - 图是可选附加层，Qdrant 始终是正文的真相源。
-- 没有可对外比较的公开基准（见 [docs/design/open-questions.md](docs/design/open-questions.md)）；还没做的功能见 [docs/plans/new-features.md](docs/plans/new-features.md)，明确先不做的项见 [docs/plans/remaining.md](docs/plans/remaining.md)。
+- 没有可对外比较的公开基准（见 [docs/design/open-questions.md](docs/design/open-questions.md)）；明确不做与暂不排期的项见 [docs/plans/remaining.md](docs/plans/remaining.md)。
 
 ## 文档
 

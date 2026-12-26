@@ -260,8 +260,7 @@ parentheses back, and hooks run under a 3.13 interpreter would fail with a Synta
 - No end-to-end encryption; remote backups can be encrypted with AES-GCM.
 - The graph is an optional additional layer; Qdrant remains the source of truth for raw text.
 - No publicly comparable benchmark (see [docs/design/open-questions.md](docs/design/open-questions.md));
-  unfinished features are in [docs/plans/new-features.md](docs/plans/new-features.md), and explicit
-  non-goals are in [docs/plans/remaining.md](docs/plans/remaining.md).
+  explicit non-goals and deferred items are in [docs/plans/remaining.md](docs/plans/remaining.md).
 
 ## Documentation
 

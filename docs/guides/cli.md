@@ -9,7 +9,7 @@ site-packages。
 
 ## 为什么有它
 
-- **省上下文**：40 个 MCP 工具的 schema 约 44 KB（≈11k tokens；2026-12-07 量 23 个时是 22.8 KB，会随功能增长），每个会话都要加载；CLI 只在
+- **省上下文**：42 个 MCP 工具的 schema 约 39 KB（≈10k tokens；2026-12-07 量 23 个时是 22.8 KB，会随功能增长），每个会话都要加载；CLI 只在
   指令文件里写十几行用法（≈200 tokens）。
 - **不依赖客户端挂载 MCP**：WorkBuddy 要点「信任」、Codex 要审阅 hook hash；CLI 是进程，
   `ai-memory health` 能跑就是能跑。hook 由 `ai-memory install-hooks` 统一写进各客户端配置，
