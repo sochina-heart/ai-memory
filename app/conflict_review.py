@@ -192,6 +192,9 @@ def _record_result(result: dict[str, Any]) -> None:
             f" · 过时 {meta.get('stale') or 0}"
             f" · 矛盾 {meta.get('conflict') or 0}"
         )
+        archived = meta.get("archived")
+        if archived:
+            text += f" · 归档 {archived}"
         schedule_state.record(
             "conflict_review",
             text,
@@ -208,6 +211,7 @@ def _record_result(result: dict[str, Any]) -> None:
                     "ignore",
                     "review",
                     "failed",
+                    "archived",
                     "model",
                     "elapsed_ms",
                 )
@@ -265,23 +269,62 @@ def _similarity(left: str, right: str) -> float:
     return len(a & b) / len(a | b)
 
 
+def _pair_key(left_id: str, right_id: str) -> frozenset[str]:
+    return frozenset({left_id, right_id})
+
+
+def _decided_pair_keys() -> set[frozenset[str]]:
+    """Pairs already accepted or dismissed stay out of the next review."""
+    keys: set[frozenset[str]] = set()
+    for suggestion_id, record in _read_decisions().items():
+        if not isinstance(record, dict):
+            continue
+        if str(record.get("decision") or "") == "revoked":
+            continue
+        parts = str(suggestion_id).split(":")
+        if len(parts) == 3 and parts[0] == "conflict" and parts[1] and parts[2]:
+            keys.add(_pair_key(parts[1], parts[2]))
+    return keys
+
+
+def _side_hidden(memory_id: str) -> bool:
+    point = rt._load_point(memory_id)
+    if point is None:
+        return False
+    return bool(rt._is_hidden(point.payload or {}))
+
+
+def _pair_blocked(pair: dict[str, Any], decided: set[frozenset[str]]) -> bool:
+    left_id = str(pair.get("left_id") or "")
+    right_id = str(pair.get("right_id") or "")
+    if not left_id or not right_id or left_id == right_id:
+        return True
+    if _pair_key(left_id, right_id) in decided:
+        return True
+    return _side_hidden(left_id) or _side_hidden(right_id)
+
+
 def _dedupe_pairs(limit: int) -> list[dict[str, Any]]:
     rows = dedupe_candidates.pending(rt.BACKUP_HISTORY_DB)
+    decided = _decided_pair_keys()
     pairs: list[dict[str, Any]] = []
-    for row in rows[:limit]:
+    for row in rows:
         left_id = str(row.get("left_id") or "")
         right_id = str(row.get("right_id") or "")
         if not left_id or not right_id:
             continue
-        pairs.append(
-            {
-                "source": "dedupe",
-                "left_id": left_id,
-                "right_id": right_id,
-                "suggested_keep": str(row.get("suggested_keep") or ""),
-                "score": diag.as_float(row.get("cosine")),
-            }
-        )
+        pair = {
+            "source": "dedupe",
+            "left_id": left_id,
+            "right_id": right_id,
+            "suggested_keep": str(row.get("suggested_keep") or ""),
+            "score": diag.as_float(row.get("cosine")),
+        }
+        if _pair_blocked(pair, decided):
+            continue
+        pairs.append(pair)
+        if len(pairs) >= limit:
+            break
     return pairs
 
 
@@ -296,6 +339,7 @@ def _layer_pairs(limit: int) -> list[dict[str, Any]]:
         user_id = str(payload.get("user_id") or "global")
         scopes.setdefault(user_id, []).append(point)
     found: list[dict[str, Any]] = []
+    decided = _decided_pair_keys()
     for points in scopes.values():
         cores = [point for point in points if policy.is_core(point.payload or {})]
         summaries = [
@@ -320,16 +364,21 @@ def _layer_pairs(limit: int) -> list[dict[str, Any]]:
                 score = _similarity(core_text, rt._payload_text(other.payload or {}))
                 if score >= _SIM_MIN:
                     scored.append((score, other))
-            for score, other in sorted(scored, key=lambda item: item[0], reverse=True)[:2]:
-                found.append(
-                    {
-                        "source": "layer",
-                        "left_id": str(core.id),
-                        "right_id": str(other.id),
-                        "suggested_keep": "",
-                        "score": round(score, 4),
-                    }
-                )
+            kept = 0
+            for score, other in sorted(scored, key=lambda item: item[0], reverse=True):
+                pair = {
+                    "source": "layer",
+                    "left_id": str(core.id),
+                    "right_id": str(other.id),
+                    "suggested_keep": "",
+                    "score": round(score, 4),
+                }
+                if _pair_blocked(pair, decided):
+                    continue
+                found.append(pair)
+                kept += 1
+                if kept >= 2:
+                    break
         for summary in summaries:
             summary_text = rt._payload_text(summary.payload or {})
             scored = [
@@ -337,16 +386,18 @@ def _layer_pairs(limit: int) -> list[dict[str, Any]]:
                 for fact in facts
             ]
             scored = [(score, fact) for score, fact in scored if score >= _SIM_MIN]
-            for score, fact in sorted(scored, key=lambda item: item[0], reverse=True)[:1]:
-                found.append(
-                    {
-                        "source": "layer",
-                        "left_id": str(summary.id),
-                        "right_id": str(fact.id),
-                        "suggested_keep": "",
-                        "score": round(score, 4),
-                    }
-                )
+            for score, fact in sorted(scored, key=lambda item: item[0], reverse=True):
+                pair = {
+                    "source": "layer",
+                    "left_id": str(summary.id),
+                    "right_id": str(fact.id),
+                    "suggested_keep": "",
+                    "score": round(score, 4),
+                }
+                if _pair_blocked(pair, decided):
+                    continue
+                found.append(pair)
+                break
     found.sort(key=lambda item: float(item.get("score") or 0), reverse=True)
     return found[:limit]
 
@@ -654,10 +705,26 @@ def _write_report(report: dict[str, Any]) -> Path | None:
     return diag.write_report("conflicts", report, prefix="conflict")
 
 
+def _rewrite_latest(report: dict[str, Any]) -> None:
+    """Update latest.json after archive counts change, without a second archive copy."""
+    try:
+        path = latest_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    except OSError:
+        rt.logger.warning("conflict latest rewrite failed", exc_info=True)
+
+
 def run(*, llm: Any | None = None) -> dict[str, Any]:
     """Review one batch of candidate pairs. Suggestions only until confirmed."""
     if rt.QDRANT_CLIENT is None:
         return {"ok": False, "error": "冲突巡检需要 Qdrant"}
+    archive_low()
     pairs = _pairs(int(rt.CONFLICT_REVIEW_LIMIT))
     started = time.perf_counter()
     model = str(getattr(rt, "LLM_MODEL", "") or "")
@@ -731,6 +798,7 @@ def run(*, llm: Any | None = None) -> dict[str, Any]:
             "ignore": counts.get("ignore", 0),
             "review": counts.get("review", 0),
             "failed": sum(1 for item in suggestions if item.get("error")),
+            "archived": 0,
             "model": model,
             "limit": int(rt.CONFLICT_REVIEW_LIMIT),
         },
@@ -793,7 +861,79 @@ def run(*, llm: Any | None = None) -> dict[str, Any]:
             safe=_safe,
             on=True,
         )
+    archived = archive_low(suggestions)
+    result["archive"] = archived
+    report["meta"]["archived"] = archived.get("archived", 0)
+    if path is not None:
+        _rewrite_latest(report)
+    result["meta"] = report["meta"]
     return result
+
+
+def _suggestion_score(item: dict[str, Any]) -> float | None:
+    try:
+        return float(item.get("score"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _archive_threshold(item: dict[str, Any]) -> float:
+    """Near-duplicate scores are cosine; cross-layer scores are word overlap."""
+    if str(item.get("source") or "") == "dedupe":
+        return float(getattr(rt, "CONFLICT_ARCHIVE_LOW_SCORE", 0.8))
+    return float(getattr(rt, "CONFLICT_ARCHIVE_LOW_LAYER_SCORE", 0.5))
+
+
+def _archive_reason(item: dict[str, Any]) -> str:
+    if str(item.get("error") or "") == "hidden":
+        return "hidden"
+    left_id = str(item.get("left_id") or "")
+    right_id = str(item.get("right_id") or "")
+    if (left_id and _side_hidden(left_id)) or (right_id and _side_hidden(right_id)):
+        return "hidden"
+    score = _suggestion_score(item)
+    if score is not None and score < _archive_threshold(item):
+        return "low"
+    return ""
+
+
+def archive_low(suggestions: list[dict[str, Any]] | None = None) -> dict[str, int]:
+    """Dismiss low-score or already-hidden suggestions. Does not change memories."""
+    counts = {"archived": 0, "failed": 0, "skipped": 0}
+    if not bool(getattr(rt, "CONFLICT_ARCHIVE_LOW", False)):
+        return counts
+    rows = suggestions
+    if rows is None:
+        body = _read_report_file(latest_path())
+        raw = body.get("suggestions")
+        rows = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+    decisions = _read_decisions()
+    for item in rows:
+        suggestion_id = str(item.get("suggestion_id") or "")
+        if not suggestion_id or suggestion_id in decisions:
+            counts["skipped"] += 1
+            continue
+        if not _archive_reason(item):
+            counts["skipped"] += 1
+            continue
+        result = decide(suggestion_id, "dismissed")
+        if result.get("ok"):
+            counts["archived"] += 1
+            decisions[suggestion_id] = result.get("suggestion", {}).get("decision") or {
+                "decision": "dismissed"
+            }
+        else:
+            counts["failed"] += 1
+    if counts["archived"]:
+        rt.logger.info(
+            "conflict archive low archived=%s failed=%s skipped=%s dedupe=%s layer=%s",
+            counts["archived"],
+            counts["failed"],
+            counts["skipped"],
+            float(getattr(rt, "CONFLICT_ARCHIVE_LOW_SCORE", 0.8)),
+            float(getattr(rt, "CONFLICT_ARCHIVE_LOW_LAYER_SCORE", 0.5)),
+        )
+    return counts
 
 
 def snapshot(report_name: str | None = None) -> dict[str, Any]:
@@ -836,6 +976,9 @@ def snapshot(report_name: str | None = None) -> dict[str, Any]:
         "enabled": bool(rt.CONFLICT_REVIEW),
         "interval": int(rt.CONFLICT_REVIEW_INTERVAL),
         "limit": int(rt.CONFLICT_REVIEW_LIMIT),
+        "archive_low": bool(getattr(rt, "CONFLICT_ARCHIVE_LOW", False)),
+        "archive_low_score": float(getattr(rt, "CONFLICT_ARCHIVE_LOW_SCORE", 0.8)),
+        "archive_low_layer_score": float(getattr(rt, "CONFLICT_ARCHIVE_LOW_LAYER_SCORE", 0.5)),
         "history": history,
     }
 

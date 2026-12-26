@@ -1224,6 +1224,9 @@ _SCHEDULE_JOBS: tuple[dict[str, Any], ...] = (
         "fields": (
             "conflict_review_interval",
             "conflict_review_limit",
+            "conflict_archive_low",
+            "conflict_archive_low_score",
+            "conflict_archive_low_layer_score",
         ),
     },
     {
@@ -1391,6 +1394,9 @@ def _schedule_values(key: str) -> dict[str, Any]:
         return {
             "conflict_review_interval": rt.CONFLICT_REVIEW_INTERVAL,
             "conflict_review_limit": rt.CONFLICT_REVIEW_LIMIT,
+            "conflict_archive_low": rt.CONFLICT_ARCHIVE_LOW,
+            "conflict_archive_low_score": rt.CONFLICT_ARCHIVE_LOW_SCORE,
+            "conflict_archive_low_layer_score": rt.CONFLICT_ARCHIVE_LOW_LAYER_SCORE,
         }
     if key == "ai_decision":
         return {
@@ -1570,7 +1576,12 @@ def _schedule_cadence(key: str) -> str:
     if key == "conflict_review":
         return (
             f"每 {_duration(rt.CONFLICT_REVIEW_INTERVAL)} · 最多 {rt.CONFLICT_REVIEW_LIMIT} 对"
-            " · 只出建议"
+            + (
+                f" · 低分 < {rt.CONFLICT_ARCHIVE_LOW_SCORE:g} 归档"
+                f" · 跨层 < {rt.CONFLICT_ARCHIVE_LOW_LAYER_SCORE:g}"
+                if rt.CONFLICT_ARCHIVE_LOW
+                else " · 只出建议"
+            )
         )
     if key == "ai_decision":
         return (

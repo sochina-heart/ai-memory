@@ -1,0 +1,9 @@
+[Unit]
+Description=Graphiti Neo4j backup
+After=neo4j-graphiti.service
+Requires=neo4j-graphiti.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/backup-graphiti.sh backup
+Nice=10

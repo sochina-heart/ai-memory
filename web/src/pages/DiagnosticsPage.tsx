@@ -1179,11 +1179,16 @@ function ConflictPanel() {
             tone: countOf(meta.conflict) > 0 ? 'bad' : undefined,
           },
           { label: '重复', value: countOf(meta.duplicate) },
+          { label: '归档', value: countOf(meta.archived) },
         ]}
       />
       <DiagMeta>
         {textOf(meta.ran_at) ? `上次运行 ${formatDateTime(textOf(meta.ran_at))} · ` : ''}
-        最多 {view.limit} 对。
+        最多 {view.limit} 对
+        {view.archive_low
+          ? ` · 近重低于 ${view.archive_low_score ?? 0.8} 或跨层低于 ${view.archive_low_layer_score ?? 0.5} 会归档`
+          : ''}
+        。
       </DiagMeta>
       <Card
         title="建议"

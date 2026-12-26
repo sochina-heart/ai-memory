@@ -55,6 +55,9 @@ _RUNTIME_ENV_KEYS = (
     "AI_MEMORY_AUTO_APPLY_DEDUPE_COSINE",
     "AI_MEMORY_AUTO_APPLY_CONFLICT",
     "AI_MEMORY_AUTO_APPLY_CONFLICT_CONFIDENCE",
+    "AI_MEMORY_CONFLICT_ARCHIVE_LOW",
+    "AI_MEMORY_CONFLICT_ARCHIVE_LOW_SCORE",
+    "AI_MEMORY_CONFLICT_ARCHIVE_LOW_LAYER_SCORE",
     "AI_MEMORY_AUTO_APPLY_ENTITY_REVIEW",
     "AI_MEMORY_AUTO_APPLY_ENTITY_REVIEW_CONFIDENCE",
     "AI_MEMORY_AI_DECISION",
@@ -200,6 +203,9 @@ def live(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         "AUTO_APPLY_DEDUPE_COSINE": rt.AUTO_APPLY_DEDUPE_COSINE,
         "AUTO_APPLY_CONFLICT": rt.AUTO_APPLY_CONFLICT,
         "AUTO_APPLY_CONFLICT_CONFIDENCE": rt.AUTO_APPLY_CONFLICT_CONFIDENCE,
+        "CONFLICT_ARCHIVE_LOW": rt.CONFLICT_ARCHIVE_LOW,
+        "CONFLICT_ARCHIVE_LOW_SCORE": rt.CONFLICT_ARCHIVE_LOW_SCORE,
+        "CONFLICT_ARCHIVE_LOW_LAYER_SCORE": rt.CONFLICT_ARCHIVE_LOW_LAYER_SCORE,
         "AUTO_APPLY_ENTITY_REVIEW": rt.AUTO_APPLY_ENTITY_REVIEW,
         "AUTO_APPLY_ENTITY_REVIEW_CONFIDENCE": rt.AUTO_APPLY_ENTITY_REVIEW_CONFIDENCE,
         "AI_DECISION": rt.AI_DECISION,
@@ -1262,3 +1268,95 @@ def test_runtime_review_queue_group_saves_auto_apply_switches_and_thresholds(
         )
     }
     assert all(view["group"] == "审核队列" for view in views.values())
+
+
+def test_conflict_archive_low_defaults_off(
+    monkeypatch: pytest.MonkeyPatch, live: None
+) -> None:
+    monkeypatch.delenv("AI_MEMORY_CONFLICT_ARCHIVE_LOW", raising=False)
+    monkeypatch.delenv("AI_MEMORY_CONFLICT_ARCHIVE_LOW_SCORE", raising=False)
+    monkeypatch.delenv("AI_MEMORY_CONFLICT_ARCHIVE_LOW_LAYER_SCORE", raising=False)
+    rt.reload_operator_switches()
+
+    assert rt.CONFLICT_ARCHIVE_LOW is False
+    assert rt.CONFLICT_ARCHIVE_LOW_SCORE == pytest.approx(0.8)
+    assert rt.CONFLICT_ARCHIVE_LOW_LAYER_SCORE == pytest.approx(0.5)
+
+
+def test_runtime_review_queue_saves_conflict_archive_switch_and_threshold(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, live: None
+) -> None:
+    store = _store(monkeypatch, tmp_path)
+    values = {
+        "conflict_archive_low": True,
+        "conflict_archive_low_score": 0.72,
+        "conflict_archive_low_layer_score": 0.62,
+    }
+    try:
+        store.save("runtime", "default", values, {}, select=True)
+        applied, error = ai_memory_background.apply_live_config("runtime")
+    finally:
+        store.close()
+
+    assert applied is True and error is None
+    assert rt.CONFLICT_ARCHIVE_LOW is True
+    assert rt.CONFLICT_ARCHIVE_LOW_SCORE == pytest.approx(0.72)
+    assert rt.CONFLICT_ARCHIVE_LOW_LAYER_SCORE == pytest.approx(0.62)
+    assert os.environ["AI_MEMORY_CONFLICT_ARCHIVE_LOW"] == "true"
+    assert os.environ["AI_MEMORY_CONFLICT_ARCHIVE_LOW_SCORE"] == "0.72"
+    assert os.environ["AI_MEMORY_CONFLICT_ARCHIVE_LOW_LAYER_SCORE"] == "0.62"
+    views = {
+        item["name"]: item
+        for item in secret_store.field_views(
+            "runtime",
+            [
+                "conflict_archive_low",
+                "conflict_archive_low_score",
+                "conflict_archive_low_layer_score",
+            ],
+        )
+    }
+    assert views["conflict_archive_low"]["label"] == "冲突低分建议定时归档"
+    assert views["conflict_archive_low_score"]["label"] == "冲突低分归档分数门槛"
+    layer = views["conflict_archive_low_layer_score"]
+    assert layer["label"] == "跨层低分归档词重叠门槛"
+    assert (layer["input"], layer["low"], layer["high"]) == ("float", 0.0, 1.0)
+    assert all(view["group"] == "审核队列" for view in views.values())
+
+
+def test_schedule_page_saves_conflict_archive_switch_and_threshold(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, live: None
+) -> None:
+    from app import dashboard
+
+    store = _store(monkeypatch, tmp_path)
+    try:
+        store.save("runtime", "default", {}, {}, select=True)
+        status, payload = dashboard._schedules_config(
+            {
+                "key": "conflict_review",
+                "values": {
+                    "conflict_review": True,
+                    "conflict_archive_low": True,
+                    "conflict_archive_low_score": 0.75,
+                    "conflict_archive_low_layer_score": 0.45,
+                },
+            }
+        )
+    finally:
+        store.close()
+
+    assert status == 200
+    assert payload["restart_required"] is False
+    assert rt.CONFLICT_ARCHIVE_LOW is True
+    assert rt.CONFLICT_ARCHIVE_LOW_SCORE == pytest.approx(0.75)
+    assert rt.CONFLICT_ARCHIVE_LOW_LAYER_SCORE == pytest.approx(0.45)
+    assert os.environ["AI_MEMORY_CONFLICT_ARCHIVE_LOW"] == "true"
+    assert os.environ["AI_MEMORY_CONFLICT_ARCHIVE_LOW_SCORE"] == "0.75"
+    assert os.environ["AI_MEMORY_CONFLICT_ARCHIVE_LOW_LAYER_SCORE"] == "0.45"
+    job = next(item for item in payload["jobs"] if item["key"] == "conflict_review")
+    assert job["values"]["conflict_archive_low"] is True
+    assert job["values"]["conflict_archive_low_score"] == pytest.approx(0.75)
+    assert job["values"]["conflict_archive_low_layer_score"] == pytest.approx(0.45)
+    assert "低分 < 0.75 归档" in job["cadence"]
+    assert "跨层 < 0.45" in job["cadence"]

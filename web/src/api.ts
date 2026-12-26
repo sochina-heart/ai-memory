@@ -1287,6 +1287,9 @@ export type ConflictReviewView = {
   report_error: string
   history: ScheduleRun[]
   last: ScheduleRun | null
+  archive_low?: boolean
+  archive_low_score?: number
+  archive_low_layer_score?: number
   text?: string
   restart_required?: boolean
   apply_error?: string

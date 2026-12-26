@@ -304,3 +304,34 @@ def test_review_job_has_no_next_run_when_ttl_is_off(
 
     job = next(item for item in payload["jobs"] if item["key"] == "review")
     assert job["next_at"] == ""
+
+
+def test_conflict_review_job_lists_archive_knobs_and_cadence(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW", False)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_SCORE", 0.8)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_LAYER_SCORE", 0.5)
+    _status, payload = dashboard._schedules_read()
+    job = next(item for item in payload["jobs"] if item["key"] == "conflict_review")
+    assert [field["name"] for field in job["fields"]] == [
+        "conflict_review_interval",
+        "conflict_review_limit",
+        "conflict_archive_low",
+        "conflict_archive_low_score",
+        "conflict_archive_low_layer_score",
+    ]
+    assert job["values"]["conflict_archive_low"] is False
+    assert job["values"]["conflict_archive_low_score"] == pytest.approx(0.8)
+    assert job["values"]["conflict_archive_low_layer_score"] == pytest.approx(0.5)
+    assert "只出建议" in job["cadence"]
+    assert "归档" not in job["cadence"]
+
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW", True)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_SCORE", 0.75)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_LAYER_SCORE", 0.45)
+    _status, payload = dashboard._schedules_read()
+    job = next(item for item in payload["jobs"] if item["key"] == "conflict_review")
+    assert "低分 < 0.75 归档" in job["cadence"]
+    assert "跨层 < 0.45" in job["cadence"]
+    assert "只出建议" not in job["cadence"]

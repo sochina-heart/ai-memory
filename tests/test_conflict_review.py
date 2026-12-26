@@ -1229,3 +1229,499 @@ def test_auto_apply_conflict_skips_low_score_other_actions_and_protected_drop(
     for point_id in ("a2", "b2", "c2"):
         assert "invalid_at" not in world.points[point_id]
         assert "superseded_by" not in world.points[point_id]
+
+
+def test_conflict_archive_low_disabled_leaves_low_suggestions_pending(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW", False)
+    world.add("a1", "新决定：用 Debian 13", user_id=USER)
+    world.add("a2", "旧决定：用 Debian 12", user_id=USER)
+    world.add("a3", "第三条", user_id=USER)
+    world.add("a4", "第四条", user_id=USER)
+    before = {key: dict(value) for key, value in world.points.items()}
+    pairs = [
+        _pair("a1", "a2", source="dedupe", score=0.79),
+        _pair("a3", "a4", source="layer", score=0.4),
+    ]
+    monkeypatch.setattr(conflict_review, "_pairs", lambda limit: pairs)
+    llm = FakeLLM()
+    llm.responses = [
+        json.dumps({"action": "ignore", "reason": "无关"}, ensure_ascii=False),
+        json.dumps({"action": "conflict", "reason": "跨层"}, ensure_ascii=False),
+    ]
+
+    result = conflict_review.run(llm=llm)
+
+    assert result["ok"] is True
+    assert result["meta"]["archived"] == 0
+    assert conflict_review._read_decisions() == {}
+    assert world.points == before
+    by_id = {
+        entry["suggestion_id"]: entry
+        for entry in conflict_review.snapshot()["suggestions"]
+    }
+    assert "decision" not in by_id["conflict:a1:a2"]
+    assert "decision" not in by_id["conflict:a3:a4"]
+
+
+def test_archive_low_dismisses_below_threshold_and_audits(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW", True)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_SCORE", 0.8)
+    world.add("a1", "新决定：用 Debian 13", user_id=USER)
+    world.add("a2", "旧决定：用 Debian 12", user_id=USER)
+    before = {key: dict(value) for key, value in world.points.items()}
+    monkeypatch.setattr(
+        conflict_review, "_pairs", lambda limit: [_pair("a1", "a2", source="dedupe", score=0.79)]
+    )
+    llm = FakeLLM()
+    llm.responses = [
+        json.dumps(
+            {"action": "supersede", "keep": "left", "drop": "right", "reason": "旧"},
+            ensure_ascii=False,
+        )
+    ]
+
+    result = conflict_review.run(llm=llm)
+
+    assert result["archive"] == {"archived": 1, "failed": 0, "skipped": 0}
+    assert result["meta"]["archived"] == 1
+    latest = json.loads(conflict_review.latest_path().read_text(encoding="utf-8"))
+    assert latest["meta"]["archived"] == 1
+    decisions = json.loads(
+        conflict_review._decisions_path().read_text(encoding="utf-8")
+    )
+    assert decisions["conflict:a1:a2"]["decision"] == "dismissed"
+    assert decisions["conflict:a1:a2"]["applied"] is False
+    assert any(
+        row["action"] == "conflict_dismissed" and row["tool"] == "conflict_review"
+        for row in memory_audit.listing("a1")["records"]
+    )
+    assert world.points == before
+    assert "invalid_at" not in world.points["a2"]
+    assert "superseded_by" not in world.points["a2"]
+    assert world.points["a2"]["data"] == "旧决定：用 Debian 12"
+
+
+@pytest.mark.parametrize("source", ["dedupe", "layer"])
+def test_archive_low_dismisses_high_score_suggestion_with_hidden_side(
+    world: World, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW", True)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_SCORE", 0.8)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_LAYER_SCORE", 0.5)
+    world.add("a1", "左", user_id=USER)
+    world.add(
+        "a2",
+        "右",
+        user_id=USER,
+        invalid_at="2020-01-01T00:00:00+00:00",
+    )
+    before = {key: dict(value) for key, value in world.points.items()}
+    suggestion = _suggestion(
+        _pair("a1", "a2", source=source, score=0.99),
+        "supersede",
+        keep_id="a1",
+        drop_id="a2",
+    )
+    _write_latest([suggestion])
+
+    counts = conflict_review.archive_low()
+
+    assert counts == {"archived": 1, "failed": 0, "skipped": 0}
+    assert conflict_review._read_decisions()["conflict:a1:a2"]["decision"] == "dismissed"
+    assert world.points == before
+
+
+@pytest.mark.parametrize("score", [0.8, 0.81])
+def test_archive_low_keeps_at_or_above_threshold_pending(
+    world: World, monkeypatch: pytest.MonkeyPatch, score: float
+) -> None:
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW", True)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_SCORE", 0.8)
+    world.add("a1", "左", user_id=USER)
+    world.add("a2", "右", user_id=USER)
+    monkeypatch.setattr(
+        conflict_review,
+        "_pairs",
+        lambda limit: [_pair("a1", "a2", source="dedupe", score=score)],
+    )
+    llm = FakeLLM()
+    llm.responses = [json.dumps({"action": "conflict", "reason": "矛盾"}, ensure_ascii=False)]
+
+    result = conflict_review.run(llm=llm)
+
+    assert result["archive"]["archived"] == 0
+    assert result["meta"]["archived"] == 0
+    assert conflict_review._read_decisions() == {}
+
+
+@pytest.mark.parametrize("action", ["supersede", "stale"])
+def test_archive_low_does_not_auto_apply_supersede_or_stale(
+    world: World, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW", True)
+    monkeypatch.setattr(rt, "AUTO_APPLY_CONFLICT", False)
+    world.add("a1", "新决定：用 Debian 13", user_id=USER)
+    world.add("a2", "旧决定：用 Debian 12", user_id=USER)
+    before = {key: dict(value) for key, value in world.points.items()}
+    monkeypatch.setattr(
+        conflict_review, "_pairs", lambda limit: [_pair("a1", "a2", score=0.95)]
+    )
+    llm = FakeLLM()
+    llm.responses = [
+        json.dumps(
+            {"action": action, "keep": "left", "drop": "right", "reason": "旧"},
+            ensure_ascii=False,
+        )
+    ]
+
+    result = conflict_review.run(llm=llm)
+
+    assert result["archive"]["archived"] == 0
+    assert conflict_review._read_decisions() == {}
+    assert world.points == before
+    for key in ("invalid_at", "valid_to", "superseded_by"):
+        assert key not in world.points["a2"]
+
+
+def test_pairs_skip_decided_pairs_and_allow_revoked_again(world: World) -> None:
+    text = "qdrant listens on port 6333 in production"
+    world.add("core1", text, user_id=USER, core=True, core_slot="who")
+    world.add("sum1", text, user_id=USER, source=policy.SUMMARY_LAYER_SOURCE)
+    world.add(
+        "fact1",
+        text,
+        user_id=USER,
+        source=policy.FACT_LAYER_SOURCE,
+        kind=policy.FACT_LAYER_KIND,
+        category="fact",
+    )
+    world.add("d1", "近重左", user_id=USER)
+    world.add("d2", "近重右", user_id=USER)
+    assert (
+        dedupe_candidates.upsert(
+            rt.BACKUP_HISTORY_DB,
+            [
+                {
+                    "left_id": "d1",
+                    "right_id": "d2",
+                    "suggested_keep": "d1",
+                    "relation": "near",
+                    "cosine": 0.95,
+                    "user_id": USER,
+                    "project": "",
+                }
+            ],
+        )
+        == 1
+    )
+    dismissed = {
+        "decision": "dismissed",
+        "decided_at": conflict_review._now(),
+        "action": "ignore",
+        "keep_id": None,
+        "drop_id": None,
+        "applied": False,
+    }
+    conflict_review._write_decisions(
+        {
+            "conflict:core1:sum1": dismissed,
+            "conflict:sum1:fact1": {**dismissed, "decision": "accepted"},
+            "conflict:d1:d2": dismissed,
+        }
+    )
+
+    keys = {
+        frozenset((pair["left_id"], pair["right_id"]))
+        for pair in conflict_review._pairs(10)
+    }
+    assert frozenset(("core1", "sum1")) not in keys
+    assert frozenset(("sum1", "fact1")) not in keys
+    assert frozenset(("d1", "d2")) not in keys
+    assert frozenset(("core1", "fact1")) in keys
+
+    conflict_review._write_decisions(
+        {
+            "conflict:core1:sum1": {**dismissed, "decision": "revoked"},
+            "conflict:sum1:fact1": {**dismissed, "decision": "accepted"},
+            "conflict:d1:d2": {**dismissed, "decision": "revoked"},
+        }
+    )
+    again = {
+        frozenset((pair["left_id"], pair["right_id"]))
+        for pair in conflict_review._pairs(10)
+    }
+    assert frozenset(("core1", "sum1")) in again
+    assert frozenset(("d1", "d2")) in again
+    assert frozenset(("sum1", "fact1")) not in again
+
+
+def test_pairs_skip_pairs_with_a_hidden_side(world: World) -> None:
+    text = "qdrant listens on port 6333 in production"
+    world.add("core1", text, user_id=USER, core=True, core_slot="who")
+    world.add("sum1", text, user_id=USER, source=policy.SUMMARY_LAYER_SOURCE)
+    world.add(
+        "sum_hidden",
+        text,
+        user_id=USER,
+        source=policy.SUMMARY_LAYER_SOURCE,
+        invalid_at="2020-01-01T00:00:00+00:00",
+    )
+    world.add("d1", text, user_id=USER)
+    world.add(
+        "d2",
+        text,
+        user_id=USER,
+        invalid_at="2020-01-01T00:00:00+00:00",
+    )
+    assert (
+        dedupe_candidates.upsert(
+            rt.BACKUP_HISTORY_DB,
+            [
+                {
+                    "left_id": "d1",
+                    "right_id": "d2",
+                    "suggested_keep": "d1",
+                    "relation": "near",
+                    "cosine": 0.95,
+                    "user_id": USER,
+                    "project": "",
+                }
+            ],
+        )
+        == 1
+    )
+
+    pairs = conflict_review._pairs(10)
+
+    ids = {
+        point_id
+        for pair in pairs
+        for point_id in (pair["left_id"], pair["right_id"])
+    }
+    assert frozenset(("core1", "sum1")) in {
+        frozenset((pair["left_id"], pair["right_id"])) for pair in pairs
+    }
+    assert "sum_hidden" not in ids
+    assert "d2" not in ids
+
+
+def test_layer_pairs_cap_and_skipped_pairs_do_not_take_slots(world: World) -> None:
+    text = "qdrant listens on port 6333 in production"
+    world.add("core", text, user_id=USER, core=True, core_slot="who")
+    for index in range(1, 5):
+        world.add(
+            f"fact{index}",
+            text,
+            user_id=USER,
+            source=policy.FACT_LAYER_SOURCE,
+            kind=policy.FACT_LAYER_KIND,
+            category="fact",
+        )
+    world.add(
+        "fact_hidden",
+        text,
+        user_id=USER,
+        source=policy.FACT_LAYER_SOURCE,
+        kind=policy.FACT_LAYER_KIND,
+        category="fact",
+        invalid_at="2020-01-01T00:00:00+00:00",
+    )
+    dismissed = {
+        "decision": "dismissed",
+        "decided_at": conflict_review._now(),
+        "action": "ignore",
+        "keep_id": None,
+        "drop_id": None,
+        "applied": False,
+    }
+    conflict_review._write_decisions({"conflict:core:fact1": dismissed})
+
+    pairs = conflict_review._pairs(20)
+
+    core_pairs = [pair for pair in pairs if pair["left_id"] == "core"]
+    assert len(core_pairs) == 2
+    paired = {pair["right_id"] for pair in core_pairs}
+    assert paired <= {"fact2", "fact3", "fact4"}
+    assert "fact1" not in paired
+    assert "fact_hidden" not in paired
+
+    bob = marks.test_user("bob")
+    world.add("sum", text, user_id=bob, source=policy.SUMMARY_LAYER_SOURCE)
+    for index in (1, 2):
+        world.add(
+            f"bfact{index}",
+            text,
+            user_id=bob,
+            source=policy.FACT_LAYER_SOURCE,
+            kind=policy.FACT_LAYER_KIND,
+            category="fact",
+        )
+    pairs = conflict_review._pairs(20)
+    summary_pairs = [pair for pair in pairs if pair["left_id"] == "sum"]
+    assert len(summary_pairs) == 1
+    assert summary_pairs[0]["right_id"] in {"bfact1", "bfact2"}
+
+    decided_right = summary_pairs[0]["right_id"]
+    conflict_review._write_decisions(
+        {
+            "conflict:core:fact1": dismissed,
+            f"conflict:sum:{decided_right}": dismissed,
+        }
+    )
+    pairs = conflict_review._pairs(20)
+    summary_pairs = [pair for pair in pairs if pair["left_id"] == "sum"]
+    assert len(summary_pairs) == 1
+    assert summary_pairs[0]["right_id"] != decided_right
+
+
+def test_run_archives_previous_latest_before_selecting_new_pairs(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW", True)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_SCORE", 0.8)
+    world.add("a1", "左", user_id=USER)
+    world.add("a2", "右", user_id=USER)
+    world.add("b1", "左", user_id=USER)
+    world.add(
+        "b2",
+        "右",
+        user_id=USER,
+        invalid_at="2020-01-01T00:00:00+00:00",
+    )
+    low = _suggestion(_pair("a1", "a2", score=0.4), "conflict", reason="低")
+    hidden = _suggestion(
+        _pair("b1", "b2", score=0.99),
+        "supersede",
+        keep_id="b1",
+        drop_id="b2",
+    )
+    _write_latest([low, hidden])
+    seen: dict[str, Any] = {}
+
+    def fake_pairs(limit: int) -> list[dict[str, Any]]:
+        seen["decisions"] = conflict_review._read_decisions()
+        return []
+
+    monkeypatch.setattr(conflict_review, "_pairs", fake_pairs)
+
+    result = conflict_review.run(llm=FakeLLM())
+
+    assert result["ok"] is True
+    assert set(seen["decisions"]) == {"conflict:a1:a2", "conflict:b1:b2"}
+    assert all(
+        record["decision"] == "dismissed" for record in seen["decisions"].values()
+    )
+
+
+def test_run_reports_archived_count_in_meta_and_schedule_log(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW", True)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_SCORE", 0.8)
+    world.add("a1", "左", user_id=USER)
+    world.add("a2", "右", user_id=USER)
+    world.add("b1", "甲", user_id=USER)
+    world.add("b2", "乙", user_id=USER)
+    pairs = [
+        _pair("a1", "a2", source="dedupe", score=0.5),
+        _pair("b1", "b2", score=0.9),
+    ]
+    monkeypatch.setattr(conflict_review, "_pairs", lambda limit: pairs)
+    llm = FakeLLM()
+    llm.responses = [
+        json.dumps({"action": "ignore", "reason": "弱"}, ensure_ascii=False),
+        json.dumps({"action": "conflict", "reason": "矛盾"}, ensure_ascii=False),
+    ]
+
+    result = conflict_review.run(llm=llm)
+
+    assert result["meta"]["archived"] == 1
+    latest = json.loads(conflict_review.latest_path().read_text(encoding="utf-8"))
+    assert latest["meta"]["archived"] == 1
+    conflict_review._record_result(result)
+    log_path = rt.BACKUP_HISTORY_DB.parent / "conflict_review" / "1.json"
+    record = json.loads(log_path.read_text(encoding="utf-8"))
+    assert "归档 1" in record["text"]
+    assert record["stats"]["archived"] == 1
+
+
+def test_archive_low_applies_distinct_default_thresholds_for_dedupe_and_layer(
+    world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW", True)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_SCORE", 0.8)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_LAYER_SCORE", 0.5)
+    suggestions = [
+        _suggestion(_pair("d1", "d2", source="dedupe", score=0.79), "conflict"),
+        _suggestion(_pair("d3", "d4", source="dedupe", score=0.8), "conflict"),
+        _suggestion(_pair("l1", "l2", source="layer", score=0.4), "conflict"),
+        _suggestion(_pair("l3", "l4", score=0.4), "conflict"),
+        _suggestion(_pair("l5", "l6", source="layer", score=0.5), "conflict"),
+        _suggestion(_pair("l7", "l8", source="layer", score=0.79), "conflict"),
+        {
+            **_suggestion(_pair("h1", "h2", source="dedupe", score=0.99), "conflict"),
+            "error": "hidden",
+        },
+    ]
+    _write_latest(suggestions, archived=4)
+
+    counts = conflict_review.archive_low()
+    assert counts == {"archived": 4, "failed": 0, "skipped": 3}
+    decisions = conflict_review._read_decisions()
+    assert set(decisions) == {
+        "conflict:d1:d2",
+        "conflict:l1:l2",
+        "conflict:l3:l4",
+        "conflict:h1:h2",
+    }
+    assert all(record["decision"] == "dismissed" for record in decisions.values())
+    status, view = dashboard.handle(
+        "GET", "/dashboard/conflict-review", {}, None, journal=_journal(tmp_path)
+    )
+    assert status == 200 and view["meta"]["archived"] == 4
+
+
+def test_snapshot_exposes_archive_low_settings(
+    monkeypatch: pytest.MonkeyPatch, live_runtime: None
+) -> None:
+    for key in (
+        "AI_MEMORY_CONFLICT_ARCHIVE_LOW",
+        "AI_MEMORY_CONFLICT_ARCHIVE_LOW_SCORE",
+        "AI_MEMORY_CONFLICT_ARCHIVE_LOW_LAYER_SCORE",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    rt.reload_operator_switches()
+
+    view = conflict_review.snapshot()
+    assert view["archive_low"] is False
+    assert view["archive_low_score"] == pytest.approx(0.8)
+    assert view["archive_low_layer_score"] == pytest.approx(0.5)
+
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW", True)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_SCORE", 0.75)
+    monkeypatch.setattr(rt, "CONFLICT_ARCHIVE_LOW_LAYER_SCORE", 0.45)
+    view = conflict_review.snapshot()
+    assert view["archive_low"] is True
+    assert view["archive_low_score"] == pytest.approx(0.75)
+    assert view["archive_low_layer_score"] == pytest.approx(0.45)
+
+
+def test_diagnostics_page_conflict_panel_reports_archive_count_and_thresholds() -> None:
+    page = (ROOT / "web" / "src" / "pages" / "DiagnosticsPage.tsx").read_text(encoding="utf-8")
+    api = (ROOT / "web" / "src" / "api.ts").read_text(encoding="utf-8")
+
+    assert "{ label: '归档', value: countOf(meta.archived) }" in page
+    assert "view.archive_low" in page
+    assert "view.archive_low_score ?? 0.8" in page
+    assert "view.archive_low_layer_score ?? 0.5" in page
+    assert "近重低于" in page and "跨层低于" in page
+    for line in (
+        "archive_low?: boolean",
+        "archive_low_score?: number",
+        "archive_low_layer_score?: number",
+    ):
+        assert line in api
