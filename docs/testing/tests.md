@@ -28,6 +28,7 @@
 - Graphiti 图库备份脚本：`tests/test_backup_graphiti_script.py`（临时目录 + 假命令，不连真 Neo4j；覆盖已有 conf 键、不重复写键、副本实例端口、锁文件清理和演练系统库拷贝）。
 - 审核队列 LLM 复核、分类自动应用、AI 决策汇总与冲突低分归档：`tests/test_review_triage_job.py`、`tests/test_auto_apply.py`、`tests/test_ai_decision.py`、`tests/test_conflict_review.py`（含近重 / 跨层分门槛）、`tests/test_schedules_api.py`、`tests/test_runtime_switches.py`。
 - 记忆列表正文关键字过滤：`tests/test_memory_tags.py`（`memory_list(keyword=...)` 在分页前按正文子串过滤，`/dashboard/memories` 透传 `keyword`）。
+- `memory_get` 短 ID 前缀解析：`tests/test_memory_get_prefix.py`（UUID 短前缀唯一命中解析、歧义附 `candidates`、无命中 not found、完整 UUID / 整数 / 旧式假 id 不受影响，非法 id 不发给 Qdrant）。
 - 应用配置页的分权限令牌：`tests/test_scoped_token_page.py`（窗口/表单/明文/操作按钮契约与管理接口权限）。已有后端覆盖在 `tests/test_scoped_tokens.py`。
 - 配置前缀页的四项筛选：`tests/test_env_map_filters.py`（页面契约与本地筛选）。已有后端覆盖在 `tests/test_env_map.py`。
 

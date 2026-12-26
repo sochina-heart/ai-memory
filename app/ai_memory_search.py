@@ -3017,7 +3017,31 @@ def memory_get(memory_id: str) -> dict[str, Any]:
             return rt._finish(
                 {"ok": False, "error": "memory_id is required"}, started, "memory_get"
             )
-        point = rt._load_point(memory_id.strip())
+        wanted = memory_id.strip()
+        if rt.usable_point_id(wanted):
+            point = rt._load_point(wanted)
+        elif rt.is_uuid_prefix(wanted):
+            # Accept a short UUID prefix used as an in-text cross-reference and
+            # resolve it to the unique full id; ambiguous / unknown prefixes get
+            # a clear error instead of a Qdrant 400 traceback.
+            resolved, candidates = rt.resolve_id_prefix(wanted)
+            if resolved is None:
+                if candidates:
+                    return rt._finish(
+                        {
+                            "ok": False,
+                            "error": (
+                                "memory_id prefix is ambiguous; use a longer prefix or the full id"
+                            ),
+                            "candidates": candidates,
+                        },
+                        started,
+                        "memory_get",
+                    )
+                return rt._finish({"ok": False, "error": "memory not found"}, started, "memory_get")
+            point = rt._load_point(resolved)
+        else:
+            point = rt._load_point(wanted)
         if point is None:
             return rt._finish({"ok": False, "error": "memory not found"}, started, "memory_get")
         payload = point.payload or {}

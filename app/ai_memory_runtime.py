@@ -2078,6 +2078,66 @@ def _load_points(memory_ids: Sequence[str]) -> dict[str, Any]:
     return found
 
 
+def _uuid_prefix(memory_id: Any) -> str | None:
+    """Normalized hex prefix of a UUID-shaped id, or None when not prefix-shaped.
+
+    Requires 4–31 hex chars (a full UUID is 32 without dashes) and at least one
+    a–f letter so purely numeric ids stay on the integer-id path.
+    """
+    prefix = str(memory_id or "").strip().lower().replace("-", "")
+    if len(prefix) < 4 or len(prefix) >= 32:
+        return None
+    if not all(c in "0123456789abcdef" for c in prefix):
+        return None
+    if not any(c in "abcdef" for c in prefix):
+        return None
+    return prefix
+
+
+def is_uuid_prefix(memory_id: Any) -> bool:
+    return _uuid_prefix(memory_id) is not None
+
+
+def resolve_id_prefix(memory_id: str, cap: int = 8) -> tuple[str | None, list[str]]:
+    """Resolve a short UUID prefix to the unique full point id.
+
+    Cross-references inside memory bodies sometimes cite an 8-char id prefix
+    (e.g. ``06a18bae``). Qdrant only accepts full UUIDs / unsigned ints, so scan
+    the collection for ids whose normalized form starts with the prefix.
+
+    Returns ``(full_id, candidates)``: ``full_id`` is set only when exactly one
+    point matches; ``candidates`` lists up to ``cap`` matching full ids so the
+    caller can report ambiguity. Only hex UUID prefixes participate — integer
+    ids are already usable and never reach this path.
+    """
+    if QDRANT_CLIENT is None:
+        return None, []
+    prefix = _uuid_prefix(memory_id)
+    if prefix is None:
+        return None, []
+    matches: list[str] = []
+    offset = None
+    while True:
+        points, offset = QDRANT_CLIENT.scroll(
+            collection_name=COLLECTION,
+            limit=256,
+            offset=offset,
+            with_payload=False,
+            with_vectors=False,
+        )
+        for point in points:
+            pid = str(point.id)
+            if pid.lower().replace("-", "").startswith(prefix):
+                matches.append(pid)
+                if len(matches) >= cap:
+                    return None, matches
+        if offset is None:
+            break
+    if len(matches) == 1:
+        return matches[0], matches
+    return None, matches
+
+
 def _payload_identity(payload: Mapping[str, Any]) -> str:
     norm_hash = payload.get("norm_hash")
     if isinstance(norm_hash, str) and norm_hash:
