@@ -23,6 +23,8 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from app.url_display import display_url
+
 logger = logging.getLogger("ai-memory-mcp")
 
 Sender = Callable[[urllib.request.Request, float], int]
@@ -57,8 +59,8 @@ class AuditWebhook:
         if parsed.scheme == "http" and parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
             logger.warning("audit webhook uses plain HTTP; use HTTPS off-host")
         self.url = url
-        # Receiver URLs often carry a secret path or query; logs keep only scheme and host.
-        self.display_url = f"{parsed.scheme}://{parsed.netloc}"
+        # Receiver URLs often carry a secret path, query, or userinfo; logs keep only scheme/host.
+        self.display_url = display_url(url)
         self._secret = secret.encode("utf-8")
         self._timeout = max(0.1, float(timeout))
         self._max_attempts = max(1, int(max_attempts))

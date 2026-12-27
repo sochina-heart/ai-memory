@@ -29,6 +29,8 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from app.url_display import display_url
+
 logger = logging.getLogger("ai-memory-mcp")
 
 _BUCKETS = ("0.05", "0.1", "0.25", "0.5", "1", "2.5", "5", "10")
@@ -110,7 +112,7 @@ class _Alerter:
             raise ValueError(f"AI_MEMORY_ALERT_WEBHOOK_URL must be an http(s) URL: {url!r}")
         if parsed.scheme == "http" and parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
             logger.warning("alert webhook uses plain HTTP; use HTTPS off-host")
-        self.display_url = f"{parsed.scheme}://{parsed.netloc}"
+        self.display_url = display_url(url)
         self._url = url
         self._secret = secret.encode("utf-8")
         self.search_ms = search_ms
@@ -143,7 +145,7 @@ class _Alerter:
                 raise ValueError(f"AI_MEMORY_ALERT_WEBHOOK_URL must be an http(s) URL: {url!r}")
             if parsed.scheme == "http" and parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
                 logger.warning("alert webhook uses plain HTTP; use HTTPS off-host")
-            self.display_url = f"{parsed.scheme}://{parsed.netloc}"
+            self.display_url = display_url(url)
             self._url = url
         else:
             self.display_url = ""

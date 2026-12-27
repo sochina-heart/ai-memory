@@ -1,11 +1,12 @@
 # 容器运行
 
-一条命令起服务、管理界面和 Qdrant。前端在 `web/`，构建阶段打进镜像，由后端在 `8765` 同端口托管。同一次构建把 `ai_memory_retrieval`、`ai_memory_document`、`ai_memory_gm` 编进镜像里的虚拟环境。服务**不需要预先填 LLM / 嵌入 / Qdrant 密钥**：缺配置时照常监听，记忆工具返回不可用；在页面填好并选中 profile 后生效。密钥写进 `data/secrets.sqlite`，挂卷后重启不丢。
+一条命令起服务、管理界面和 Qdrant。前端在 `web/`，构建阶段打进镜像，由后端在 `8765` 同端口托管。同一次构建把 `ai_memory_retrieval`、`ai_memory_document`、`ai_memory_gm` 编进镜像里的虚拟环境。服务**不需要预先填 LLM / 嵌入 / Qdrant 密钥**：缺配置时照常监听，记忆工具返回不可用；在页面填好并选中 profile 后生效。密钥写进 `data/secrets.sqlite`，挂卷后重启不丢。访问令牌 `AI_MEMORY_ACCESS_TOKEN` 必须显式设置，未设置时 compose 直接报错，容器也不会在无鉴权状态下对外监听。
 
 ## 起服务
 
 ```bash
-cp .env.example .env          # 可选；容器读取其中的 QDRANT_API_KEY、AI_MEMORY_ACCESS_TOKEN 和下面新增的安全变量
+cp .env.example .env
+# 在 .env 里填 AI_MEMORY_ACCESS_TOKEN 和 QDRANT_API_KEY（例如各用 openssl rand -hex 32 生成）
 docker compose up -d --build
 docker compose ps
 ```
@@ -15,12 +16,12 @@ docker compose ps
 ```dotenv
 AI_MEMORY_BIND=0.0.0.0
 AI_MEMORY_PORT=8765
-QDRANT_API_KEY=换掉这个默认值
-AI_MEMORY_ACCESS_TOKEN=换掉这个默认值
+QDRANT_API_KEY=换成一个随机值
+AI_MEMORY_ACCESS_TOKEN=换成一个随机值
 ```
 
-- `AI_MEMORY_BIND=0.0.0.0` 会暴露到局域网，**务必**设 `AI_MEMORY_ACCESS_TOKEN`，并在前面终止 TLS。compose 为了零配置启动关掉了非 loopback 的 token 强制检查（`AI_MEMORY_REQUIRE_AUTH_NON_LOOPBACK=false`），暴露到局域网时自己补上这两层。容器自身只监听 HTTP。
-- `QDRANT_API_KEY` 同时给 Qdrant 和服务；默认值 `local-dev-key` 只用于本机试用。
+- 容器内监听 `0.0.0.0`，compose 保持 `AI_MEMORY_REQUIRE_AUTH_NON_LOOPBACK=true` 并强制设置 `AI_MEMORY_ACCESS_TOKEN`；暴露到局域网时前面仍要终止 TLS，必要时再用 `AI_MEMORY_IP_ALLOWLIST` 限制来源。容器自身只监听 HTTP。
+- `QDRANT_API_KEY` 同时给 Qdrant 和服务，必填，没有默认值；healthcheck 从容器环境读取该值，不出现在命令行参数里。
 
 页面入口 `http://127.0.0.1:8765/`，配置页 `http://127.0.0.1:8765/dashboard/config`。首次启动入口脚本生成 `data/secrets.key`（权限 600）；页面保存配置依赖这把密钥。MCP 端点仍是 `/mcp`。页面与 API 同源，浏览器不用配 CORS；没有 `web/dist` 时后端只提供 API。
 

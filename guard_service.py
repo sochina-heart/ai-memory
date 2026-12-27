@@ -11,6 +11,7 @@ Endpoints:
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -34,6 +35,10 @@ MAX_TEXT = int(os.environ.get("GUARD_MAX_TEXT", "100000"))
 INTRA_THREADS = int(os.environ.get("GUARD_INTRA_THREADS", "2"))
 INTER_THREADS = int(os.environ.get("GUARD_INTER_THREADS", "1"))
 WARMUP = os.environ.get("GUARD_WARMUP", "true").lower() not in ("0", "false", "no")
+AUTH_FAIL_LIMIT = int(os.environ.get("GUARD_AUTH_FAIL_LIMIT", "10"))
+AUTH_FAIL_WINDOW = float(os.environ.get("GUARD_AUTH_FAIL_WINDOW", "60"))
+_AUTH_FAILS: dict[str, list[float]] = {}
+_AUTH_LOCK = threading.Lock()
 
 WINDOW = 512
 CONTENT = WINDOW - 2
@@ -259,6 +264,43 @@ def restore(text: str, mapping: dict[str, str]) -> str:
 ENGINE: Engine | None = None
 
 
+def _is_loopback(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _auth_blocked(client: str) -> bool:
+    now = time.monotonic()
+    with _AUTH_LOCK:
+        recent = [stamp for stamp in _AUTH_FAILS.get(client, []) if now - stamp < AUTH_FAIL_WINDOW]
+        if recent:
+            _AUTH_FAILS[client] = recent
+        else:
+            _AUTH_FAILS.pop(client, None)
+        return len(recent) >= AUTH_FAIL_LIMIT
+
+
+def _record_auth_failure(client: str) -> None:
+    now = time.monotonic()
+    with _AUTH_LOCK:
+        recent = [stamp for stamp in _AUTH_FAILS.get(client, []) if now - stamp < AUTH_FAIL_WINDOW]
+        recent.append(now)
+        _AUTH_FAILS[client] = recent
+        if len(_AUTH_FAILS) > 1024:
+            for key, stamps in list(_AUTH_FAILS.items()):
+                if not stamps or now - stamps[-1] >= AUTH_FAIL_WINDOW:
+                    _AUTH_FAILS.pop(key, None)
+
+
+def _clear_auth_failures(client: str) -> None:
+    with _AUTH_LOCK:
+        _AUTH_FAILS.pop(client, None)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "AstrLinkGuard/1.0"
@@ -277,7 +319,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _authorized(self) -> bool:
         if not TOKEN:
-            return True
+            return _is_loopback(HOST)
         header = self.headers.get("Authorization", "")
         return header.startswith("Bearer ") and hmac.compare_digest(header[7:], TOKEN)
 
@@ -331,9 +373,15 @@ class Handler(BaseHTTPRequestHandler):
         if path not in ("/v1/detect", "/v1/redact", "/v1/restore"):
             self._reply(404, {"error": "not_found"})
             return
+        client = str(self.client_address[0])
+        if _auth_blocked(client):
+            self._reply(429, {"error": "too_many_auth_failures"})
+            return
         if not self._authorized():
+            _record_auth_failure(client)
             self._reply(401, {"error": "unauthorized"})
             return
+        _clear_auth_failures(client)
         data = self._body()
         if data is None:
             return
@@ -392,6 +440,10 @@ def main() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    if not TOKEN:
+        if not _is_loopback(HOST):
+            raise SystemExit("GUARD_ACCESS_TOKEN is required when GUARD_HOST is not loopback")
+        LOG.warning("GUARD_ACCESS_TOKEN is not set; serving unauthenticated API on loopback only")
     ENGINE = Engine()
     ENGINE.warmup()
     server = ThreadingHTTPServer((HOST, PORT), Handler)

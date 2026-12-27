@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import sqlite3
+import ssl
 import tarfile
 import tempfile
 import urllib.error
@@ -82,6 +83,7 @@ class BackupSettings:
     tls: bool
     chunk_bytes: int
     key: str
+    tls_ca_file: str = ""
 
 
 def normalize_target(value: str) -> str:
@@ -145,6 +147,7 @@ def load_settings(env: Mapping[str, str], *, directory: str) -> BackupSettings:
         tls=_bool(env, "AI_MEMORY_BACKUP_TLS", True),
         chunk_bytes=max(1, _int(env, "AI_MEMORY_BACKUP_CHUNK_BYTES", 8 * 1024 * 1024)),
         key=_text(env, "AI_MEMORY_BACKUP_KEY"),
+        tls_ca_file=_text(env, "AI_MEMORY_BACKUP_CA_FILE"),
     )
 
 
@@ -418,14 +421,29 @@ def _uri_encode(value: str) -> str:
     return urllib.parse.quote(value, safe="-_.~")
 
 
+def _host_netloc(parts: urllib.parse.SplitResult) -> str:
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return f"{host}:{port}" if port is not None else host
+
+
 def apply_scheme(url: str, tls: bool) -> str:
-    """Force http or https. A missing scheme follows the switch."""
+    """Force http or https. A missing scheme follows the switch.
+
+    Userinfo is dropped so credentials never end up in request URLs, logs, or
+    backup state; configure the dedicated user/password settings instead.
+    """
     raw = (url or "").strip()
     if "://" not in raw:
         raw = "https://" + raw
     parts = urllib.parse.urlsplit(raw)
     scheme = "https" if tls else "http"
-    return urllib.parse.urlunsplit((scheme, parts.netloc, parts.path, parts.query, ""))
+    return urllib.parse.urlunsplit((scheme, _host_netloc(parts), parts.path, parts.query, ""))
 
 
 def chunk_spans(size: int, chunk: int) -> list[tuple[int, int]]:
@@ -589,12 +607,25 @@ def _b64(payload: bytes) -> str:
     return base64.b64encode(payload).decode()
 
 
-def ftp_client(tls: bool) -> ftplib.FTP:
-    """Plain FTP when the switch is off, explicit TLS when it is on."""
+def ftp_client(tls: bool, *, ca_file: str = "") -> ftplib.FTP:
+    """Plain FTP when the switch is off, explicit TLS when it is on.
+
+    FTPS always verifies the server certificate and hostname. A private CA can
+    be supplied with AI_MEMORY_BACKUP_CA_FILE instead of disabling checks.
+    """
     if tls:
-        return ftplib.FTP_TLS()
+        context = ssl.create_default_context()
+        if ca_file:
+            context.load_verify_locations(cafile=ca_file)
+        return ftplib.FTP_TLS(context=context)
     # nosemgrep
     return ftplib.FTP()
+
+
+def public_url(url: str) -> str:
+    """URL safe for logs and state files: no userinfo, query, or fragment."""
+    parts = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit((parts.scheme, _host_netloc(parts), parts.path, "", ""))
 
 
 def _enter_ftp_dir(ftp: Any, directory: str) -> str:
@@ -675,7 +706,7 @@ def upload(
             abandon_upload_state(settings, name, state_path, opener=sender, now=moment)
         request = s3_object_request(settings, name, body, now=moment)
         _send(sender, request, "s3")
-        return request.full_url
+        return public_url(request.full_url)
     if settings.target == "webdav":
         _send(sender, webdav_mkcol(settings), "webdav", ignore={301, 405})
         if len(body) > settings.chunk_bytes:
@@ -684,7 +715,7 @@ def upload(
             abandon_upload_state(settings, name, state_path, opener=sender, now=moment)
         request = webdav_request(settings, name, body)
         _send(sender, request, "webdav")
-        return request.full_url
+        return public_url(request.full_url)
     if settings.target == "ftp":
         factory = ftp_factory or (lambda: _connect_ftp(settings))
         ftp = factory()
@@ -729,7 +760,7 @@ def upload(
 
 
 def _connect_ftp(settings: BackupSettings) -> ftplib.FTP:
-    ftp = ftp_client(settings.tls)
+    ftp = ftp_client(settings.tls, ca_file=settings.tls_ca_file)
     try:
         ftp.connect(settings.ftp_host, settings.ftp_port, timeout=60)
         ftp.login(settings.ftp_user, settings.ftp_password)
@@ -998,7 +1029,7 @@ def _upload_s3_multipart(
     _exchange(opener, complete, "s3")
     _clear_state(state_path)
     stored = s3_object_request(settings, name, b"", now=now)
-    return stored.full_url
+    return public_url(stored.full_url)
 
 
 def _upload_webdav_chunks(
@@ -1028,7 +1059,7 @@ def _upload_webdav_chunks(
         offset = end
         _save_json(state_path, {"offset": offset, "sha256": digest})
     _clear_state(state_path)
-    return url
+    return public_url(url)
 
 
 def _content_length(headers: Any) -> int:

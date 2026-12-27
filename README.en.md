@@ -94,7 +94,7 @@ lives in `ai_memory_gm`. The container image builds all three. On bare metal, in
 toolchain and build them into the virtual environment; otherwise importing `app.retrieval`,
 `app.document_parser`, or `app.gm_cipher` fails.
 
-**Containers** (ships with a local Qdrant; start with zero secrets and fill in config in the UI —
+**Containers** (ships with a local Qdrant; set `AI_MEMORY_ACCESS_TOKEN` and `QDRANT_API_KEY` in `.env`, then fill in the rest of config in the UI —
 see [docs/guides/docker.md](docs/guides/docker.md)):
 
 ```bash

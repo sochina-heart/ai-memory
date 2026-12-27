@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
-import { errorText, isAbort, loadSummary, readToken, writeToken } from './api.ts'
+import { ApiError, errorText, isAbort, loadSummary, readToken, writeToken } from './api.ts'
 import type { HealthView, Summary } from './types.ts'
 
 type SessionValue = {
@@ -44,6 +44,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (isAbort(error) || controller.signal.aborted) return
         setHealth(null)
         setActivity(null)
+        if (error instanceof ApiError && error.status === 401 && token) {
+          writeToken('')
+          setTokenState('')
+        }
         setHealthError(errorText(error))
         setLoading(false)
       })

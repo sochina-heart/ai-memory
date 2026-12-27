@@ -55,12 +55,10 @@ export default defineConfig(({ mode }) => {
         '/activity': {
           target,
           changeOrigin: true,
-          secure: false,
         },
         '/dashboard': {
           target,
           changeOrigin: true,
-          secure: false,
         },
       },
     },

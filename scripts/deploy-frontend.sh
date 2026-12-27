@@ -8,6 +8,7 @@
 # 环境变量（均有默认值，可覆盖）：
 #   DEPLOY_HOST DEPLOY_PORT DEPLOY_USER SSH_KEY
 #   WEB_ROOT WEB_URL    8443 的目录与访问地址
+#   WEB_CA_FILE         本机校验 8443 证书的 CA；默认 ~/.ai-memory-hook/ai-memory-ca.crt
 #   SSH_CONFIG          可选，传给 ssh/scp 的 -F（如 /dev/null 绕过异常的系统 ssh_config）
 # ---------------------------------------------------------------------------
 set -euo pipefail
@@ -23,13 +24,22 @@ DEPLOY_USER="${DEPLOY_USER:-18574262289}"
 WEB_ROOT="${WEB_ROOT:-/tmp/zfsv3/sata11/18574262289/data/document/ai-memory-web}"
 WEB_URL="${WEB_URL:-https://10.147.17.23:8443}"
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
+WEB_CA_FILE="${WEB_CA_FILE-$HOME/.ai-memory-hook/ai-memory-ca.crt}"
+
+shquote() {
+    local escaped="${1//\'/\'\\\'\'}"
+    printf "'%s'" "$escaped"
+}
 
 [ -n "$DEPLOY_HOST" ] || { echo "错误：请设置 DEPLOY_HOST（部署目标主机）"; exit 1; }
 [ -n "$DEPLOY_USER" ] || { echo "错误：请设置 DEPLOY_USER（部署目标用户）"; exit 1; }
 [ -n "$WEB_URL" ] || { echo "错误：请设置 WEB_URL（页面访问地址）"; exit 1; }
+case "$WEB_ROOT" in
+    *[!A-Za-z0-9._/@:+-]*) echo "错误：WEB_ROOT 含不安全字符"; exit 1 ;;
+esac
 
-SSH_OPTS=(-p "$DEPLOY_PORT" -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new)
-SCP_OPTS=(-P "$DEPLOY_PORT" -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new)
+SSH_OPTS=(-p "$DEPLOY_PORT" -i "$SSH_KEY" -o StrictHostKeyChecking=yes)
+SCP_OPTS=(-P "$DEPLOY_PORT" -i "$SSH_KEY" -o StrictHostKeyChecking=yes)
 if [ -n "${SSH_CONFIG:-}" ]; then
     SSH_OPTS+=(-F "$SSH_CONFIG")
     SCP_OPTS+=(-F "$SSH_CONFIG")
@@ -56,7 +66,7 @@ echo "=========================================="
 echo
 echo "[0/5] 检查 SSH 连通性与页面目录..."
 ssh "${SSH_OPTS[@]}" -o ConnectTimeout=10 "$TARGET" \
-    "test -d '$WEB_ROOT'" \
+    "test -d $(shquote "$WEB_ROOT")" \
     || { echo "  错误：无法访问远端目录（$WEB_ROOT），检查 SSH_KEY 或路径"; exit 1; }
 echo "  SSH OK"
 
@@ -90,12 +100,12 @@ fi
 # 8443 的父目录属主是 root，整目录备份会失败，退回只备份入口文件
 backup_root() {
     local whole="${WEB_ROOT}.bak-${TIMESTAMP}"
-    if ssh "${SSH_OPTS[@]}" "$TARGET" "cp -a '$WEB_ROOT' '$whole' 2>/dev/null"; then
+    if ssh "${SSH_OPTS[@]}" "$TARGET" "cp -a $(shquote "$WEB_ROOT") $(shquote "$whole") 2>/dev/null"; then
         echo "    备份: $whole"
     else
         local only_index="$WEB_ROOT/index.html.bak-${TIMESTAMP}"
         local themes_bak="$WEB_ROOT/themes.bak-${TIMESTAMP}"
-        ssh "${SSH_OPTS[@]}" "$TARGET" "cp '$WEB_ROOT/index.html' '$only_index'; if [ -d '$WEB_ROOT/themes' ]; then cp -a '$WEB_ROOT/themes' '$themes_bak'; fi"
+        ssh "${SSH_OPTS[@]}" "$TARGET" "cp $(shquote "$WEB_ROOT/index.html") $(shquote "$only_index"); if [ -d $(shquote "$WEB_ROOT/themes") ]; then cp -a $(shquote "$WEB_ROOT/themes") $(shquote "$themes_bak"); fi"
         echo "    备份: $only_index"
         echo "    主题备份: $themes_bak"
     fi
@@ -103,7 +113,7 @@ backup_root() {
 
 # 先 assets，再入口，避免旧页面引用新资源 404
 upload_root() {
-    ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p '$WEB_ROOT/assets' '$WEB_ROOT/themes'"
+    ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p $(shquote "$WEB_ROOT/assets") $(shquote "$WEB_ROOT/themes")"
     if [ -d "$DIST/assets" ]; then
         scp "${SCP_OPTS[@]}" "$DIST/assets/"* "$TARGET:$WEB_ROOT/assets/"
     fi
@@ -133,9 +143,16 @@ echo "  上传完成"
 # --- 4. 正式环境验证 ---
 echo
 echo "[4/5] 正式环境验证..."
-INDEX_CODE=$(curl -sk -o /dev/null -w '%{http_code}' "${WEB_URL}/" 2>/dev/null || echo "000")
-API_CODE=$(curl -sk -o /dev/null -w '%{http_code}' "${WEB_URL}/dashboard/summary" 2>/dev/null || echo "000")
-THEMES_CODE=$(curl -sk -o /dev/null -w '%{http_code}' "${WEB_URL}/themes/index.json" 2>/dev/null || echo "000")
+CURL_TLS=()
+if [ -n "$WEB_CA_FILE" ] && [ -f "$WEB_CA_FILE" ]; then
+    CURL_TLS=(--cacert "$WEB_CA_FILE")
+fi
+curl_code() {
+    curl -sS "${CURL_TLS[@]}" -o /dev/null -w '%{http_code}' --max-time 5 "$1" 2>/dev/null || echo "000"
+}
+INDEX_CODE=$(curl_code "${WEB_URL}/")
+API_CODE=$(curl_code "${WEB_URL}/dashboard/summary")
+THEMES_CODE=$(curl_code "${WEB_URL}/themes/index.json")
 echo "  $WEB_URL"
 echo "    index.html : HTTP $INDEX_CODE"
 echo "    /themes/index.json : HTTP $THEMES_CODE"

@@ -65,6 +65,34 @@ _CODEX_SPEECH = {
     "agent_message": "assistant",
     "assistant_message": "assistant",
 }
+ALLOWED_ROOTS_ENV = "AI_MEMORY_TRANSCRIPT_ROOTS"
+
+
+def _within(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def allowed_roots() -> list[Path]:
+    """Directories memory_import_transcripts may read from.
+
+    AI_MEMORY_TRANSCRIPT_ROOTS is a platform-path-separated list; unset means
+    the current user's home directory.
+    """
+    raw = os.environ.get(ALLOWED_ROOTS_ENV, "").strip()
+    parts = [part.strip() for part in raw.split(os.pathsep) if part.strip()]
+    if not parts:
+        parts = [str(Path.home())]
+    roots: list[Path] = []
+    for part in parts:
+        try:
+            roots.append(Path(part).expanduser().resolve(strict=False))
+        except (OSError, RuntimeError):
+            continue
+    return roots
 
 
 def render_record(record: dict[str, Any]) -> str | None:
@@ -150,6 +178,7 @@ def list_transcript_files(
     root: Path, *, max_files: int = IMPORT_MAX_FILES
 ) -> tuple[list[Path], bool]:
     """Files with a transcript suffix, in walk order. The bool is the cap."""
+    base = root.resolve()
     if root.is_file():
         if root.suffix.lower() in _SUFFIXES:
             return [root], False
@@ -160,6 +189,12 @@ def list_transcript_files(
         for name in sorted(filenames):
             path = Path(dirpath) / name
             if not path.is_file() or path.suffix.lower() not in _SUFFIXES:
+                continue
+            try:
+                resolved = path.resolve(strict=True)
+            except (OSError, RuntimeError):
+                continue
+            if not _within(resolved, base):
                 continue
             if len(found) >= max_files:
                 return found, True
@@ -175,7 +210,9 @@ def memory_import_transcripts(
     """Import a transcript file or a directory of them.
 
     path: a Claude Code or Codex `.jsonl` (also `.json` / `.txt`) on this
-    machine, or a directory of those files. The raw dialogue is not stored.
+    machine, or a directory of those files. It must stay inside
+    AI_MEMORY_TRANSCRIPT_ROOTS (defaults to the user's home directory).
+    The raw dialogue is not stored.
     project: same syntax as memory_add. Omit it for the global scope.
     dry_run: ask memory_absorb for the facts it would write and return that
     count. memory_add is not called.
@@ -208,6 +245,9 @@ def memory_import_transcripts(
         root = Path(raw).expanduser().resolve(strict=False)
     except OSError:
         result.update(ok=False, error="transcript path could not be read")
+        return rt._finish(result, started, "memory_import_transcripts")
+    if not any(_within(root, allowed) for allowed in allowed_roots()):
+        result.update(ok=False, error="transcript path is outside allowed roots")
         return rt._finish(result, started, "memory_import_transcripts")
     if not root.exists():
         result.update(ok=False, error="transcript path was not found")

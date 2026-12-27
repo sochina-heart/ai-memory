@@ -49,7 +49,7 @@ Codex / Claude Code / 其他 MCP 客户端
 
 需要 Python 3.14、`uv`、一个 Qdrant 实例、OpenAI 兼容 LLM 与 embedding 端点；用默认脱敏档 `both` / `model` / `reject` 时还要本地 AstrLink Guard int8 模型目录（`model_int8.onnx`、`tokenizer.json`、`labels.json`）。工具链版本固定在 `.mise.toml`（Python 3.14.10 / uv 0.10.6 / Node 26.15.0 / npm 11.21.3 / Rust 1.100.1），可用 `mise install` 对齐；可选本地 ONNX 重排和注入检测模型说明见 [docs/operations/operations.md](docs/operations/operations.md)。分词和 BM25 在扩展 `ai_memory_retrieval` 里，文档切块在 `ai_memory_document` 里，旧密钥库的 SM3 / SM4 在 `ai_memory_gm` 里。容器镜像构建时会编进这三个扩展。裸机要自备 Rust 工具链并编进虚拟环境，否则导入 `app.retrieval`、`app.document_parser` 或 `app.gm_cipher` 会失败。
 
-**容器**（带本地 Qdrant，零密钥起服务，配置在页面填；见 [docs/guides/docker.md](docs/guides/docker.md)）：
+**容器**（带本地 Qdrant，在 `.env` 填好 `AI_MEMORY_ACCESS_TOKEN` 和 `QDRANT_API_KEY` 后起服务，其余配置在页面填；见 [docs/guides/docker.md](docs/guides/docker.md)）：
 
 ```bash
 docker compose up -d --build

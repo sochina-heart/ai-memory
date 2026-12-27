@@ -122,6 +122,17 @@ def test_open_webhook_validates_url_and_disables_when_empty() -> None:
         open_webhook("ftp://hooks.example.test/audit")
 
 
+def test_webhook_display_url_drops_userinfo_path_and_query() -> None:
+    hook = AuditWebhook(
+        "https://user:secret@hooks.example.test:8443/audit?token=hidden",
+        sender=Recorder(),
+    )
+    try:
+        assert hook.display_url == "https://hooks.example.test:8443"
+    finally:
+        hook.close()
+
+
 def test_previous_token_deadline_default_iso_and_invalid() -> None:
     now = 1000.0
     assert ai_memory_runtime._previous_token_deadline("", now=now) == now + 24 * 3600

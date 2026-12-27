@@ -18,6 +18,11 @@ from tests.fakes import World
 FACT_LINE = "FACT fact 队列统一用 Redis 做缓冲"
 
 
+@pytest.fixture(autouse=True)
+def _allowed_transcript_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ti.ALLOWED_ROOTS_ENV, str(tmp_path))
+
+
 def _write(root: Path, name: str, blob: str) -> Path:
     path = root / name
     path.write_text(blob, encoding="utf-8")
@@ -430,6 +435,32 @@ def test_import_batch_rejects_bad_paths_and_allows_an_empty_directory(
     empty.mkdir()
     result = ti.memory_import_transcripts(str(empty))
     assert (result["ok"], result["files"]) == (True, 0)
+
+
+def test_import_batch_rejects_paths_outside_allowed_roots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path.parent / f"{tmp_path.name}-outside.jsonl"
+    outside.write_text(_long_text(), encoding="utf-8")
+    try:
+        result = ti.memory_import_transcripts(str(outside))
+        assert result["ok"] is False
+        assert result["error"] == "transcript path is outside allowed roots"
+
+        link = tmp_path / "link.jsonl"
+        link.symlink_to(outside)
+        result = ti.memory_import_transcripts(str(link))
+        assert result["ok"] is False
+        assert result["error"] == "transcript path is outside allowed roots"
+
+        root = tmp_path / "dir"
+        root.mkdir()
+        (root / "ok.jsonl").write_text(_long_text(), encoding="utf-8")
+        (root / "escape.jsonl").symlink_to(outside)
+        files, _ = ti.list_transcript_files(root)
+        assert [path.name for path in files] == ["ok.jsonl"]
+    finally:
+        outside.unlink(missing_ok=True)
 
 
 def test_import_batch_caps_file_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

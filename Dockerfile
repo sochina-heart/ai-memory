@@ -10,15 +10,12 @@ RUN npm run build
 
 FROM python:3.14-slim AS native-builder
 
-ENV RUSTUP_DIST_SERVER=https://mirrors.aliyun.com/rustup \
-    RUSTUP_UPDATE_ROOT=https://mirrors.aliyun.com/rustup/rustup
-
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential ca-certificates curl pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.9@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4 /uv /usr/local/bin/uv
 
 WORKDIR /src
 COPY native ./native
@@ -32,8 +29,10 @@ RUN uv venv /opt/maturin \
         '[source.aliyun]' \
         'registry = "sparse+https://mirrors.aliyun.com/crates.io-index/"' \
         > /root/.cargo/config.toml \
-    && curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
-        | sh -s -- -y --profile minimal --default-toolchain stable \
+    && curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh \
+    && echo "ebecdaf415e016c8f33721c5f8fddcd6bfb50e35a571113ff581baa9de4283a1  /tmp/rustup-init.sh" | sha256sum -c - \
+    && RUSTUP_VERSION=1.29.4 sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain 1.101.0 \
+    && rm -f /tmp/rustup-init.sh \
     && . /root/.cargo/env \
     && export PATH="/opt/maturin/bin:${PATH}" \
     && maturin build --release -o /out --interpreter python3 --manifest-path native/ai_memory_retrieval/Cargo.toml \
@@ -54,7 +53,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libstdc++6 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.9@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4 /uv /usr/local/bin/uv
 
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --no-install-project

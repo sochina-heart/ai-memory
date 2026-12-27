@@ -27,6 +27,9 @@ print(f\"  Garnet URL:        {env.get('AI_MEMORY_GARNET_URL','(none)')[:40]}...
 echo
 echo "==> Qdrant: scroll + delete all points in dev collection"
 .venv/bin/python <<'PY'
+import os
+import ssl
+
 from app.secret_store import SecretStore, secrets_path, resolve_key
 from qdrant_client import QdrantClient, models
 
@@ -37,12 +40,23 @@ finally:
     store.close()
 
 coll = env["AI_MEMORY_COLLECTION"]
+https = env.get("AI_MEMORY_QDRANT_HTTPS", "true").strip().lower() in {
+    "1", "true", "yes", "on"
+}
+verify = True
+if https:
+    verify = ssl.create_default_context()
+    ca = env.get("AI_MEMORY_QDRANT_CA", "").strip()
+    if ca and os.path.isfile(ca):
+        verify.load_verify_locations(cafile=ca)
 client = QdrantClient(
     host=env["AI_MEMORY_QDRANT_HOST"],
     port=int(env["AI_MEMORY_QDRANT_PORT"]),
     prefer_grpc=False,
     api_key=env["AI_MEMORY_QDRANT_API_KEY"],
-    https=True, verify=False, check_compatibility=False,
+    https=https,
+    verify=verify,
+    check_compatibility=False,
 )
 
 info = client.get_collection(coll)
@@ -88,7 +102,7 @@ try:
 finally:
     store.close()
 
-uri = env.get("AI_MEMORY_NEO4J_URI", "bolt+ssc://127.0.0.1:7687")
+uri = env.get("AI_MEMORY_NEO4J_URI", "bolt+s://127.0.0.1:7687")
 user = env.get("AI_MEMORY_NEO4J_USER", "neo4j")
 pw   = env.get("AI_MEMORY_NEO4J_PASSWORD", "")
 
@@ -121,17 +135,21 @@ s.close()")
     if [ -z "$AI_MEMORY_GARNET_URL" ]; then
         echo "  无 Garnet URL，跳过"
     else
+        export AI_MEMORY_GARNET_URL
         read -rp "  确认执行 FLUSHALL？(yes/no): " confirm
         if [ "$confirm" = "yes" ]; then
-            .venv/bin/python -c "
+            .venv/bin/python <<'PY'
+import os
+
 import redis
-r = redis.Redis.from_url('$AI_MEMORY_GARNET_URL')
-info = r.info('keyspace')
-print('  清前 keys=' + str(info.get('db0','?')))
+
+r = redis.Redis.from_url(os.environ["AI_MEMORY_GARNET_URL"])
+info = r.info("keyspace")
+print("  清前 keys=" + str(info.get("db0", "?")))
 r.flushall()
-info2 = r.info('keyspace')
-print('  清后 keys=' + str(info2.get('db0','?')))
-"
+info2 = r.info("keyspace")
+print("  清后 keys=" + str(info2.get("db0", "?")))
+PY
         else
             echo "  取消"
         fi

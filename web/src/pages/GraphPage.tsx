@@ -29,6 +29,7 @@ type VisNamespace = {
 }
 
 const VIS_URL = 'https://unpkg.com/vis-network@9.1.9/standalone/umd/vis-network.min.js'
+const VIS_INTEGRITY = 'sha384-yxKDWWf0wwdUj/gPeuL11czrnKFQROnLgY8ll7En9NYoXibgg3C6NK/UDHNtUgWJ'
 
 function shortName(name: string): string {
   return name.length > 18 ? `${name.slice(0, 18)}…` : name
@@ -46,6 +47,8 @@ function loadVis(): Promise<VisNamespace> {
     }
     const script = document.createElement('script')
     script.src = VIS_URL
+    script.integrity = VIS_INTEGRITY
+    script.crossOrigin = 'anonymous'
     script.async = true
     script.onload = () => {
       const namespace = (window as unknown as { vis?: VisNamespace }).vis

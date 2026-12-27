@@ -2,6 +2,7 @@ import ftplib
 import json
 import os
 import sqlite3
+import ssl
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -34,6 +35,7 @@ from app.backup import (
     pending_upload_name,
     prune_local,
     prune_remote,
+    public_url,
     read_archive,
     read_sqlite_snapshot,
     record_success,
@@ -307,8 +309,16 @@ def test_store_ftp_uses_the_current_directory_when_dir_is_root() -> None:
 def test_tls_switch_rewrites_http_and_https() -> None:
     assert apply_scheme("https://s3.example/mem", False) == "http://s3.example/mem"
     assert apply_scheme("s3.example", True) == "https://s3.example"
-    assert isinstance(ftp_client(True), ftplib.FTP_TLS)
+    assert apply_scheme("https://user:pass@s3.example/mem", True) == "https://s3.example/mem"
+    secure = ftp_client(True)
+    assert isinstance(secure, ftplib.FTP_TLS)
+    assert secure.context.verify_mode == ssl.CERT_REQUIRED
+    assert secure.context.check_hostname is True
     assert type(ftp_client(False)) is ftplib.FTP
+    assert (
+        public_url("https://user:pass@dav.example:8443/a/b?token=x#frag")
+        == "https://dav.example:8443/a/b"
+    )
     request = s3_object_request(
         _settings(
             target="s3",
