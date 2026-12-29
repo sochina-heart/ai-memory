@@ -39,7 +39,7 @@ memory_brief（开场）
 | `memory_delete` | 删一条记忆 |
 | `memory_delete_scope` | 删除一个项目下的全部记忆，包括核心槽。空项目会解析成 global，这个工具拒绝删除 global。不清理嵌入缓存和备份归档 |
 | `memory_migrate_project` | 一次性把旧的路径 scope 迁到 git remote、SVN 地址或稳定名字上 |
-| `memory_skill_drafts` | 把失败次数为 0、成功次数达到 `AI_MEMORY_SKILL_DRAFT_MIN`（默认 3，可在「运行时开关 → 技能草稿」改）的 workflow 写成 `data/skill-drafts/` 下的 Markdown。文件带 `confirmed: false` 和来源记忆 id。已有 `confirmed: true` 的文件不覆盖。不写回记忆库，也不发布成技能。打开 `AI_MEMORY_SKILL_DRAFT_LLM`（默认关）后由对话模型补充目标、前置条件、步骤、验证和常见坑，失败或超时回退原文草稿，模型输出中的 `confirmed` / `source_id` 头部会被剔除。定时任务「技能草稿」默认关（`AI_MEMORY_SKILL_DRAFT`），间隔 `AI_MEMORY_SKILL_DRAFT_INTERVAL`（默认 86400 秒）；打开后维护 tick 调用同一条生成路径，审核页「生成草稿」和 MCP 仍可立即运行 |
+| `memory_skill_drafts` | 把失败次数为 0、成功次数或检索次数达到 `AI_MEMORY_SKILL_DRAFT_MIN`（默认 3，可在「运行时开关 → 技能草稿」改）的 workflow 写成 `data/skill-drafts/` 下的 Markdown。文件带 `confirmed: false` 和来源记忆 id。已有 `confirmed: true` 的文件不覆盖。不写回记忆库，也不发布成技能。打开 `AI_MEMORY_SKILL_DRAFT_LLM`（默认关）后由对话模型补充目标、前置条件、步骤、验证和常见坑，失败或超时回退原文草稿，模型输出中的 `confirmed` / `source_id` 头部会被剔除。定时任务「技能草稿」默认关（`AI_MEMORY_SKILL_DRAFT`），间隔 `AI_MEMORY_SKILL_DRAFT_INTERVAL`（默认 86400 秒）；打开后维护 tick 调用同一条生成路径，审核页「生成草稿」和 MCP 仍可立即运行 |
 | `memory_summarize` | 总结某一天新增或更新的记忆，并写成 `category=summary`。默认昨天 |
 | `memory_core_get` | 读当前 scope 的核心记忆。不传 `project` 读全局那一块 |
 | `memory_core_set` | 写入或清空一块核心记忆。`slot` 为 `who`（默认）、`where` 或 `task`。空字符串只清空这一块。旧正文留下，可回退。默认类别 `preference` |

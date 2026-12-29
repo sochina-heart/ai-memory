@@ -2,8 +2,10 @@
 
 ## 未发布 — 2026-12-29
 
+- 技能草稿候选改为：失败次数为 0，且成功次数或检索次数达到 `AI_MEMORY_SKILL_DRAFT_MIN`（默认 3）。原先只看成功次数，而成功次数几乎只在 `memory_feedback(useful)` 时加 1，现网 workflow 最高只到 1，生成结果一直是 0。检索命中会累加 `access_count`，用它识别反复被搜到的流程。待生成用例见 [docs/testing/2026-12-29-pending-skill-draft-access.md](docs/testing/2026-12-29-pending-skill-draft-access.md)。
+- 18:46 后端部署到 NAS 正式环境（技能草稿按成功次数或检索次数入选）：备份 `app.bak-20261229-184632` / `data.bak-20261229-184632`，本地与远端 `app/policy.py`、`app/secret_store.py` 哈希一致，`ai-memory-mcp.service` active（NRestarts 0），重启后日志无 ERROR / Traceback，未带令牌的 `/dashboard/summary|dicts|backups` 为 401。现网集合 `ai-memory-v5` 4257 点。
 - 查询向量缓存在 Redis / Garnet / SQLite 前加本机 LRU：命中留在进程内，未命中才向持久层回填；Redis / Garnet 写入先落本机再异步写穿。`memory_health.embed_cache` 仍报所选后端名。缓存套接字超时从 30 秒收到 1 秒，整理队列的 Redis 超时仍是 30 秒。2026-12-29 14:10 已部署到 NAS 正式环境：后端备份 `app.bak-20261229-141019` / `data.bak-20261229-141019`，本地与远端 `app/embed_cache.py`、`app/ai_memory_background.py` 哈希一致，`ai-memory-mcp.service` active（NRestarts 0），启动日志无 ERROR / Traceback，`memory_health.embed_cache=garnet`。待生成用例见 [docs/testing/2026-12-29-pending-embed-cache-l1.md](docs/testing/2026-12-29-pending-embed-cache-l1.md)。
-- 文档去掉过时口径：[performance.md](docs/design/performance.md) 与 [remaining.md](docs/plans/remaining.md) 改用 2026-12-29 窗口的现网数字；检索 `timing` 行补上 `rerank_ms` / `inject_ms` / `rewrite_ms`；`.env.example` 的正式集合名改为 `ai-memory-v5`。
+- 文档去掉过时口径：[performance.md](docs/design/performance.md) 与 [remaining.md](docs/plans/remaining.md) 的现网点数据改为 2026-12-29 18:48 health 的 4257；延迟数字仍用 12-27 19:40 到 12-29 12:21 窗口；检索 `timing` 行补上 `rerank_ms` / `inject_ms` / `rewrite_ms`；`.env.example` 的正式集合名改为 `ai-memory-v5`。
 
 ## 未发布 — 2026-12-26
 

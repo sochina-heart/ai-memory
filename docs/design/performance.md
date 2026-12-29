@@ -2,7 +2,7 @@
 
 以下数字来自 NAS 正式环境实测与日志采样，只用于判断瓶颈和容量，不是基准承诺。工具语义见 [usage.md](../guides/usage.md)，部署方式见 [operations.md](../operations/operations.md)。
 
-当前口径（2026-12-29）：集合 `ai-memory-v5`，4166 个点，`indexed_vectors_count=0`；本机嵌入 `qwen3-embedding-0.6b` 1024 维，对话模型 `deepseek-v4.1-flash-1214`。DashScope 重排已开。采样窗口是 2026-12-27 19:40 到 12-29 12:21 的 `logs/service.out.log`。这一窗的 NAS 进程仍直连 Garnet 取查询向量。2026-12-29 14:10 已把本机 LRU 和 1 秒缓存超时部署到 NAS；上表数字仍是部署前窗口。
+当前口径（2026-12-29 18:48）：集合 `ai-memory-v5`，4257 个点，`indexed_vectors_count=0`；本机嵌入 `qwen3-embedding-0.6b` 1024 维，对话模型 `deepseek-v4.1-flash-1214`。DashScope 重排已开。采样窗口是 2026-12-27 19:40 到 12-29 12:21 的 `logs/service.out.log`，当时集合 4166 点。这一窗的 NAS 进程仍直连 Garnet 取查询向量。2026-12-29 14:10 已把本机 LRU 和 1 秒缓存超时部署到 NAS；上表数字仍是部署前窗口。
 
 ## 延迟概览
 
@@ -22,7 +22,7 @@
 ## 并发与上限
 
 - 单进程（Granian 单 worker）不要随意放大 `workers`：BM25 索引、嵌入缓存和写锁各存一份。
-- 现网集合 4166 点，`indexed_vectors_count=0`，Qdrant 走全量扫描是正常现象，不要为「提前建 HNSW」调低 `full_scan_threshold`。
+- 现网集合 4257 点，`indexed_vectors_count=0`，Qdrant 走全量扫描是正常现象，不要为「提前建 HNSW」调低 `full_scan_threshold`。
 - 混合索引 TTL 过期后的首次查询会重建 BM25 索引，不是主要大头。
 - 复测仍看同一条搜索后面的 `timing` 行：`embed_ms`、`query_ms`、`payload_ms`、`stamp_ms`、`rerank_ms`、`inject_ms`、`rewrite_ms`。`memory_add` 看 `exact_ms`、`embed_ms`、`lock_ms`、`near_ms`、`upsert_ms`。
 
