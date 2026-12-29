@@ -1,5 +1,10 @@
 # 变更
 
+## 未发布 — 2026-12-29
+
+- 查询向量缓存在 Redis / Garnet / SQLite 前加本机 LRU：命中留在进程内，未命中才向持久层回填；Redis / Garnet 写入先落本机再异步写穿。`memory_health.embed_cache` 仍报所选后端名。缓存套接字超时从 30 秒收到 1 秒，整理队列的 Redis 超时仍是 30 秒。2026-12-29 14:10 已部署到 NAS 正式环境：后端备份 `app.bak-20261229-141019` / `data.bak-20261229-141019`，本地与远端 `app/embed_cache.py`、`app/ai_memory_background.py` 哈希一致，`ai-memory-mcp.service` active（NRestarts 0），启动日志无 ERROR / Traceback，`memory_health.embed_cache=garnet`。待生成用例见 [docs/testing/2026-12-29-pending-embed-cache-l1.md](docs/testing/2026-12-29-pending-embed-cache-l1.md)。
+- 文档去掉过时口径：[performance.md](docs/design/performance.md) 与 [remaining.md](docs/plans/remaining.md) 改用 2026-12-29 窗口的现网数字；检索 `timing` 行补上 `rerank_ms` / `inject_ms` / `rewrite_ms`；`.env.example` 的正式集合名改为 `ai-memory-v5`。
+
 ## 未发布 — 2026-12-26
 
 - `memory_get` 支持 UUID 短前缀解析：正文交叉引用常写 8 位短 id（如 `06a18bae`），此前直接发给 Qdrant 触发 400 堆栈并返回 not found。现在完整 UUID / 整数 id 走原路径；十六进制短前缀经 `app/ai_memory_runtime.py` 的 `resolve_id_prefix` 扫集合做唯一性解析，唯一命中返回完整 id，命中多条报 `ambiguous` 并附 `candidates`，无命中报 `memory not found`，非法 id 不再发给 Qdrant。无新增开关，默认生效。用例见 `tests/test_memory_get_prefix.py`。2026-12-26 12:17 已部署到 NAS 正式环境：后端备份 `app.bak-20261226-121641` / `data.bak-20261226-121641`，本地与远端 `app/` 逐文件哈希一致，`ai-memory-mcp.service` active（NRestarts 0），启动日志无 Traceback，Qdrant `ai-memory-v5` green；经 CLI 实测短前缀 `06a18bae` 解析为完整 id 返回，未知前缀干净返回 not found、不再打堆栈。

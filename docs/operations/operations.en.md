@@ -81,14 +81,14 @@ Offline query rewrite evaluation and ablation (off by default) use `scripts/eval
 
 ## Cache, queues and graph
 
-New environments default to in-process `memory`; production currently uses Garnet for cache (prefix `ai-memory:embed` / `ai-memory:doc-embed`) and NATS for consolidation and graph queues, also switchable on the config page. `memory` for both cache and queue is fastest: 256-entry cap, no network or disk on hit.
+New environments default to in-process `memory`; production currently uses Garnet for cache (prefix `ai-memory:embed` / `ai-memory:doc-embed`) and NATS for consolidation and graph queues, also switchable on the config page. The cache cap is 256 entries. Redis, Garnet, and SQLite keep a process-local LRU in front: a hit stays in this process, and a miss refills from the persistent store. Redis and Garnet write-through is asynchronous. The cache socket timeout is 1 s; the consolidation-queue Redis timeout stays 30 s because BLPOP can wait up to 20 s.
 
 | Purpose | Options | Notes |
 |---|---|---|
-| Query vector cache | `memory` (default), `redis`, `garnet`, `sqlite` | Change when vectors must survive restarts. Garnet requires a password, see [Garnet install](garnet-install.md). SQLite uses `AI_MEMORY_SQLITE_PATH`, default `data/ai-memory.sqlite`, mode `600` |
+| Query vector cache | `memory` (default), `redis`, `garnet`, `sqlite` | Change when vectors must survive restarts. A process-local LRU sits in front of the persistent store. Garnet requires a password, see [Garnet install](garnet-install.md). SQLite uses `AI_MEMORY_SQLITE_PATH`, default `data/ai-memory.sqlite`, mode `600` |
 | Consolidation queue | `memory` (default), `redis`, `nats`, `sqlite` | `nats` is a JetStream durable work queue, ack on take, preserving queued ids across restarts, see [NATS install](nats-install.md). Redis also works but is slower per id. SQLite shares the same file as the cache |
 
-Garnet and Redis use the same command set. Do not put the cache in NATS. If the selected service is unreachable, it falls back to memory and already-stored `memory_add` calls do not fail. Graph uses Graphiti; Qdrant remains the source of bodies and vectors.
+Garnet and Redis use the same command set. Do not put the cache in NATS. If the selected service is unreachable, it falls back to memory and already-stored `memory_add` calls do not fail. A cache timeout or failure falls through to the local embedder for that search instead of blocking on the remote socket. Graph uses Graphiti; Qdrant remains the source of bodies and vectors.
 
 ## Configuration
 
@@ -151,7 +151,7 @@ Existing near-duplicates do not enter `review_item`. On the review page's "Merge
 
 ## What is in the service logs
 
-One info line per tool call: `<tool> ok=True count=N elapsed_ms=X`; failures append `error=<short code>` at the end, e.g. `memory store is busy, retry shortly`. Error strings are server-generated, contain no bodies, and are truncated to 200 characters. Successful `memory_search` adds `memory_search <mode> timing embed_ms=… query_ms=… payload_ms=… stamp_ms=…`, where `query_ms` is vector `points/query` (already including payload in this response), `payload_ms` counts only a second retrieve for BM25 or entity hits, and `stamp_ms` is the post-hit access write-back. Successful `memory_add` adds `memory_add timing exact_ms=… embed_ms=… lock_ms=… near_ms=… upsert_ms=…`, where `exact_ms` is the exact-dedupe scroll (both outside and inside the lock), `near_ms` is the near-duplicate query, and `upsert_ms` is the `wait=true` write. These numbers are not returned to tool callers.
+One info line per tool call: `<tool> ok=True count=N elapsed_ms=X`; failures append `error=<short code>` at the end, e.g. `memory store is busy, retry shortly`. Error strings are server-generated, contain no bodies, and are truncated to 200 characters. Successful `memory_search` adds `memory_search <mode> timing embed_ms=… query_ms=… payload_ms=… stamp_ms=… rerank_ms=… inject_ms=… rewrite_ms=…`, where `query_ms` is vector `points/query` (already including payload in this response), `payload_ms` counts only a second retrieve for BM25 or entity hits, and `stamp_ms` is the post-hit access write-back. `rerank_ms`, `inject_ms`, and `rewrite_ms` are 0.0 when that capability is off. Successful `memory_add` adds `memory_add timing exact_ms=… embed_ms=… lock_ms=… near_ms=… upsert_ms=…`, where `exact_ms` is the exact-dedupe scroll (both outside and inside the lock), `near_ms` is the near-duplicate query, and `upsert_ms` is the `wait=true` write. These numbers are not returned to tool callers.
 
 - `write lock slow scope=<function> waited=<seconds>`: someone queued for the write lock beyond `AI_MEMORY_WRITE_LOCK_WARN_S`; `write lock timeout` when it cannot be acquired.
 - `auth rejected code=401|403|429 ip=<ip> path=<path> reason=missing_bearer|bad_token|previous_token_expired|rate_limited|ip_denied|ip_not_allowed suppressed=<n>`: one line per second, with `suppressed` counting folded entries.

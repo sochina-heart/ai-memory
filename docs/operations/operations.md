@@ -81,14 +81,14 @@ sha256sum -c MANIFEST.sha256
 
 ## 缓存、队列和图
 
-新环境默认用进程内 `memory`；正式环境当前缓存用 Garnet（prefix `ai-memory:embed` / `ai-memory:doc-embed`），整理与图队列用 NATS，也可在配置页切换。缓存和队列都是 `memory` 时最快：上限 256 条，命中不走网络和磁盘。
+新环境默认用进程内 `memory`；正式环境当前缓存用 Garnet（prefix `ai-memory:embed` / `ai-memory:doc-embed`），整理与图队列用 NATS，也可在配置页切换。缓存上限 256 条。选了 Redis、Garnet 或 SQLite 时，命中先走本机 LRU；未命中才回填持久层。Redis / Garnet 写穿是异步的。缓存套接字超时 1 秒；整理队列的 Redis 超时仍是 30 秒，因为 BLPOP 最长等 20 秒。
 
 | 用途 | 可选值 | 说明 |
 |---|---|---|
-| 查询向量缓存 | `memory`（默认）、`redis`、`garnet`、`sqlite` | 需要跨重启保留向量时改。Garnet 必须带密码，安装见 [garnet 安装](garnet-install.md)。SQLite 用 `AI_MEMORY_SQLITE_PATH`，默认 `data/ai-memory.sqlite`，权限 `600` |
+| 查询向量缓存 | `memory`（默认）、`redis`、`garnet`、`sqlite` | 需要跨重启保留向量时改。持久层前面有本机 LRU。Garnet 必须带密码，安装见 [garnet 安装](garnet-install.md)。SQLite 用 `AI_MEMORY_SQLITE_PATH`，默认 `data/ai-memory.sqlite`，权限 `600` |
 | 整理队列 | `memory`（默认）、`redis`、`nats`、`sqlite` | `nats` 是 JetStream 持久工作队列，取走即确认，重启不丢已入队 id，安装见 [NATS 安装](nats-install.md)。Redis 也可选，但单条 id 比 NATS 慢。SQLite 与缓存共用同一个文件 |
 
-Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选服务时退回内存，已落库的 `memory_add` 不会失败。图使用 Graphiti；Qdrant 始终是正文和向量的来源。
+Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选服务时退回内存，已落库的 `memory_add` 不会失败。缓存读写超时或失败时，这次检索改走本机嵌入，不把搜索卡在远端套接字上。图使用 Graphiti；Qdrant 始终是正文和向量的来源。
 
 ## 配置
 
@@ -151,7 +151,7 @@ Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选�
 
 ## 服务日志里有什么
 
-每次工具调用一行 info：`<tool> ok=True count=N elapsed_ms=X`；失败时行尾多 `error=<短码>`，例如 `memory store is busy, retry shortly`。错误串由服务端生成，不含正文，超长截到 200 字。成功的 `memory_search` 再写一行 `memory_search <mode> timing embed_ms=… query_ms=… payload_ms=… stamp_ms=…`。`query_ms` 是向量 `points/query`，这次响应里已经带 payload。`payload_ms` 只计 BM25 或实体命中另一次 retrieve。`stamp_ms` 是命中后的访问回写。成功的 `memory_add` 再写一行 `memory_add timing exact_ms=… embed_ms=… lock_ms=… near_ms=… upsert_ms=…`。`exact_ms` 是精确查重 scroll，锁外和锁内都算进去。`near_ms` 是近重 query。`upsert_ms` 是 `wait=true` 的写入。这些数不进工具返回值。
+每次工具调用一行 info：`<tool> ok=True count=N elapsed_ms=X`；失败时行尾多 `error=<短码>`，例如 `memory store is busy, retry shortly`。错误串由服务端生成，不含正文，超长截到 200 字。成功的 `memory_search` 再写一行 `memory_search <mode> timing embed_ms=… query_ms=… payload_ms=… stamp_ms=… rerank_ms=… inject_ms=… rewrite_ms=…`。`query_ms` 是向量 `points/query`，这次响应里已经带 payload。`payload_ms` 只计 BM25 或实体命中另一次 retrieve。`stamp_ms` 是命中后的访问回写。`rerank_ms`、`inject_ms`、`rewrite_ms` 在对应能力关闭时是 0.0。成功的 `memory_add` 再写一行 `memory_add timing exact_ms=… embed_ms=… lock_ms=… near_ms=… upsert_ms=…`。`exact_ms` 是精确查重 scroll，锁外和锁内都算进去。`near_ms` 是近重 query。`upsert_ms` 是 `wait=true` 的写入。这些数不进工具返回值。
 
 - `write lock slow scope=<函数名> waited=<秒>`：有人排队等待写锁，阈值 `AI_MEMORY_WRITE_LOCK_WARN_S`；拿不到锁输出 `write lock timeout`。
 - `auth rejected code=401|403|429 ip=<ip> path=<path> reason=missing_bearer|bad_token|previous_token_expired|rate_limited|ip_denied|ip_not_allowed suppressed=<n>`：同一秒内只写一行，`suppressed` 是被折叠的条数。

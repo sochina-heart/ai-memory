@@ -31,6 +31,7 @@
 - `memory_get` 短 ID 前缀解析：`tests/test_memory_get_prefix.py`（UUID 短前缀唯一命中解析、歧义附 `candidates`、无命中 not found、完整 UUID / 整数 / 旧式假 id 不受影响，非法 id 不发给 Qdrant）。
 - 应用配置页的分权限令牌：`tests/test_scoped_token_page.py`（窗口/表单/明文/操作按钮契约与管理接口权限）。已有后端覆盖在 `tests/test_scoped_tokens.py`。
 - 配置前缀页的四项筛选：`tests/test_env_map_filters.py`（页面契约与本地筛选）。已有后端覆盖在 `tests/test_env_map.py`。
+- 查询向量缓存本机 LRU 与 1 秒超时：待生成，见 [2026-12-29-pending-embed-cache-l1.md](2026-12-29-pending-embed-cache-l1.md)。已有后端覆盖在 `tests/test_embed_cache.py`。
 
 ## 测试数据的标记
 
