@@ -259,6 +259,27 @@ export type MemoryDetail = {
   version_next?: string
 }
 
+export type SkillDraftRecord = {
+  id: string
+  source_id: string
+  source_ids?: string[]
+  source_count?: number
+  confirmed: boolean
+  excerpt: string
+  updated_at: string
+}
+
+export type SkillDraftList = {
+  ok?: boolean
+  count: number
+  records: SkillDraftRecord[]
+}
+
+export type SkillDraftDetail = SkillDraftRecord & {
+  ok?: boolean
+  text: string
+}
+
 export type EntityAlias = { alias: string; canonical: string; updated_at: string }
 export type EntityMerge = {
   id: number

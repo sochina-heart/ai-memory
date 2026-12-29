@@ -20,6 +20,8 @@ import type {
   DictionaryView,
   MemoryDetail,
   MemoryList,
+  SkillDraftDetail,
+  SkillDraftList,
   ProjectsView,
   SearchResponse,
   EntityAdmin,
@@ -1892,6 +1894,20 @@ export function loadCore(project: string, token: string, signal: AbortSignal): P
   params.set('limit', '50')
   if (project) params.set('project', project)
   return expectOk(send(`/dashboard/core?${params}`, { token, signal, timeoutMs: 20_000 }))
+}
+
+export function loadSkillDrafts(token: string, signal: AbortSignal): Promise<SkillDraftList> {
+  return expectOk(send('/dashboard/skill-drafts', { token, signal, timeoutMs: 20_000 }))
+}
+
+export function loadSkillDraft(
+  id: string,
+  token: string,
+  signal: AbortSignal,
+): Promise<SkillDraftDetail> {
+  return expectOk(
+    send(`/dashboard/skill-drafts/${encodeURIComponent(id)}`, { token, signal, timeoutMs: 20_000 }),
+  )
 }
 
 export function postTool(

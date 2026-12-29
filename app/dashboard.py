@@ -364,6 +364,13 @@ def methods_for(path: str) -> str | None:
         if memory_id and "/" not in memory_id:
             return _GET
         return None
+    if path == "/dashboard/skill-drafts":
+        return _GET
+    if path.startswith("/dashboard/skill-drafts/"):
+        draft_id = path.removeprefix("/dashboard/skill-drafts/")
+        if draft_id and "/" not in draft_id:
+            return _GET
+        return None
     if path == "/dashboard/search":
         return _POST
     if path in {
@@ -479,6 +486,14 @@ def handle(
         return _entity_orphan(body or {})
     if path.startswith("/dashboard/memories/"):
         return _memory(path.removeprefix("/dashboard/memories/"))
+    if path == "/dashboard/skill-drafts":
+        from app.skill_drafts import list_drafts
+
+        return 200, list_drafts()
+    if path.startswith("/dashboard/skill-drafts/"):
+        from app.skill_drafts import read_draft
+
+        return read_draft(path.removeprefix("/dashboard/skill-drafts/"))
     if path == "/dashboard/search":
         return _search(body or {})
     if path == "/dashboard/dicts":
