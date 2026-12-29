@@ -33,6 +33,8 @@
 - 配置前缀页的四项筛选：`tests/test_env_map_filters.py`（页面契约与本地筛选）。已有后端覆盖在 `tests/test_env_map.py`。
 - 查询向量缓存本机 LRU 与 1 秒超时：待生成，见 [2026-12-29-pending-embed-cache-l1.md](2026-12-29-pending-embed-cache-l1.md)。已有后端覆盖在 `tests/test_embed_cache.py`。
 - 技能草稿按成功次数或检索次数入选：待生成，见 [2026-12-29-pending-skill-draft-access.md](2026-12-29-pending-skill-draft-access.md)。已有后端覆盖在 `tests/test_skill_drafts.py`。
+- 技能草稿列表与详情：待生成，见 [2026-12-29-pending-skill-draft-list.md](2026-12-29-pending-skill-draft-list.md)。
+- 技能草稿按项目汇总相近 workflow：待生成，见 [2026-12-29-pending-skill-draft-merge.md](2026-12-29-pending-skill-draft-merge.md)。
 
 ## 测试数据的标记
 
