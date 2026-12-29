@@ -148,6 +148,9 @@ _PAYLOAD_INDEX_FIELDS = (
 )
 # Distill BLPOP waits at most 20s. The Redis socket must give up after that.
 _REDIS_SOCKET_TIMEOUT = 30.0
+# Query-vector cache talks to Garnet/Redis on the search path. A stalled hop
+# must fail fast so search can fall through to the local embedder.
+_EMBED_CACHE_SOCKET_TIMEOUT = 1.0
 # One maintenance pass reads at most this many filtered pages, then resumes later.
 _MAINTENANCE_PAGE = 256
 _BACKFILL_SCROLL_PAGES = 4
@@ -4682,7 +4685,7 @@ def _open_embed_cache(prefix: str) -> Any:
         garnet_url=os.getenv("AI_MEMORY_GARNET_URL", ""),
         sqlite_path=_env("AI_MEMORY_SQLITE_PATH", str(rt.ROOT / "data" / "ai-memory.sqlite")),
         prefix=prefix,
-        socket_timeout=_REDIS_SOCKET_TIMEOUT,
+        socket_timeout=_EMBED_CACHE_SOCKET_TIMEOUT,
     )
 
 

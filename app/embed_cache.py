@@ -5,8 +5,10 @@ process: it disappears when the process stops. `RedisEmbedCache` and
 `GarnetEmbedCache` keep the same bound and the same get/put contract in a RESP
 server. `SqliteEmbedCache` keeps it in a local SQLite file. A restart can reuse
 vectors from Redis, Garnet, or SQLite. Garnet refuses to start without a
-password. `open_embed_cache` selects one at startup. If the chosen store is
-down or unconfigured, the memory store is used.
+password. `open_embed_cache` selects one at startup. Redis, Garnet, and SQLite
+sit behind a process-local LRU: a hit stays in this process, a miss refills
+from the persistent store, and Redis/Garnet writes go out asynchronously. If
+the chosen store is down or unconfigured, the memory store is used.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import time
 from abc import ABC, abstractmethod
 from collections import OrderedDict
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -92,6 +95,94 @@ class MemoryEmbedCache(EmbedCache):
     def clear(self) -> None:
         with self._lock:
             self._items.clear()
+
+
+class TieredEmbedCache(EmbedCache):
+    """Process-local LRU in front of a persistent store.
+
+    `name` stays the persistent store's name so health checks still report
+    redis, garnet, or sqlite. A local hit does not touch the remote store.
+    Redis and Garnet puts return after the local write; the remote write runs
+    on one background thread. SQLite puts stay synchronous.
+    """
+
+    def __init__(
+        self,
+        local: MemoryEmbedCache,
+        remote: EmbedCache,
+        *,
+        async_put: bool,
+    ) -> None:
+        self.name = remote.name
+        self._local = local
+        self._remote = remote
+        self._async_put = async_put
+        self._io_lock = threading.Lock()
+        self._gen = 0
+        self._executor: ThreadPoolExecutor | None = (
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="embed-cache")
+            if async_put
+            else None
+        )
+
+    def get(self, key: str) -> list[float] | None:
+        cached = self._local.get(key)
+        if cached is not None:
+            return cached
+        with self._io_lock:
+            cached = self._local.get(key)
+            if cached is not None:
+                return cached
+            remote = self._remote.get(key)
+            if remote is None:
+                return None
+            self._local.put(key, remote)
+            return list(remote)
+
+    def put(self, key: str, vector: list[float]) -> None:
+        if not vector:
+            return
+        stored = [float(value) for value in vector]
+        with self._io_lock:
+            generation = self._gen
+            self._local.put(key, stored)
+            if not self._async_put:
+                self._remote.put(key, stored)
+                return
+            executor = self._executor
+        if executor is None:
+            return
+        try:
+            executor.submit(self._remote_put, key, stored, generation)
+        except RuntimeError:
+            return
+
+    def _remote_put(self, key: str, vector: list[float], generation: int) -> None:
+        with self._io_lock:
+            if generation != self._gen:
+                return
+            self._remote.put(key, vector)
+
+    def clear(self) -> None:
+        with self._io_lock:
+            self._gen += 1
+            self._local.clear()
+            self._remote.clear()
+
+    def close(self) -> None:
+        with self._io_lock:
+            executor = self._executor
+            self._executor = None
+        if executor is not None:
+            executor.shutdown(wait=True)
+        self._remote.close()
+
+
+def _tiered(local: MemoryEmbedCache, remote: EmbedCache, *, async_put: bool) -> EmbedCache:
+    """Keep the memory fallback unwrapped. A live persistent store gets a local LRU."""
+    if remote is local:
+        return local
+    return TieredEmbedCache(local, remote, async_put=async_put)
 
 
 class RedisEmbedCache(EmbedCache):
@@ -252,7 +343,7 @@ def open_embed_cache(
     sqlite_path: str = "",
     prefix: str = "ai-memory:embed",
     socket_connect_timeout: float = 2,
-    socket_timeout: float = 30,
+    socket_timeout: float = 1.0,
 ) -> EmbedCache:
     """Pick memory, Redis, Garnet, or SQLite. A failure returns the memory store."""
     chosen = (backend or "memory").strip().lower()
@@ -267,48 +358,60 @@ def open_embed_cache(
                 "using memory cache"
             )
             return memory
-        return _open_resp_cache(
+        return _tiered(
             memory,
-            url=url,
-            cache_cls=GarnetEmbedCache,
+            _open_resp_cache(
+                memory,
+                url=url,
+                cache_cls=GarnetEmbedCache,
+                prefix=prefix,
+                maxsize=maxsize,
+                ttl=ttl,
+                socket_connect_timeout=socket_connect_timeout,
+                socket_timeout=socket_timeout,
+                empty_message=(
+                    "AI_MEMORY_EMBED_CACHE_BACKEND=garnet but AI_MEMORY_GARNET_URL is empty; "
+                    "using memory cache"
+                ),
+                down_message="garnet embed cache unavailable; using memory cache",
+                ready_message="embed cache uses garnet prefix %s",
+            ),
+            async_put=True,
+        )
+    if chosen == "sqlite":
+        return _tiered(
+            memory,
+            _open_sqlite_cache(
+                memory,
+                path=sqlite_path,
+                prefix=prefix,
+                maxsize=maxsize,
+                ttl=ttl,
+            ),
+            async_put=False,
+        )
+    if chosen != "redis":
+        logger.warning("unknown AI_MEMORY_EMBED_CACHE_BACKEND=%s; using memory cache", backend)
+        return memory
+    return _tiered(
+        memory,
+        _open_resp_cache(
+            memory,
+            url=redis_url.strip(),
+            cache_cls=RedisEmbedCache,
             prefix=prefix,
             maxsize=maxsize,
             ttl=ttl,
             socket_connect_timeout=socket_connect_timeout,
             socket_timeout=socket_timeout,
             empty_message=(
-                "AI_MEMORY_EMBED_CACHE_BACKEND=garnet but AI_MEMORY_GARNET_URL is empty; "
+                "AI_MEMORY_EMBED_CACHE_BACKEND=redis but AI_MEMORY_REDIS_URL is empty; "
                 "using memory cache"
             ),
-            down_message="garnet embed cache unavailable; using memory cache",
-            ready_message="embed cache uses garnet prefix %s",
-        )
-    if chosen == "sqlite":
-        return _open_sqlite_cache(
-            memory,
-            path=sqlite_path,
-            prefix=prefix,
-            maxsize=maxsize,
-            ttl=ttl,
-        )
-    if chosen != "redis":
-        logger.warning("unknown AI_MEMORY_EMBED_CACHE_BACKEND=%s; using memory cache", backend)
-        return memory
-    return _open_resp_cache(
-        memory,
-        url=redis_url.strip(),
-        cache_cls=RedisEmbedCache,
-        prefix=prefix,
-        maxsize=maxsize,
-        ttl=ttl,
-        socket_connect_timeout=socket_connect_timeout,
-        socket_timeout=socket_timeout,
-        empty_message=(
-            "AI_MEMORY_EMBED_CACHE_BACKEND=redis but AI_MEMORY_REDIS_URL is empty; "
-            "using memory cache"
+            down_message="redis embed cache unavailable; using memory cache",
+            ready_message="embed cache uses redis prefix %s",
         ),
-        down_message="redis embed cache unavailable; using memory cache",
-        ready_message="embed cache uses redis prefix %s",
+        async_put=True,
     )
 
 
