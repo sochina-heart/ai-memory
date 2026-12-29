@@ -851,7 +851,7 @@ def is_workflow(payload: Mapping[str, Any]) -> bool:
 
 
 def skill_draft_minimum(raw: str | None) -> int:
-    """Successes required before a workflow becomes a draft. Blank means 3."""
+    """Successes or retrievals required before a workflow becomes a draft. Blank means 3."""
     text = (raw or "").strip()
     if text.isdigit() and int(text) >= 1:
         return int(text)
@@ -859,12 +859,20 @@ def skill_draft_minimum(raw: str | None) -> int:
 
 
 def is_skill_draft_candidate(payload: Mapping[str, Any], minimum: int) -> bool:
-    """A workflow with no failures and enough successes. Hidden points stay out."""
+    """A workflow with no failures and enough successes or retrievals.
+
+    `success_count` only rises on useful feedback, which production rarely
+    repeats, so `access_count` from search hits also qualifies. Hidden points
+    stay out.
+    """
     if minimum < 1 or not is_workflow(payload) or is_hidden(payload):
         return False
-    success = _payload_count(payload, "success_count")
     fail = _payload_count(payload, "fail_count")
-    return fail == 0 and success > fail and success >= minimum
+    if fail != 0:
+        return False
+    success = _payload_count(payload, "success_count")
+    access = _payload_count(payload, "access_count")
+    return success >= minimum or access >= minimum
 
 
 def workflow_recheck(payload: Mapping[str, Any]) -> bool:

@@ -1585,7 +1585,7 @@ KINDS: dict[str, KindSpec] = {
             ),
             FieldSpec(
                 "skill_draft_min",
-                "技能草稿最少成功次数（默认 3）",
+                "技能草稿最少成功或检索次数（默认 3）",
                 "AI_MEMORY_SKILL_DRAFT_MIN",
                 input="int",
                 low=1,
