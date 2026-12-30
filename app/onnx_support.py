@@ -1,6 +1,6 @@
 """Shared ONNX Runtime loading, bounded inference, and window helpers.
 
-AstrLink Guard, local rerank, and prompt-injection marking all load local ONNX
+AstrLink Guard, local rerank, prompt-injection marking, and fact-audit NLI all load local ONNX
 weights with the same layout (one `.onnx` file plus `tokenizer.json`) and must
 never fail the caller when the model is missing, busy, slow, or broken. Model
 construction stays a small factory here; each feature keeps its own scoring
@@ -65,11 +65,15 @@ class OnnxSession:
     output_names: tuple[str, ...]
     model_path: Path
 
-    def run_logits(self, input_ids: Any, attention_mask: Any) -> Any:
+    def run_logits(
+        self, input_ids: Any, attention_mask: Any, token_type_ids: Any | None = None
+    ) -> Any:
         """Run one batch, adding token_type_ids only when the graph asks for it."""
         feed: dict[str, Any] = {"input_ids": input_ids, "attention_mask": attention_mask}
         if "token_type_ids" in self.input_names:
-            feed["token_type_ids"] = self.np.zeros_like(input_ids)
+            feed["token_type_ids"] = (
+                token_type_ids if token_type_ids is not None else self.np.zeros_like(input_ids)
+            )
         names = ["logits"] if "logits" in self.output_names else None
         return self.session.run(names, feed)[0]
 

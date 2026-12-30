@@ -244,6 +244,7 @@ AI_DECISION_CONFIDENCE = 0.8
 # unconfirmed Markdown and never publishes a skill or writes back to memory.
 SKILL_DRAFT = _env_bool("AI_MEMORY_SKILL_DRAFT", False)
 SKILL_DRAFT_INTERVAL = 86400
+SKILL_PUBLISH_DIR = ""
 # Scheduled entity alias suggestions. Off by default; it only writes advisory
 # suggestions and never edits or merges a graph entity on its own.
 ENTITY_ALIGN = _env_bool("AI_MEMORY_ENTITY_ALIGN", False)
@@ -259,6 +260,12 @@ PII_SUGGEST_LIMIT = 30
 FACT_AUDIT = _env_bool("AI_MEMORY_FACT_AUDIT", False)
 FACT_AUDIT_INTERVAL = 86400
 FACT_AUDIT_LIMIT = 30
+# Local NLI for fact audit. Off by default; missing weights fall back to chat.
+FACT_AUDIT_NLI = _env_bool("AI_MEMORY_FACT_AUDIT_NLI", False)
+NLI_DIR = ""
+NLI_THREADS = 4
+NLI_MAX_LENGTH = 256
+NLI_TIMEOUT_MS = 1500
 # Scheduled retrieval-parameter sweep. Off by default; it only writes an
 # advisory report and never changes runtime values by itself.
 TUNING_SUGGEST = _env_bool("AI_MEMORY_TUNING_SUGGEST", False)
@@ -268,6 +275,13 @@ TUNING_SUGGEST_LIMIT = 8
 GAP_QUESTIONS = _env_bool("AI_MEMORY_GAP_QUESTIONS", False)
 GAP_QUESTIONS_INTERVAL = 86400
 GAP_QUESTIONS_LIMIT = 10
+# Client-facing gap questions. Off by default; SessionStart stays core-only.
+GAP_QUESTIONS_CLIENT = _env_bool("AI_MEMORY_GAP_QUESTIONS_CLIENT", False)
+# Read-only graph Q&A. Off by default; never writes a memory.
+GRAPH_ASK = _env_bool("AI_MEMORY_GRAPH_ASK", False)
+GRAPH_ASK_TIMEOUT_MS = 8000
+# Extract a workflow from a successful absorb transcript. Off by default.
+ABSORB_WORKFLOW = _env_bool("AI_MEMORY_ABSORB_WORKFLOW", False)
 # Git commit/diff import tool. Off by default; only exposes the read-only
 # staging import path when explicitly enabled.
 GIT_IMPORT = _env_bool("AI_MEMORY_GIT_IMPORT", False)
@@ -367,6 +381,8 @@ SMALL_LLM_TASK_NAMES = (
     "cross_scope",
     "triage",
     "ai_decision",
+    "graph_ask",
+    "absorb_workflow",
 )
 _SMALL_LLM_DEFAULT_TASKS = (
     "summary",
@@ -436,6 +452,7 @@ def reload_operator_switches() -> None:
     global BRIEF_COMPRESS_MAX_TOKENS
     global SKILL_DRAFT, SKILL_DRAFT_INTERVAL
     global SKILL_DRAFT_LLM, SKILL_DRAFT_TIMEOUT_MS, SKILL_DRAFT_MIN, SKILL_DRAFT_DIR
+    global SKILL_PUBLISH_DIR
     global REWRITE_EVAL, REWRITE_EVAL_INTERVAL, REWRITE_EVAL_LIMIT, REWRITE_EVAL_MODES
     global INJECTION_EVAL, INJECTION_EVAL_INTERVAL
     global SMALL_LLM, SMALL_LLM_RATIO, SMALL_LLM_TASKS, SMALL_LLM_TIMEOUT_MS
@@ -449,8 +466,10 @@ def reload_operator_switches() -> None:
     global ENTITY_ALIGN, ENTITY_ALIGN_INTERVAL, ENTITY_ALIGN_LIMIT
     global PII_REDACT, PII_SUGGEST, PII_SUGGEST_INTERVAL, PII_SUGGEST_LIMIT
     global FACT_AUDIT, FACT_AUDIT_INTERVAL, FACT_AUDIT_LIMIT
+    global FACT_AUDIT_NLI, NLI_DIR, NLI_THREADS, NLI_MAX_LENGTH, NLI_TIMEOUT_MS
     global TUNING_SUGGEST, TUNING_SUGGEST_INTERVAL, TUNING_SUGGEST_LIMIT
     global GAP_QUESTIONS, GAP_QUESTIONS_INTERVAL, GAP_QUESTIONS_LIMIT
+    global GAP_QUESTIONS_CLIENT, GRAPH_ASK, GRAPH_ASK_TIMEOUT_MS, ABSORB_WORKFLOW
     global GIT_IMPORT
     global DIGEST, DIGEST_TTL
     global CROSS_SCOPE, CROSS_SCOPE_INTERVAL, CROSS_SCOPE_LIMIT
@@ -595,6 +614,7 @@ def reload_operator_switches() -> None:
     SKILL_DRAFT_TIMEOUT_MS = _bounded_switch("AI_MEMORY_SKILL_DRAFT_TIMEOUT_MS", 5000, 100, 60000)
     SKILL_DRAFT_MIN = _bounded_switch("AI_MEMORY_SKILL_DRAFT_MIN", 3, 1, 100)
     SKILL_DRAFT_DIR = _env("AI_MEMORY_SKILL_DRAFT_DIR", "")
+    SKILL_PUBLISH_DIR = _env("AI_MEMORY_SKILL_PUBLISH_DIR", "")
     REWRITE_EVAL = _env_bool("AI_MEMORY_REWRITE_EVAL", False)
     REWRITE_EVAL_INTERVAL = _bounded_switch(
         "AI_MEMORY_REWRITE_EVAL_INTERVAL", 86400, 3600, 31622400
@@ -667,6 +687,11 @@ def reload_operator_switches() -> None:
     FACT_AUDIT = _env_bool("AI_MEMORY_FACT_AUDIT", False)
     FACT_AUDIT_INTERVAL = _bounded_switch("AI_MEMORY_FACT_AUDIT_INTERVAL", 86400, 3600, 31622400)
     FACT_AUDIT_LIMIT = _bounded_switch("AI_MEMORY_FACT_AUDIT_LIMIT", 30, 1, 200)
+    FACT_AUDIT_NLI = _env_bool("AI_MEMORY_FACT_AUDIT_NLI", False)
+    NLI_DIR = _env("AI_MEMORY_NLI_DIR", "")
+    NLI_THREADS = _bounded_switch("AI_MEMORY_NLI_THREADS", 4, 1, 64)
+    NLI_MAX_LENGTH = _bounded_switch("AI_MEMORY_NLI_MAX_LENGTH", 256, 32, 2048)
+    NLI_TIMEOUT_MS = _bounded_switch("AI_MEMORY_NLI_TIMEOUT_MS", 1500, 50, 60000)
     TUNING_SUGGEST = _env_bool("AI_MEMORY_TUNING_SUGGEST", False)
     TUNING_SUGGEST_INTERVAL = _bounded_switch(
         "AI_MEMORY_TUNING_SUGGEST_INTERVAL", 86400, 3600, 31622400
@@ -677,6 +702,10 @@ def reload_operator_switches() -> None:
         "AI_MEMORY_GAP_QUESTIONS_INTERVAL", 86400, 3600, 31622400
     )
     GAP_QUESTIONS_LIMIT = _bounded_switch("AI_MEMORY_GAP_QUESTIONS_LIMIT", 10, 1, 50)
+    GAP_QUESTIONS_CLIENT = _env_bool("AI_MEMORY_GAP_QUESTIONS_CLIENT", False)
+    GRAPH_ASK = _env_bool("AI_MEMORY_GRAPH_ASK", False)
+    GRAPH_ASK_TIMEOUT_MS = _bounded_switch("AI_MEMORY_GRAPH_ASK_TIMEOUT_MS", 8000, 100, 60000)
+    ABSORB_WORKFLOW = _env_bool("AI_MEMORY_ABSORB_WORKFLOW", False)
     GIT_IMPORT = _env_bool("AI_MEMORY_GIT_IMPORT", False)
     DIGEST = _env_bool("AI_MEMORY_DIGEST", False)
     DIGEST_TTL = max(0.0, _env_float("AI_MEMORY_DIGEST_TTL", 300.0))
@@ -1149,6 +1178,7 @@ SKILL_DRAFT_LLM = _env_bool("AI_MEMORY_SKILL_DRAFT_LLM", False)
 SKILL_DRAFT_TIMEOUT_MS = _bounded_switch("AI_MEMORY_SKILL_DRAFT_TIMEOUT_MS", 5000, 100, 60000)
 SKILL_DRAFT_MIN = _bounded_switch("AI_MEMORY_SKILL_DRAFT_MIN", 3, 1, 100)
 SKILL_DRAFT_DIR = _env("AI_MEMORY_SKILL_DRAFT_DIR", "")
+SKILL_PUBLISH_DIR = _env("AI_MEMORY_SKILL_PUBLISH_DIR", "")
 REWRITE_EVAL = _env_bool("AI_MEMORY_REWRITE_EVAL", False)
 REWRITE_EVAL_INTERVAL = _bounded_switch("AI_MEMORY_REWRITE_EVAL_INTERVAL", 86400, 3600, 31622400)
 REWRITE_EVAL_LIMIT = _bounded_switch("AI_MEMORY_REWRITE_EVAL_LIMIT", 200, 1, 200)
@@ -1213,6 +1243,11 @@ PII_SUGGEST_LIMIT = _bounded_switch("AI_MEMORY_PII_SUGGEST_LIMIT", 30, 1, 200)
 FACT_AUDIT = _env_bool("AI_MEMORY_FACT_AUDIT", False)
 FACT_AUDIT_INTERVAL = _bounded_switch("AI_MEMORY_FACT_AUDIT_INTERVAL", 86400, 3600, 31622400)
 FACT_AUDIT_LIMIT = _bounded_switch("AI_MEMORY_FACT_AUDIT_LIMIT", 30, 1, 200)
+FACT_AUDIT_NLI = _env_bool("AI_MEMORY_FACT_AUDIT_NLI", False)
+NLI_DIR = _env("AI_MEMORY_NLI_DIR", "")
+NLI_THREADS = _bounded_switch("AI_MEMORY_NLI_THREADS", 4, 1, 64)
+NLI_MAX_LENGTH = _bounded_switch("AI_MEMORY_NLI_MAX_LENGTH", 256, 32, 2048)
+NLI_TIMEOUT_MS = _bounded_switch("AI_MEMORY_NLI_TIMEOUT_MS", 1500, 50, 60000)
 TUNING_SUGGEST = _env_bool("AI_MEMORY_TUNING_SUGGEST", False)
 TUNING_SUGGEST_INTERVAL = _bounded_switch(
     "AI_MEMORY_TUNING_SUGGEST_INTERVAL", 86400, 3600, 31622400
@@ -1221,6 +1256,10 @@ TUNING_SUGGEST_LIMIT = _bounded_switch("AI_MEMORY_TUNING_SUGGEST_LIMIT", 8, 1, 5
 GAP_QUESTIONS = _env_bool("AI_MEMORY_GAP_QUESTIONS", False)
 GAP_QUESTIONS_INTERVAL = _bounded_switch("AI_MEMORY_GAP_QUESTIONS_INTERVAL", 86400, 3600, 31622400)
 GAP_QUESTIONS_LIMIT = _bounded_switch("AI_MEMORY_GAP_QUESTIONS_LIMIT", 10, 1, 50)
+GAP_QUESTIONS_CLIENT = _env_bool("AI_MEMORY_GAP_QUESTIONS_CLIENT", False)
+GRAPH_ASK = _env_bool("AI_MEMORY_GRAPH_ASK", False)
+GRAPH_ASK_TIMEOUT_MS = _bounded_switch("AI_MEMORY_GRAPH_ASK_TIMEOUT_MS", 8000, 100, 60000)
+ABSORB_WORKFLOW = _env_bool("AI_MEMORY_ABSORB_WORKFLOW", False)
 GIT_IMPORT = _env_bool("AI_MEMORY_GIT_IMPORT", False)
 DIGEST = _env_bool("AI_MEMORY_DIGEST", False)
 DIGEST_TTL = max(0.0, _env_float("AI_MEMORY_DIGEST_TTL", 300.0))

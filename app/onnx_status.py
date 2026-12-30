@@ -12,10 +12,14 @@ logger = logging.getLogger("ai-memory-mcp")
 
 def warmup_all() -> dict[str, Any]:
     """Load and run each enabled local ONNX model once. Failures stay soft."""
-    from app import injection_guard, local_rerank
+    from app import injection_guard, local_rerank, nli_guard
 
     result: dict[str, Any] = {}
-    for name, module in (("rerank", local_rerank), ("injection", injection_guard)):
+    for name, module in (
+        ("rerank", local_rerank),
+        ("injection", injection_guard),
+        ("nli", nli_guard),
+    ):
         try:
             result[name] = module.warmup()
         except Exception:
@@ -29,14 +33,16 @@ def warmup_all() -> dict[str, Any]:
 
 def health_payload() -> dict[str, Any]:
     """Current config, readiness, warmup and runtime counters; no model text."""
-    from app import injection_guard, local_rerank
+    from app import injection_guard, local_rerank, nli_guard
 
     return {
         "rerank": local_rerank.status(),
         "injection": injection_guard.status(),
+        "nli": nli_guard.status(),
         "enabled": bool(
             getattr(rt, "ONNX_RERANK", False)
             or getattr(rt, "INJECTION_WRITE", False)
             or getattr(rt, "INJECTION_SEARCH", False)
+            or getattr(rt, "FACT_AUDIT_NLI", False)
         ),
     }

@@ -369,7 +369,7 @@ def methods_for(path: str) -> str | None:
     if path.startswith("/dashboard/skill-drafts/"):
         draft_id = path.removeprefix("/dashboard/skill-drafts/")
         if draft_id and "/" not in draft_id:
-            return _GET
+            return "GET, POST, OPTIONS"
         return None
     if path == "/dashboard/search":
         return _POST
@@ -491,9 +491,19 @@ def handle(
 
         return 200, list_drafts()
     if path.startswith("/dashboard/skill-drafts/"):
-        from app.skill_drafts import read_draft
+        from app.skill_drafts import publish_draft, read_draft, set_confirmed
 
-        return read_draft(path.removeprefix("/dashboard/skill-drafts/"))
+        draft_id = path.removeprefix("/dashboard/skill-drafts/")
+        if _method == "POST":
+            action = str((body or {}).get("action") or "").strip().lower()
+            if action == "confirm":
+                return set_confirmed(draft_id, True)
+            if action == "unconfirm":
+                return set_confirmed(draft_id, False)
+            if action == "publish":
+                return publish_draft(draft_id)
+            return 400, {"ok": False, "error": "action is invalid"}
+        return read_draft(draft_id)
     if path == "/dashboard/search":
         return _search(body or {})
     if path == "/dashboard/dicts":

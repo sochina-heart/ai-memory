@@ -357,6 +357,41 @@ def snapshot(report_name: str | None = None) -> dict[str, Any]:
     return view
 
 
+def memory_gap_questions(limit: int = 5) -> dict[str, Any]:
+    """Read-only latest questions for clients. Never writes a memory."""
+    started = time.perf_counter()
+    enabled = bool(getattr(rt, "GAP_QUESTIONS_CLIENT", False))
+    result: dict[str, Any] = {
+        "ok": True,
+        "enabled": enabled,
+        "questions": [],
+        "count": 0,
+    }
+    if not enabled:
+        result["note"] = "disabled"
+        return rt._finish(result, started, "memory_gap_questions")
+    cap = max(1, min(int(limit or 5), 8))
+    rows: list[dict[str, str]] = []
+    for item in snapshot().get("questions") or []:
+        if not isinstance(item, dict):
+            continue
+        question = _safe_text(item.get("question"), _QUESTION_CAP)
+        if not question:
+            continue
+        rows.append(
+            {
+                "question": question,
+                "label": _safe_text(item.get("label"), 80),
+                "reason": _safe_text(item.get("reason"), _REASON_CAP),
+            }
+        )
+        if len(rows) >= cap:
+            break
+    result["questions"] = rows
+    result["count"] = len(rows)
+    return rt._finish(result, started, "memory_gap_questions")
+
+
 def running() -> bool:
     return _TASK.running()
 

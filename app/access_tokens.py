@@ -42,6 +42,9 @@ _READ = frozenset(
         "memory_health",
         "memory_review_list",
         "memory_digest",
+        "memory_gap_questions",
+        "memory_graph_ask",
+        "memory_skill_published",
     }
 )
 _WRITE = _READ | frozenset(

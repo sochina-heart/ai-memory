@@ -12,8 +12,9 @@
         pin_sha256   叶证书 SHA-256（无冒号、大写），固定值，防止中间人
         timeout      秒，默认 8
         absorb_global  收尾抽取时是否再写一份到 global，默认 false
+        ask_gaps       SessionStart 是否附带缺口提问，默认 false
     环境变量：AI_MEMORY_MCP_URL / AI_MEMORY_TOKEN / AI_MEMORY_CA / AI_MEMORY_PIN /
-    AI_MEMORY_TIMEOUT / AI_MEMORY_ABSORB_GLOBAL
+    AI_MEMORY_TIMEOUT / AI_MEMORY_ABSORB_GLOBAL / AI_MEMORY_ASK_GAPS
     注意：配置文件只放 ~/.ai-memory-hook/config.json，不要复用旧客户端目录。
 
 退出码：0 成功；2 服务端拒绝或参数错误；3 连不上、TLS 失败或鉴权失败。
@@ -76,6 +77,7 @@ DEFAULTS = {
     "timeout": 8.0,
     "ca": _PLATFORM_CA,
     "absorb_global": False,
+    "ask_gaps": False,
 }
 
 EXIT_OK, EXIT_USAGE, EXIT_TRANSPORT = 0, 2, 3
@@ -144,12 +146,14 @@ def load_config() -> dict:
         ("pin_sha256", "AI_MEMORY_PIN"),
         ("timeout", "AI_MEMORY_TIMEOUT"),
         ("absorb_global", "AI_MEMORY_ABSORB_GLOBAL"),
+        ("ask_gaps", "AI_MEMORY_ASK_GAPS"),
     ):
         val = os.environ.get(env)
         if val:
             cfg[key] = val
     cfg["pin_sha256"] = str(cfg.get("pin_sha256") or "").replace(":", "").upper()
     cfg["absorb_global"] = _as_bool(cfg.get("absorb_global"))
+    cfg["ask_gaps"] = _as_bool(cfg.get("ask_gaps"))
     return cfg
 
 
@@ -1381,6 +1385,33 @@ def _collect_core(cli: Client, project: str | None) -> dict:
     return merged
 
 
+def _gap_context(cli: Client) -> str:
+    """SessionStart 附带的缺口问题。开关关闭、失败或空清单都返回空串。"""
+    try:
+        data, _ = cli.call("memory_gap_questions", {"limit": 3})
+    except Exception as exc:  # noqa: BLE001 —— 提问失败不能挡住 core 注入
+        _trace(f"gap_questions_error {type(exc).__name__}: {exc}")
+        return ""
+    if not isinstance(data, dict) or not data.get("ok", True) or not data.get("enabled"):
+        return ""
+    lines: list[str] = []
+    for item in data.get("questions") or []:
+        if not isinstance(item, dict):
+            continue
+        question = str(item.get("question") or "").strip()
+        if question:
+            lines.append(f"- {question}")
+        if len(lines) >= 3:
+            break
+    if not lines:
+        return ""
+    return (
+        "[ai-memory 待补充问题]\n"
+        + "\n".join(lines)
+        + "\n回答请用 memory_add 写入，不要把问题本身当事实。"
+    )
+
+
 def _render_core(slots: dict, project: str) -> tuple[str, int]:
     """只渲染 core 三槽。会话开始时还不知道要做什么，灌 12 条 ranked 记忆是噪声。"""
     parts: list[str] = []
@@ -1634,6 +1665,12 @@ def cmd_hook(client: str, force_event: str | None = None) -> int:
             slots = _collect_core(cli, project)
             text, shown = _render_core(slots, project or "global")
             total = shown
+            if cfg.get("ask_gaps"):
+                gaps = _gap_context(cli)
+                if gaps:
+                    text = f"{text}\n\n{gaps}".strip() if text else gaps
+                    shown += 1
+                    total = shown
             if not text:
                 _log(client, f"skip (no core for {project or 'global'})")
                 _outbox_flush(cli, _hook_deadline(event, started), client)
@@ -2377,6 +2414,11 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--args", default="{}", help="JSON，或 @file")
     c.add_argument("--json", action="store_true")
 
+    sp = sub.add_parser("skill-pull", help="把服务器已发布技能拉到本机目录，默认不覆盖已有文件")
+    sp.add_argument("--dir", required=True, help="本机目标目录")
+    sp.add_argument("--force", action="store_true", help="覆盖已有同名文件")
+    sp.add_argument("--json", action="store_true")
+
     ar = sub.add_parser("archive", help="压缩或退出前把一段对话抽成暂存事实，等审核")
     ar.add_argument("--file", help="纯文本或 .jsonl transcript；省略则读 stdin")
     ar.add_argument("--project")
@@ -2614,6 +2656,30 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"已改 {args.memory_id}  ({elapsed:.0f}ms)")
             else:
                 raise ServerError(f"未知审核子命令 {action}")
+        elif args.cmd == "skill-pull":
+            data, el = _call(cfg, "memory_skill_published", {})
+            payload = _require_ok(data)
+            target = Path(args.dir).expanduser()
+            target.mkdir(parents=True, exist_ok=True)
+            written: list[str] = []
+            skipped: list[str] = []
+            for item in payload.get("records") or []:
+                if not isinstance(item, dict):
+                    continue
+                draft_id = str(item.get("id") or "").strip()
+                body = str(item.get("text") or "")
+                if not draft_id or "/" in draft_id or draft_id in {".", ".."}:
+                    continue
+                path = target / f"{draft_id}.md"
+                if path.exists() and not args.force:
+                    skipped.append(draft_id)
+                    continue
+                path.write_text(body if body.endswith("\n") else body + "\n", encoding="utf-8")
+                written.append(draft_id)
+            if args.json:
+                print(dump({"ok": True, "written": written, "skipped": skipped, "elapsed_ms": el}))
+            else:
+                print(f"written={len(written)} skipped={len(skipped)} ({el:.0f}ms)")
         elif args.cmd == "call":
             raw = args.args
             if raw.startswith("@"):

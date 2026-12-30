@@ -6,6 +6,7 @@ import {
   isAbort,
   loadSkillDraft,
   loadSkillDrafts,
+  postSkillDraft,
   postTool,
 } from '../api.ts'
 import { truncateText } from '../format.ts'
@@ -87,6 +88,7 @@ export function SkillDraftsPanel() {
   const [records, setRecords] = useState<SkillDraftRecord[]>([])
   const [detail, setDetail] = useState<SkillDraftDetail | null>(null)
   const [detailError, setDetailError] = useState<string | null>(null)
+  const [acting, setActing] = useState<string | null>(null)
   const { start, pageSize, pager } = useLocalPagination({ total: records.length })
 
   async function refresh(signal: AbortSignal) {
@@ -129,6 +131,24 @@ export function SkillDraftsPanel() {
       setError(draftError(reason))
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function act(row: SkillDraftRecord, action: 'confirm' | 'unconfirm' | 'publish') {
+    setActing(row.id)
+    setError(null)
+    setNotice(null)
+    try {
+      const payload = await postSkillDraft(row.id, action, token)
+      const labels = { confirm: '已确认', unconfirm: '已取消确认', publish: '已发布' }
+      setNotice(`${labels[action]} ${row.id}`)
+      if (detail?.id === row.id) setDetail(payload)
+      const controller = new AbortController()
+      await refresh(controller.signal)
+    } catch (reason) {
+      setError(draftError(reason))
+    } finally {
+      setActing(null)
     }
   }
 
@@ -205,6 +225,33 @@ export function SkillDraftsPanel() {
                           <Button size="sm" onClick={() => void openDetail(row)}>
                             查看
                           </Button>
+                          {row.confirmed ? (
+                            <Button
+                              size="sm"
+                              disabled={acting === row.id}
+                              onClick={() => void act(row, 'unconfirm')}
+                            >
+                              取消确认
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              disabled={acting === row.id}
+                              onClick={() => void act(row, 'confirm')}
+                            >
+                              确认
+                            </Button>
+                          )}
+                          {row.confirmed ? (
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={acting === row.id}
+                              onClick={() => void act(row, 'publish')}
+                            >
+                              发布
+                            </Button>
+                          ) : null}
                         </div>
                       </td>
                     </tr>
@@ -223,7 +270,34 @@ export function SkillDraftsPanel() {
           wide
           onClose={() => setDetail(null)}
           footer={
-            <Button onClick={() => setDetail(null)}>关闭</Button>
+            <>
+              {detail.confirmed ? (
+                <>
+                  <Button
+                    disabled={acting === detail.id}
+                    onClick={() => void act(detail, 'unconfirm')}
+                  >
+                    取消确认
+                  </Button>
+                  <Button
+                    variant="primary"
+                    disabled={acting === detail.id}
+                    onClick={() => void act(detail, 'publish')}
+                  >
+                    发布
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  variant="primary"
+                  disabled={acting === detail.id}
+                  onClick={() => void act(detail, 'confirm')}
+                >
+                  确认
+                </Button>
+              )}
+              <Button onClick={() => setDetail(null)}>关闭</Button>
+            </>
           }
         >
           <dl className="diag-detail">

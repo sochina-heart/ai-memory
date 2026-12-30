@@ -2,8 +2,9 @@
 
 Scans active fact-layer memories and checks each one against the original
 source memory (`episode_id`). A verbatim span check settles most facts without
-a model; anything else asks the configured chat model (or the routed local
-small model) for a short JSON verdict. Suspect facts get a payload marker
+a model. When local NLI is enabled and ready it scores the pair next; missing
+weights, timeout or parse failure fall back to the configured chat model (or
+the routed local small model) for a short JSON verdict. Suspect facts get a payload marker
 (`fact_audit="suspect"`) and one review row with tool `fact_audit`; the body is
 never edited, hidden or deleted. Reports are archived under `data/fact-audit/`.
 Default off; nothing here runs on the search or write path.
@@ -107,6 +108,27 @@ def _verbatim_verdict(source_text: str, fact_text: str) -> Verdict | None:
     return None
 
 
+def _nli_verdict(source_text: str, fact_text: str) -> Verdict | None:
+    """Local NLI when enabled and ready. None means fall back to the chat model."""
+    from app import nli_guard
+
+    judged = nli_guard.judge(source_text[:_SOURCE_CAP], fact_text[:_TEXT_CAP])
+    if not isinstance(judged, dict):
+        return None
+    verdict = str(judged.get("verdict") or "").strip().lower()
+    if verdict not in _VERDICTS:
+        return None
+    defaults = {"supported": 1.0, "partial": 0.5, "unsupported": 0.0}
+    try:
+        score = float(judged.get("score"))
+    except (TypeError, ValueError):
+        score = defaults[verdict]
+    if score != score:
+        score = defaults[verdict]
+    score = max(0.0, min(1.0, score))
+    return Verdict(verdict, score, _clean_reason(judged.get("reason")))
+
+
 def _model_verdict(source_text: str, fact_text: str, llm: Any | None) -> Verdict:
     prompt = _PROMPT.format(source=source_text[:_SOURCE_CAP], fact=fact_text[:_TEXT_CAP])
     messages = [
@@ -147,6 +169,9 @@ def _check_fact(
     verbatim = _verbatim_verdict(source_text, text)
     if verbatim is not None:
         return verbatim, episode_id, source_text, ""
+    nli = _nli_verdict(source_text, text)
+    if nli is not None:
+        return nli, episode_id, source_text, ""
     return _model_verdict(source_text, text, llm), episode_id, source_text, ""
 
 

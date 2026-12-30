@@ -1,4 +1,8 @@
-"""Write local markdown drafts for stable workflows. Nothing is published."""
+"""Write local markdown drafts for stable workflows.
+
+Confirmed drafts can be published to a server directory. The service never
+writes a client skills folder; the CLI pulls published files on request.
+"""
 
 from __future__ import annotations
 
@@ -55,6 +59,27 @@ def directory() -> Path:
     if raw:
         return Path(raw)
     return rt.ROOT / "data" / "skill-drafts"
+
+
+def publish_directory() -> Path:
+    raw = (
+        os.getenv("AI_MEMORY_SKILL_PUBLISH_DIR", "").strip()
+        or str(getattr(rt, "SKILL_PUBLISH_DIR", "") or "").strip()
+    )
+    if raw:
+        return Path(raw)
+    return rt.ROOT / "data" / "skill-publish"
+
+
+_CONFIRMED_LINE = re.compile(r"(?m)^confirmed:\s*(?:true|false)\s*$")
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
 
 
 def _llm_body(draft_id: str, text: str) -> str | None:
@@ -213,6 +238,79 @@ def read_draft(draft_id: str) -> tuple[int, dict[str, Any]]:
         "text": body,
         "updated_at": updated_at,
     }
+
+
+def set_confirmed(draft_id: str, confirmed: bool) -> tuple[int, dict[str, Any]]:
+    """Rewrite the confirmed header. Confirmed files stay out of regeneration."""
+    wanted = (draft_id or "").strip()
+    if not _SAFE_ID.fullmatch(wanted):
+        return 400, {"ok": False, "error": "draft id is invalid"}
+    path = directory() / f"{wanted}.md"
+    with _LOCK:
+        if not path.is_file():
+            return 404, {"ok": False, "error": "draft not found"}
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            return 500, {"ok": False, "error": "draft unreadable"}
+        flag = "true" if confirmed else "false"
+        if _CONFIRMED_LINE.search(text):
+            updated = _CONFIRMED_LINE.sub(f"confirmed: {flag}", text, count=1)
+        else:
+            updated = f"confirmed: {flag}\n{text}"
+        try:
+            _atomic_write(path, updated)
+        except OSError:
+            return 500, {"ok": False, "error": "draft unwritable"}
+    return read_draft(wanted)
+
+
+def publish_draft(draft_id: str) -> tuple[int, dict[str, Any]]:
+    """Copy one confirmed draft into the publish directory."""
+    wanted = (draft_id or "").strip()
+    if not _SAFE_ID.fullmatch(wanted):
+        return 400, {"ok": False, "error": "draft id is invalid"}
+    source = directory() / f"{wanted}.md"
+    with _LOCK:
+        if not source.is_file():
+            return 404, {"ok": False, "error": "draft not found"}
+        if not _confirmed(source):
+            return 400, {"ok": False, "error": "draft is not confirmed"}
+        try:
+            text = source.read_text(encoding="utf-8")
+            target = publish_directory() / f"{wanted}.md"
+            _atomic_write(target, text)
+        except OSError:
+            return 500, {"ok": False, "error": "publish failed"}
+    status, payload = read_draft(wanted)
+    if status != 200:
+        return status, payload
+    payload["published"] = True
+    return 200, payload
+
+
+def memory_skill_published() -> dict[str, Any]:
+    """List published skill files for CLI pull. Does not write a client directory."""
+    started = time.perf_counter()
+    folder = publish_directory()
+    records: list[dict[str, Any]] = []
+    if folder.is_dir():
+        paths = [path for path in folder.glob("*.md") if path.is_file()]
+        paths.sort(key=lambda path: path.name)
+        for path in paths:
+            if not _SAFE_ID.fullmatch(path.stem):
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            _flag, _ids, body = _parse_draft(text)
+            records.append({"id": path.stem, "text": body or text.strip()})
+    return rt._finish(
+        {"ok": True, "count": len(records), "records": records},
+        started,
+        "memory_skill_published",
+    )
 
 
 def _draft_id(source_ids: list[str]) -> str:

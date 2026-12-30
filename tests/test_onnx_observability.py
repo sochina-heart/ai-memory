@@ -273,11 +273,13 @@ def test_memory_health_and_health_report_include_onnx_and_fallback(
     monkeypatch.setattr(rt, "QDRANT_CLIENT", None)
     monkeypatch.setattr(local_rerank, "status", lambda: {"enabled": True, "ready": True})
     monkeypatch.setattr(injection_guard, "status", lambda: {"enabled": False, "ready": False})
+    monkeypatch.setattr("app.nli_guard.status", lambda: {"enabled": False, "ready": False})
     monkeypatch.setattr(rt, "ONNX_RERANK", True)
     payload = onnx_status.health_payload()
     assert payload == {
         "rerank": {"enabled": True, "ready": True},
         "injection": {"enabled": False, "ready": False},
+        "nli": {"enabled": False, "ready": False},
         "enabled": True,
     }
     health = bg.memory_health()

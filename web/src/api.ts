@@ -1910,6 +1910,21 @@ export function loadSkillDraft(
   )
 }
 
+export function postSkillDraft(
+  id: string,
+  action: 'confirm' | 'unconfirm' | 'publish',
+  token: string,
+): Promise<SkillDraftDetail> {
+  return expectOk(
+    send(`/dashboard/skill-drafts/${encodeURIComponent(id)}`, {
+      method: 'POST',
+      body: { action },
+      token,
+      timeoutMs: 20_000,
+    }),
+  )
+}
+
 export function postTool(
   tool: WriteTool,
   body: Record<string, unknown>,
