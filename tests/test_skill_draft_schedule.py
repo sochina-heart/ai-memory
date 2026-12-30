@@ -20,7 +20,7 @@ from app import dashboard, schedule_plan, schedule_state, skill_drafts
 from tests.fakes import World
 
 ROOT = Path(__file__).resolve().parents[1]
-BODY = "把当天收集到的备份目标写成一条记录"
+BODY = "备份当天目标：\n1. 收集备份路径\n2. 写成一条记录"
 SECRET_BODY = "密码：abcd1234efgh5678"
 
 

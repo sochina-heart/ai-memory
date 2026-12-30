@@ -336,9 +336,10 @@ def _drop_stale(folder: Path, keep: set[str]) -> None:
 def memory_skill_drafts() -> dict[str, Any]:
     """Write unconfirmed drafts for stable workflows. Confirmed files stay put.
 
-    Nearby workflows in the same project become one draft. The response lists
-    draft ids only. Draft text stays in the local directory and is not stored
-    again with memory_add.
+    Nearby workflows in the same project become one draft. One-line conventions
+    and other texts without ordered steps stay out. The response lists draft ids
+    only. Draft text stays in the local directory and is not stored again with
+    memory_add.
     """
     started = time.perf_counter()
     try:
@@ -358,6 +359,8 @@ def memory_skill_drafts() -> dict[str, Any]:
                 memory_id = str(point.id or "")
                 text = rt._payload_text(payload).strip()
                 if not memory_id or not text or policy.contains_secret(text):
+                    continue
+                if not policy.looks_like_skill_draft(text):
                     continue
                 if memory_id in locked:
                     continue

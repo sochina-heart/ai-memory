@@ -11,7 +11,7 @@ from app import ai_memory_runtime as rt
 from app import policy, skill_drafts
 from tests.fakes import Point, World
 
-BODY = "把当天收集到的备份目标写成一条记录"
+BODY = "备份当天目标：\n1. 收集备份路径\n2. 写成一条记录"
 
 
 class _Activity:

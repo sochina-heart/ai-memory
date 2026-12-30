@@ -875,6 +875,38 @@ def is_skill_draft_candidate(payload: Mapping[str, Any], minimum: int) -> bool:
     return success >= minimum or access >= minimum
 
 
+_SKILL_STEP_LINE = re.compile(r"(?m)^\s*(?:步骤\s*)?[1-9]\d?(?:[.)、]|）)\s*\S")
+_SKILL_STEP_INLINE = re.compile(r"(?:步骤\s*[1-9]\d?|(?<![\d.])[1-9]\d?[.)、）]\s+\S)")
+_SKILL_ORDER = re.compile(r"先.{0,60}再|首先|然后|接着|之后|最后|依次")
+_SKILL_ACTION = re.compile(
+    r"执行|运行|安装|重启|备份|部署|提交|推送|拉取|检查|确认|写入|复制|"
+    r"启动|停止|授权|验证|构建|编译|下载|上传|替换|回滚|加入|编写|更新|"
+    r"join|curl|ssh|systemctl|npm |git |mvn |pytest|cargo "
+)
+_SKILL_FLOW = re.compile(r"步骤|流程|做法|方式|方法")
+_SKILL_SCENE = re.compile(r"部署|安装|启动|迁移|备份")
+
+
+def looks_like_skill_draft(text: str) -> bool:
+    """True when the text has ordered steps a skill draft can keep.
+
+    One-line conventions, gotchas, and preferences stay in the memory store.
+    IP addresses and decimals are not counted as step numbers.
+    """
+    body = (text or "").strip()
+    if not body:
+        return False
+    steps = max(len(_SKILL_STEP_LINE.findall(body)), len(_SKILL_STEP_INLINE.findall(body)))
+    if steps >= 2:
+        return True
+    actions = len(_SKILL_ACTION.findall(body))
+    if _SKILL_ORDER.search(body) and actions >= 1:
+        return True
+    if _SKILL_FLOW.search(body) and actions >= 2 and len(body) >= 80:
+        return True
+    return len(body) >= 100 and actions >= 3 and _SKILL_SCENE.search(body) is not None
+
+
 def workflow_recheck(payload: Mapping[str, Any]) -> bool:
     """Two failures and no successes drop a workflow from the default brief.
 

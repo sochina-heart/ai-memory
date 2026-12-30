@@ -12,7 +12,7 @@ from app import ai_memory_runtime as rt
 from app import onnx_support, policy, secret_store, skill_drafts
 from tests.fakes import Point, World
 
-BODY = "把当天收集到的备份目标写成一条记录"
+BODY = "备份当天目标：\n1. 收集备份路径\n2. 写成一条记录"
 
 
 def _workflow(point_id: str, *, success: int = 3, **extra: Any) -> Point:
@@ -132,7 +132,7 @@ def test_config_precedence_validation_and_response_hides_text(
     assert fields_ok["group"] == "技能草稿"
 
     # 提示词只放正文前 3000 字；响应与活动不带正文。
-    long_body = "甲" * 3500
+    long_body = "备份流程：\n1. 收集路径\n2. " + ("甲" * 3500)
     seen_prompt: list[str] = []
     monkeypatch.setattr(rt, "SKILL_DRAFT_LLM", True)
     monkeypatch.setattr(
