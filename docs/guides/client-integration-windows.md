@@ -6,7 +6,7 @@
 
 ## 为什么不是只挂一次 MCP
 
-1. **工具 schema 太贵**：42 个工具约 39 KB（≈10k tokens），每个会话都要加载。
+1. **工具 schema 太贵**：45 个工具的 schema 会随功能增长，每个会话都要加载。
 2. **客户端要人工授权**：部分客户端需要点“信任”或审阅 hook，忘了就静默失效。
 3. **没人主动调用**：MCP 只提供工具，调不调靠模型自觉。
 
@@ -17,13 +17,13 @@
 | 通道 | 触发时机 | 内容 | 开销 | 依赖 |
 |---|---|---|---|---|
 | MCP `initialize.instructions` | 每次建立 MCP 连接 | playbook + core 三槽（who / where / task） | 约 2.5 KB，一次 | 客户端支持 MCP |
-| `SessionStart` hook | 每个新会话 | 只注入 core 三槽 | 约 0.7 KB，一次 | 客户端支持 hook 且已注册 |
+| `SessionStart` hook | 每个新会话 | 默认只注入 core 三槽；`ask_gaps=true` 且服务端打开客户端提问时再附带最多 3 个缺口问题 | 约 0.7 KB，一次 | 客户端支持 hook 且已注册 |
 | `UserPromptSubmit` hook | 每次用户提交（Claude Code / CodeBuddy 默认注册） | `memory_search` 命中前 5 条，并保守写入显式偏好/决策 | 每次一次检索 | 客户端支持 hook 且允许在提交时注入上下文 |
 | `Stop` / `SessionEnd` hook | 会话结束 | 把对话尾部交给模型抽事实入库 | 3–6 s，后台 | 同上，且客户端提供 transcript |
 
 **instructions 兜底通道**：MCP 协议标准字段，客户端 `initialize` 时注入 system prompt。服务端把它拆成 `_BASE_INSTRUCTIONS`（静态 playbook）+ `_core_block()`（动态 core），连接后拼装并定时刷新。这是唯一零配置通道，hook 全挂时仍可用。
 
-**SessionStart 只给三槽**：早期版本注入 12 条 `memory_brief`（约 1800 字符），但会话开始时不知道用户要做什么，大部分无关。现在只取 `memory_core_get` 的 who / where / task 三槽（约 700 字符），按 `session_id` 24 小时去重（state 在 `~/.ai-memory-hook/state`）。
+**SessionStart 默认只给三槽**：早期版本注入 12 条 `memory_brief`（约 1800 字符），但会话开始时不知道用户要做什么，大部分无关。现在只取 `memory_core_get` 的 who / where / task 三槽（约 700 字符），按 `session_id` 24 小时去重（state 在 `~/.ai-memory-hook/state`）。客户端 `ask_gaps` 默认 false；打开且服务端允许时再附带缺口问题，回答仍走 `memory_add`。
 
 **UserPromptSubmit 按提问召回**：取 `prompt` 前 500 字做混合检索，只注入分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。Claude Code / CodeBuddy / Qoder 默认注册，Grok 不注册。
 

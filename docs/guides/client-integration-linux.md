@@ -6,16 +6,16 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 
 ## 四条通道
 
-只挂 MCP 时 42 个工具的 schema 约 39 KB（≈10k tokens），且模型未必主动调用工具。读、写分成四条：
+只挂 MCP 时 45 个工具的 schema 会随功能增长，且模型未必主动调用工具。读、写分成四条：
 
 | 通道 | 触发时机 | 内容 | 开销 | 依赖 |
 |---|---|---|---|---|
 | MCP `initialize.instructions` | 每次建立 MCP 连接 | playbook + core 三槽（who / where / task） | 约 2.5 KB，一次 | 客户端支持 MCP |
-| `SessionStart` hook | 每个新会话 | 只注入已填写的 core 槽 | 约 0.7 KB，一次 | 客户端支持 hook 且认 `hookSpecificOutput.additionalContext`（Grok 认顶层 `systemMessage`，Cursor 认顶层 `additional_context`） |
+| `SessionStart` hook | 每个新会话 | 默认只注入已填写的 core 槽；`ask_gaps=true` 且服务端打开客户端提问时再附带最多 3 个缺口问题 | 约 0.7 KB，一次 | 客户端支持 hook 且认 `hookSpecificOutput.additionalContext`（Grok 认顶层 `systemMessage`，Cursor 认顶层 `additional_context`） |
 | `UserPromptSubmit` hook | 每次用户提交（Claude Code / CodeBuddy 默认注册） | `memory_search` 命中前 5 条，并保守写入显式偏好/决策 | 每次一次检索 | 客户端支持 hook 且允许在提交时注入上下文 |
 | `Stop` / `SessionEnd` hook | 会话收尾 | 把对话尾部交给 `memory_absorb` 抽事实 | 3–6 s，后台 | 客户端给出 transcript 路径 |
 
-`SessionStart` 调 `memory_core_get`，只渲染 who / where / task 里有正文的槽，按 `session_id` 24 小时去重，state 在 `~/.ai-memory-hook/state`。
+`SessionStart` 调 `memory_core_get`，只渲染 who / where / task 里有正文的槽，按 `session_id` 24 小时去重，state 在 `~/.ai-memory-hook/state`。客户端 `ask_gaps` 默认 false，行为与原来一致。
 
 `UserPromptSubmit` 取 `prompt` 前 500 字做混合检索，只注入分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。Claude Code / CodeBuddy / Qoder 默认注册，Grok 不注册。
 

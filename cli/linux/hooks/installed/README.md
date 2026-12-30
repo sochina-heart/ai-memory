@@ -29,7 +29,7 @@ ai-memory install-hooks claude codex
 
 事件分工：
 
-- `SessionStart`：注入 core 的 who/where/task 三槽。
+- `SessionStart`：注入 core 的 who/where/task 三槽。客户端 `ask_gaps=true` 且服务端打开 `AI_MEMORY_GAP_QUESTIONS_CLIENT` 时，再附带最多 3 个缺口问题，不写记忆。
 - `Stop` / `SessionEnd`：读 transcript 尾部，调服务端 `memory_absorb` 抽事实入库。开启 `absorb_global`
   后会再发一次不带 project 的 `memory_absorb`，把同一段对话同时写进 global scope。
 - `UserPromptSubmit`：Claude Code / CodeBuddy 默认注册，按提问召回前 5 条；其他客户端需要时用

@@ -36,6 +36,7 @@
 - 技能草稿列表与详情：待生成，见 [2026-12-29-pending-skill-draft-list.md](2026-12-29-pending-skill-draft-list.md)。
 - 技能草稿按项目汇总相近 workflow：待生成，见 [2026-12-29-pending-skill-draft-merge.md](2026-12-29-pending-skill-draft-merge.md)。
 - 技能草稿只收有步骤的流程：待生成，见 [2026-12-30-pending-skill-draft-steps.md](2026-12-30-pending-skill-draft-steps.md)。
+- 缺口提问接客户端、技能草稿确认发布、事实校验 NLI、图上问答、成功会话抽 workflow：待生成，见 [2026-12-30-pending-ai-client-loops.md](2026-12-30-pending-ai-client-loops.md)。
 
 ## 测试数据的标记
 

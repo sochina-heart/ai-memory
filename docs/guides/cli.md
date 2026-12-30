@@ -9,7 +9,7 @@ site-packages。
 
 ## 为什么有它
 
-- **省上下文**：42 个 MCP 工具的 schema 约 39 KB（≈10k tokens；2026-12-07 量 23 个时是 22.8 KB，会随功能增长），每个会话都要加载；CLI 只在
+- **省上下文**：45 个 MCP 工具的 schema 会随功能增长（2026-12-07 量 23 个时是 22.8 KB），每个会话都要加载；CLI 只在
   指令文件里写十几行用法（≈200 tokens）。
 - **不依赖客户端挂载 MCP**：WorkBuddy 要点「信任」、Codex 要审阅 hook hash；CLI 是进程，
   `ai-memory health` 能跑就是能跑。hook 由 `ai-memory install-hooks` 统一写进各客户端配置，
@@ -55,12 +55,13 @@ cli/
   "ca": "<path-to>/ai-memory-ca.crt",
   "pin_sha256": "<叶证书 SHA-256，无冒号大写>",
   "timeout": 8,
-  "absorb_global": false
+  "absorb_global": false,
+  "ask_gaps": false
 }
 ```
 
-优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT` / `AI_MEMORY_ABSORB_GLOBAL`
-> 配置文件 > 内置默认。`absorb_global` 默认 false；设为 true 且当前目录解析出 project 时，收尾抽取会同时写项目 scope 和 global scope；没有 project 时只写 global，不受该开关影响。配置文件只放 `~/.ai-memory-hook/config.json`，不要复用其他客户端的配置目录。
+优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT` / `AI_MEMORY_ABSORB_GLOBAL` / `AI_MEMORY_ASK_GAPS`
+> 配置文件 > 内置默认。`absorb_global` 默认 false；设为 true 且当前目录解析出 project 时，收尾抽取会同时写项目 scope 和 global scope；没有 project 时只写 global，不受该开关影响。`ask_gaps` 默认 false；设为 true 且服务端打开 `AI_MEMORY_GAP_QUESTIONS_CLIENT` 时，SessionStart 在 core 之后附带最多 3 个待补充问题，不写记忆。配置文件只放 `~/.ai-memory-hook/config.json`，不要复用其他客户端的配置目录。
 
 ## TLS
 
@@ -83,6 +84,7 @@ ai-memory update  <id> "新原文" [--secret-ref …] [--tag … | --clear-tags]
 ai-memory get     <id>
 ai-memory pin     get [who|where|task] | set <slot> "正文"（空串=清空）
 ai-memory call    <任意工具> [--args '{…}']   # 没封装的后门，@file 读 JSON
+ai-memory skill-pull --dir PATH [--force]     # 拉取已发布技能，默认不覆盖
 ai-memory archive [--file PATH] [--project P] # 把对话抽成暂存事实；省略 --file 则读 stdin
 ai-memory review                              # 终端逐条审核
 ai-memory review list|diff|approve|reject|edit
@@ -149,6 +151,6 @@ trace `~/.ai-memory-hook/hook-trace.log`（超过 256KB 轮转到 `hook-trace.lo
 
 `cli/windows/hooks/installed/` 与 `cli/linux/hooks/installed/` 提供脱敏示例副本；真实 token 与运行时日志 / state 只留在 `~/.ai-memory-hook/`，不入库。
 
-参考耗时：单次 hook 端到端约 0.5–0.9s（含解释器启动）；SessionStart 只注入 core 三槽，约 0.7k 字符；Stop/SessionEnd 走 `memory_absorb`，耗时 3–6s。
+参考耗时：单次 hook 端到端约 0.5–0.9s（含解释器启动）；SessionStart 默认只注入 core 三槽，约 0.7k 字符；打开 `ask_gaps` 且服务端允许时再附带少量缺口问题。Stop/SessionEnd 走 `memory_absorb`，耗时 3–6s。
 
 通道分工、逐客户端配置与坑位按系统分开写：[Windows](client-integration-windows.md)、[Linux](client-integration-linux.md)。这里只讲命令本身。

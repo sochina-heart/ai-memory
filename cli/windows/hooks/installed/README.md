@@ -28,7 +28,7 @@ ai-memory install-hooks --config ~/.windsurf/hooks.json  # 未登记的客户端
 
 事件分工：
 
-- `SessionStart`：注入 core 的 who/where/task 三槽（不再灌 12 条 ranked 记忆）。
+- `SessionStart`：注入 core 的 who/where/task 三槽（不再灌 12 条 ranked 记忆）。客户端 `ask_gaps=true` 且服务端打开 `AI_MEMORY_GAP_QUESTIONS_CLIENT` 时，再附带最多 3 个缺口问题，不写记忆。
 - `Stop` / `SessionEnd`：读 `transcript_path` 的尾部对话，调服务端 `memory_absorb`
   抽 3–6 条跨会话事实入库；payload 里没有 transcript 就静默跳过。开启 `absorb_global`
   后会再发一次不带 project 的 `memory_absorb`，把同一段对话同时写进 global scope。

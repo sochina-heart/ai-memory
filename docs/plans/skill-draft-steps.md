@@ -22,7 +22,7 @@
 
 - 不改记忆库里已有 workflow 的正文。
 - 不把一句事实扩写成完整技能，也不为此打开 LLM。
-- 不发布成技能文件。
+- 本项只改入选规则。确认与发布见 [ai-client-loops.md](ai-client-loops.md)。
 
 ## 优先级
 

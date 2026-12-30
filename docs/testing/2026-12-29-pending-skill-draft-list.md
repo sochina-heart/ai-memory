@@ -8,6 +8,6 @@
 - [ ] 已确认草稿的 `confirmed` 为 true。
 - [ ] `read_draft` 返回去掉 `confirmed` / `source_id` 头之后的正文。
 - [ ] 非法 id 返回 400，不存在的 id 返回 404。
-- [ ] `GET /dashboard/skill-drafts` 与 `GET /dashboard/skill-drafts/<id>` 的 `methods_for` 为 `GET, OPTIONS`；带斜杠的 id 不提供。
+- [ ] `GET /dashboard/skill-drafts` 的 `methods_for` 为 `GET, OPTIONS`；`/dashboard/skill-drafts/<id>` 为 `GET, POST, OPTIONS`；带斜杠的 id 不提供。
 - [ ] 审核页「技能草稿」用表格列出摘要、状态和「查看」，不再把 UUID 整列铺开。
 - [ ] 点「查看」打开详情，能看到草稿正文。

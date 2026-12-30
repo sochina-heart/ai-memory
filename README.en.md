@@ -87,7 +87,7 @@ You need Python 3.14, `uv`, a Qdrant instance, and OpenAI-compatible LLM and emb
 Using the default redaction mode `both` / `model` / `reject` also requires a local AstrLink Guard
 int8 model directory (`model_int8.onnx`, `tokenizer.json`, `labels.json`). Toolchain versions are
 pinned in `.mise.toml` (Python 3.14.10 / uv 0.10.6 / Node 26.15.0 / npm 11.21.3 / Rust 1.100.1);
-run `mise install` to match. Optional local ONNX rerank and injection models are documented in
+run `mise install` to match. Optional local ONNX rerank, injection, and fact-audit NLI models are documented in
 [docs/operations/operations.en.md](docs/operations/operations.en.md). Tokenization and BM25
 live in `ai_memory_retrieval`. Document packing lives in `ai_memory_document`. Legacy SM3 / SM4
 lives in `ai_memory_gm`. The container image builds all three. On bare metal, install a Rust
@@ -167,7 +167,7 @@ drawer.
 
 - **Operations**: overview, request records (filter by date / tool / result, paginated failure details).
 - **Memory and retrieval**: memory management (list / three core slots / memory health), review
-  (pending queue / merge candidates with AI pre-review / archived / skill drafts), retrieval and
+  (pending queue / merge candidates with AI pre-review / archived / skill drafts with confirm and publish), retrieval and
   graph (smart search / knowledge graph / evolution timeline), smart diagnostics (answer eval /
   diagnosis detail / gap clustering / gap questions / conflict review / cross-scope migration /
   AI decision digest / tag suggestions / fact audit / tuning suggestions / injection marks /

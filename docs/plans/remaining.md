@@ -1,6 +1,6 @@
 # 不做与暂不排期
 
-截至 2026-12-29。已上线能力以代码、[usage.md](../guides/usage.md) 与 [operations.md](../operations/operations.md) 为准；发布记录见 [CHANGELOG.md](../../CHANGELOG.md)。这里只留明确不做或暂不排期的项。
+截至 2026-12-30。已上线能力以代码、[usage.md](../guides/usage.md) 与 [operations.md](../operations/operations.md) 为准；发布记录见 [CHANGELOG.md](../../CHANGELOG.md)。这里只留明确不做或暂不排期的项。
 
 ## 明确不做
 
@@ -14,3 +14,4 @@
 
 - **重排模型持续微调**（2026-12-23 确认）：仓库只有 `onnxruntime` / `tokenizers`，缺少训练框架依赖，也需先积累足够的人工决定数据；不排期，除非重新提出或环境条件变化。
 - **多模态文档接入**（2026-12-23 确认）：不在考虑范围。
+- **文档入库扩到纯文本 / PDF 抽字**（2026-12-30 确认）：先不做。

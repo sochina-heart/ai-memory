@@ -2,6 +2,9 @@
 
 ## 未发布 — 2026-12-30
 
+- 补齐五段默认关闭的 AI 回路：缺口提问可经 `memory_gap_questions` 和客户端 `ask_gaps` 接到 SessionStart；审核页可确认 / 取消确认技能草稿，确认后发布到 `data/skill-publish/`，CLI `skill-pull` 拉到本机且默认不覆盖；事实校验在子串对不上时优先本地 NLI，模型缺失回退对话模型；`memory_graph_ask` 用检索命中和 Graphiti 最多 2 跳相关记忆作答；打开 `AI_MEMORY_ABSORB_WORKFLOW` 后成功会话再抽带步骤的 workflow，仍走 hook staging。文档入库扩到纯文本 / PDF 先不做。待生成用例见 [docs/testing/2026-12-30-pending-ai-client-loops.md](docs/testing/2026-12-30-pending-ai-client-loops.md)。
+- 同步 README、技能草稿计划与 remaining 的口径：ONNX 说明补上事实校验 NLI；技能草稿计划不再写「不发布」；remaining 日期改为 2026-12-30。
+- 17:58 前后端部署到 NAS 正式环境（五段默认关闭的 AI 回路）：后端备份 `app.bak-20261230-175809` / `data.bak-20261230-175809`，本地与远端 `app/skill_drafts.py`、`app/dashboard.py`、`app/graph_ask.py`、`app/nli_guard.py` 哈希一致，`ai-memory-mcp.service` active（NRestarts 0），17:58:54 启动日志 `dictionaries synced` / `Started worker-1`，重启后无 ERROR / Traceback，未带令牌的 `/dashboard/summary|dicts|backups|skill-drafts` 为 401。前端产物 `index-Dp57qivf.js` + `index-Dx9-6joe.css`，备份 `index.html.bak-20261230-175927` 与 `themes.bak-20261230-175927`，8443 入口 HTTP 200。新开关保持默认关闭。
 - 技能草稿只收正文带有可执行步骤的 workflow。一句约定、坑点和偏好即使检索次数达到门槛也不写草稿；重新生成会去掉这类未确认旧文件。已确认草稿仍不覆盖。待生成用例见 [docs/testing/2026-12-30-pending-skill-draft-steps.md](docs/testing/2026-12-30-pending-skill-draft-steps.md)。
 - 11:24 后端部署到 NAS 正式环境（技能草稿只收有步骤的流程）：备份 `app.bak-20261230-112405` / `data.bak-20261230-112405`，本地与远端 `app/policy.py`、`app/skill_drafts.py` 哈希一致，`ai-memory-mcp.service` active（NRestarts 0），重启后日志无 ERROR / Traceback，未带令牌的 `/dashboard/summary|dicts|backups|skill-drafts` 为 401。部署后重新生成：30 份草稿；「改文件用临时文件 + os.replace 原子替换。」已去掉。
 
