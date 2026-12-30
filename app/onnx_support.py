@@ -179,9 +179,14 @@ class BoundedRunner:
         work: Callable[[], T],
         *,
         timeout_ms: int,
+        wait_ms: int = 0,
         tags: Mapping[str, str] | None = None,
     ) -> T | None:
-        if not self._busy.acquire(blocking=False):
+        if wait_ms > 0:
+            acquired = self._busy.acquire(timeout=max(0, int(wait_ms)) / 1000.0)
+        else:
+            acquired = self._busy.acquire(blocking=False)
+        if not acquired:
             logger.warning("%s skipped: previous run still busy", self._label)
             self._record_stats("busy", 0.0)
             self._record_metric("busy", 0.0, tags)

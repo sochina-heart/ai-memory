@@ -99,6 +99,34 @@ def test_bounded_runner_stats_busy_timeout_and_error() -> None:
     assert second.stats()["last_outcome"] == "error"
 
 
+def test_bounded_runner_waits_for_busy_run() -> None:
+    runner = onnx_support.BoundedRunner("wait-runner")
+    started = threading.Event()
+    release = threading.Event()
+
+    def first() -> str:
+        started.set()
+        release.wait(2)
+        return "first"
+
+    holder: dict[str, Any] = {}
+    worker = threading.Thread(target=lambda: holder.update(v=runner.run(first, timeout_ms=1000)))
+    worker.start()
+    assert started.wait(1)
+    waiter: dict[str, Any] = {}
+    second = threading.Thread(
+        target=lambda: waiter.update(v=runner.run(lambda: "second", timeout_ms=1000, wait_ms=1000))
+    )
+    second.start()
+    release.set()
+    second.join(2)
+    worker.join(2)
+    assert waiter["v"] == "second"
+    assert holder["v"] == "first"
+    assert runner.stats()["busy"] == 0
+    assert runner.stats()["ok"] == 2
+
+
 def _ready_dir(path: Path, name: str = "model_int8.onnx") -> Path:
     path.mkdir(parents=True, exist_ok=True)
     (path / name).write_text("x", encoding="utf-8")

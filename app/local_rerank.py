@@ -330,6 +330,7 @@ class RerankService:
                 query, [str(item.get("memory") or "") for item in candidates]
             ),
             timeout_ms=timeout_ms,
+            wait_ms=max(0, int(timeout_ms) // 2),
         )
         if scores is None:
             return None
