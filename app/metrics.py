@@ -5,7 +5,8 @@ when the process starts. A webhook is off until ``AI_MEMORY_ALERT_WEBHOOK_URL``
 is set; the scrape endpoint does not need it.
 
 Alerts are ``search_slow``, ``abstain_rate``, ``queue_backlog``,
-``backup_failure``, ``graph_circuit``, and ``eval_regression``. Each name waits out
+``backup_failure``, ``qdrant_snapshot_failure``, ``rerank_timeout``,
+``graph_circuit``, and ``eval_regression``. Each name waits out
 ``AI_MEMORY_ALERT_COOLDOWN_S`` (default 900) before it can fire again.
 The body is a JSON envelope with no memory text. A secret adds
 ``X-AI-Memory-Signature: sha256=<HMAC-SHA256>``, same as the audit webhook.
@@ -44,6 +45,7 @@ _duration_sum = 0.0
 _duration_count = 0
 _results = {name: 0 for name in _RESULTS}
 _backup_failures = 0
+_qdrant_snapshot_failures = 0
 _abstain_window: deque[int] = deque(maxlen=_WINDOW)
 _onnx_requests: dict[tuple[str, str, tuple[tuple[str, str], ...]], int] = {}
 _onnx_duration: dict[tuple[str, tuple[tuple[str, str], ...]], list[float]] = {}
@@ -360,6 +362,15 @@ def record_backup_failure() -> None:
         alerter.submit("backup_failure", severity="critical", value=1)
 
 
+def record_qdrant_snapshot_failure() -> None:
+    with _lock:
+        global _qdrant_snapshot_failures
+        _qdrant_snapshot_failures += 1
+    alerter = _alerter
+    if alerter is not None:
+        alerter.submit("qdrant_snapshot_failure", severity="critical", value=1)
+
+
 def record_onnx(
     kind: str,
     outcome: str,
@@ -381,6 +392,12 @@ def record_onnx(
         bucket = _onnx_duration.setdefault(duration_key, [0.0, 0.0])
         bucket[0] += seconds
         bucket[1] += 1
+    if str(kind) == "rerank" and str(outcome) == "timeout":
+        alerter = _alerter
+        if alerter is not None:
+            alerter.submit(
+                "rerank_timeout", severity="warning", value=round(max(0.0, float(elapsed_ms)), 1)
+            )
 
 
 def record_onnx_flagged(stage: str, risk: str) -> None:
@@ -557,6 +574,14 @@ def collect_gauges() -> dict[str, float]:
         gauges["projection_circuit"] = 1.0 if rt.GRAPH.circuit_open() else 0.0
     except Exception:
         gauges["projection_circuit"] = 0.0
+    try:
+        snapshot = bg._qdrant_snapshot_health()
+        age_hours = snapshot.get("qdrant_snapshot_age_hours")
+        if isinstance(age_hours, (int, float)):
+            gauges["qdrant_snapshot_age_seconds"] = float(age_hours) * 3600.0
+        gauges["qdrant_snapshot_overdue"] = 1.0 if snapshot.get("qdrant_snapshot_overdue") else 0.0
+    except Exception:
+        logger.debug("qdrant snapshot gauge unavailable", exc_info=True)
     return gauges
 
 
@@ -586,6 +611,7 @@ def render() -> str:
         duration_count = _duration_count
         results = dict(_results)
         backup_failures = _backup_failures
+        snapshot_failures = _qdrant_snapshot_failures
         onnx_requests = dict(_onnx_requests)
         onnx_duration = {key: list(value) for key, value in _onnx_duration.items()}
         onnx_flagged = dict(_onnx_flagged)
@@ -637,6 +663,20 @@ def render() -> str:
     lines.append("# HELP ai_memory_backup_failures_total Backups that did not succeed.")
     lines.append("# TYPE ai_memory_backup_failures_total counter")
     lines.append(_line("ai_memory_backup_failures_total", backup_failures).rstrip("\n"))
+    lines.append("# HELP ai_memory_qdrant_snapshot_failures_total Failed snapshot jobs.")
+    lines.append("# TYPE ai_memory_qdrant_snapshot_failures_total counter")
+    lines.append(
+        _line("ai_memory_qdrant_snapshot_failures_total", snapshot_failures).rstrip("\n")
+    )
+    lines.append("# HELP ai_memory_qdrant_snapshot_overdue 1 while latest snapshot is overdue.")
+    lines.append("# TYPE ai_memory_qdrant_snapshot_overdue gauge")
+    overdue = gauges.get("qdrant_snapshot_overdue", 0.0)
+    lines.append(_line("ai_memory_qdrant_snapshot_overdue", overdue).rstrip("\n"))
+    age_seconds = gauges.get("qdrant_snapshot_age_seconds")
+    if isinstance(age_seconds, float):
+        lines.append("# HELP ai_memory_qdrant_snapshot_age_seconds Seconds since last snapshot.")
+        lines.append("# TYPE ai_memory_qdrant_snapshot_age_seconds gauge")
+        lines.append(_line("ai_memory_qdrant_snapshot_age_seconds", age_seconds).rstrip("\n"))
     lines.append("# HELP ai_memory_graph_circuit_open 1 while a graph breaker window is open.")
     lines.append("# TYPE ai_memory_graph_circuit_open gauge")
     lines.append(

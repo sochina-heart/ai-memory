@@ -1308,6 +1308,9 @@ QDRANT_SNAPSHOT_KEEP = max(1, _env_int("AI_MEMORY_QDRANT_SNAPSHOT_KEEP", 2))
 QDRANT_SNAPSHOT_STATE = Path(
     _env("AI_MEMORY_QDRANT_SNAPSHOT_STATE", str(ROOT / "data" / "qdrant-snapshot-state.json"))
 )
+QDRANT_SNAPSHOT_DIR = Path(
+    _env("AI_MEMORY_QDRANT_SNAPSHOT_DIR", str(ROOT / "data" / "backups" / "qdrant"))
+)
 # Backup audit rows share the auxiliary SQLite file with the cache and queue.
 BACKUP_HISTORY_DB = Path(_env("AI_MEMORY_SQLITE_PATH", str(ROOT / "data" / "ai-memory.sqlite")))
 # Dictionaries are display metadata; tests override this to keep the repo clean.

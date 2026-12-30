@@ -222,6 +222,22 @@ def test_backup_failure_counter_and_alert(monkeypatch: pytest.MonkeyPatch) -> No
     assert seen == ["backup_failure", "backup_failure"]
 
 
+def test_qdrant_snapshot_failure_and_rerank_timeout_alerts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[str, dict[str, Any]]] = []
+    fake = SimpleNamespace(submit=lambda name, **fields: seen.append((name, fields)))
+    monkeypatch.setattr(metrics, "_alerter", fake)
+    monkeypatch.setattr(metrics, "_qdrant_snapshot_failures", 0)
+    monkeypatch.setattr(metrics, "_onnx_requests", {})
+    monkeypatch.setattr(metrics, "_onnx_duration", {})
+    metrics.record_qdrant_snapshot_failure()
+    assert metrics._qdrant_snapshot_failures == 1
+    metrics.record_onnx("rerank", "timeout", 3000.0)
+    assert [name for name, _ in seen] == ["qdrant_snapshot_failure", "rerank_timeout"]
+    assert seen[1][1]["severity"] == "warning"
+
+
 def test_successful_backup_does_not_increment_failures(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

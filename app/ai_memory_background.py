@@ -7,6 +7,7 @@ import io
 import json
 import os
 import socket
+import ssl
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
@@ -3781,27 +3782,62 @@ def _run_backup(reason: str = "manual") -> dict[str, Any]:
         )
 
 
+def _qdrant_archive_context() -> ssl.SSLContext | None:
+    if not bool(getattr(rt, "QDRANT_HTTPS", False)):
+        return None
+    ca = Path(str(getattr(rt, "QDRANT_CA", "") or ""))
+    context = (
+        ssl.create_default_context(cafile=str(ca))
+        if ca.is_file()
+        else ssl.create_default_context()
+    )
+    if not bool(getattr(rt, "QDRANT_TLS_VERIFY_HOSTNAME", True)):
+        context.check_hostname = False
+    return context
+
+
 def _maybe_qdrant_snapshot(now: datetime | None = None) -> Any | None:
-    """Create a weekly Qdrant snapshot and prune older ones; never fail the archive backup."""
+    """Create a weekly Qdrant snapshot, archive a copy, and prune old ones."""
     days = int(getattr(rt, "QDRANT_SNAPSHOT_DAYS", 0) or 0)
     client = getattr(rt, "QDRANT_CLIENT", None)
     state = getattr(rt, "QDRANT_SNAPSHOT_STATE", None)
     if days <= 0 or client is None or state is None:
         return None
     moment = now or datetime.now(UTC)
+    keep = int(getattr(rt, "QDRANT_SNAPSHOT_KEEP", 2) or 2)
     try:
         if not rt.backup_lib.snapshot_due(Path(state), days, now=moment):
             return None
-        snap = rt.backup_lib.create_collection_snapshot(
-            client,
-            rt.COLLECTION,
-            keep=int(getattr(rt, "QDRANT_SNAPSHOT_KEEP", 2) or 2),
-        )
+        snap = rt.backup_lib.create_collection_snapshot(client, rt.COLLECTION, keep=keep)
+        archive_dir = getattr(rt, "QDRANT_SNAPSHOT_DIR", None)
+        archive_path = ""
+        archive_bytes = 0
+        if archive_dir is not None:
+            scheme = "https" if bool(getattr(rt, "QDRANT_HTTPS", False)) else "http"
+            host = getattr(rt, "QDRANT_HOST", "")
+            port = getattr(rt, "QDRANT_PORT", 6333)
+            base_url = f"{scheme}://{host}:{port}"
+            archived, archive_bytes = rt.backup_lib.archive_snapshot(
+                rt.COLLECTION,
+                str(getattr(snap, "name", "")),
+                Path(archive_dir),
+                base_url=base_url,
+                api_key=os.getenv("AI_MEMORY_QDRANT_API_KEY", ""),
+                ssl_context=_qdrant_archive_context(),
+                keep=keep,
+            )
+            archive_path = str(archived)
     except Exception as exc:  # noqa: BLE001 - keep daily archive backup independent
         try:
             rt.backup_lib.record_snapshot(Path(state), moment, ok=False, error=str(exc))
         except Exception:
             rt.logger.warning("qdrant snapshot state write failed", exc_info=True)
+        try:
+            from app import metrics
+
+            metrics.record_qdrant_snapshot_failure()
+        except Exception:
+            rt.logger.debug("qdrant snapshot metric failed", exc_info=True)
         rt.logger.warning("qdrant snapshot failed: %s", exc)
         return None
     rt.backup_lib.record_snapshot(
@@ -3812,9 +3848,11 @@ def _maybe_qdrant_snapshot(now: datetime | None = None) -> Any | None:
         size=int(getattr(snap, "size", 0) or 0),
     )
     rt.logger.info(
-        "qdrant snapshot ok name=%s bytes=%s",
+        "qdrant snapshot ok name=%s bytes=%s archive=%s archive_bytes=%s",
         getattr(snap, "name", ""),
         getattr(snap, "size", 0),
+        archive_path,
+        archive_bytes,
     )
     return snap
 

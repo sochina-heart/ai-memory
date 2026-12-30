@@ -5,6 +5,7 @@ import sqlite3
 import ssl
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,6 +20,7 @@ from app.backup import (
     apply_scheme,
     archive_memories,
     archive_name,
+    archive_snapshot,
     build_archive,
     chunk_spans,
     create_collection_snapshot,
@@ -1059,3 +1061,46 @@ def test_qdrant_snapshot_state_due_and_prune(tmp_path: Path) -> None:
     snap = create_collection_snapshot(client, "ai-memory-v5", keep=1, timeout_s=1, poll_s=0.01)
     assert snap.name == "new.snapshot"
     assert client.deleted == ["old.snapshot"]
+
+
+def test_archive_snapshot_downloads_and_prunes_old_copies(tmp_path: Path) -> None:
+    old = tmp_path / "old.snapshot"
+    old.write_bytes(b"old")
+    os.utime(old, (1_600_000_000, 1_600_000_000))
+
+    class Response:
+        def __enter__(self) -> "Response":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def read(self, size: int = -1) -> bytes:
+            if self.done:
+                return b""
+            self.done = True
+            return b"new-snapshot"
+
+        done = False
+
+    seen: list[Any] = []
+
+    def opener(request: Any) -> Response:
+        seen.append(request)
+        return Response()
+
+    path, size = archive_snapshot(
+        "ai-memory-v5",
+        "new.snapshot",
+        tmp_path,
+        base_url="https://qdrant:6333/",
+        api_key="secret",
+        opener=opener,
+        keep=1,
+    )
+    assert path == tmp_path / "new.snapshot"
+    assert path.read_bytes() == b"new-snapshot"
+    assert size == len(b"new-snapshot")
+    assert not old.exists()
+    assert seen[0].full_url == "https://qdrant:6333/collections/ai-memory-v5/snapshots/new.snapshot"
+    assert seen[0].get_header("Api-key") == "secret"

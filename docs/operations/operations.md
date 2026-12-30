@@ -13,7 +13,7 @@
 | 向量库 | Qdrant，REST `6333` / gRPC `6334`，TLS；正式环境 `192.168.0.100:6333`，collection `ai-memory-v5` |
 | 监听 | 默认 `127.0.0.1:8765`；正式环境对外由反代提供 HTTPS 8765（API / MCP），页面由独立 nginx 8443 提供 `ai-memory-web` |
 | TLS | 服务端证书与私钥路径见 `AI_MEMORY_TLS_CERT` / `AI_MEMORY_TLS_KEY`；签发 CA 需同步给客户端做链校验，见 [Linux 集成](../guides/client-integration-linux.md) 与 [CLI 说明](../guides/cli.md) |
-| 日志 | `<app-dir>/logs/service.out.log`（systemd stdout，由 `/etc/logrotate.d/ai-memory-mcp` 按日 copytruncate 轮转，模板见 `scripts/logrotate-ai-memory-mcp.conf`）、`logs/ai-memory-mcp.log`（按日轮转，gzip，默认保留 30 天） |
+| 日志 | `<app-dir>/logs/service.out.log`（systemd stdout，由 `/etc/logrotate.d/ai-memory-mcp` 按日 copytruncate 轮转，模板见 `scripts/logrotate-ai-memory-mcp.conf`，`deploy-backend.sh` 部署时自动安装）、`logs/ai-memory-mcp.log`（按日轮转，gzip，默认保留 30 天） |
 
 ### Qdrant 访问地址
 
@@ -258,7 +258,7 @@ curl -sk -X POST https://<memory-host>:8765/mcp \
 - `memory_restore` 按归档回退：记忆按正文重算向量，图节点和关系用 `graph.json` 回放；本地没有归档时从远端分片下载，`.partial` 下次续传；不传名字用最新一份。正文相同的点不动，缺的和改过的写回。
 - S3 用 SigV4，默认 path-style，填 `AI_MEMORY_S3_ENDPOINT`、`AI_MEMORY_S3_BUCKET`、`AI_MEMORY_S3_ACCESS_KEY`、`AI_MEMORY_S3_SECRET_KEY`，区域默认 `us-east-1`。FTP 填 `AI_MEMORY_FTP_HOST`、`AI_MEMORY_FTP_USER`、`AI_MEMORY_FTP_PASSWORD`、`AI_MEMORY_FTP_DIR`，默认被动模式端口 21；FTPS 始终校验服务器证书与主机名，自签证书用 `AI_MEMORY_BACKUP_CA_FILE` 指定 CA。WebDAV 填 `AI_MEMORY_WEBDAV_URL`、`AI_MEMORY_WEBDAV_USER`、`AI_MEMORY_WEBDAV_PASSWORD`，上传前对目录发 MKCOL。
 - `AI_MEMORY_BACKUP_INTERVAL` 大于 0 时按秒数后台重复，0 表示只在调用 `memory_backup` 时跑；`AI_MEMORY_BACKUP_AT=01:00` 按本地时刻每天跑一次，优先于间隔。距上次成功满 24 小时且 CPU / 内存低于 `AI_MEMORY_BACKUP_MAX_CPU` / `AI_MEMORY_BACKUP_MAX_MEM`（默认各 50%）时提前补跑；满 48 小时不再看负载立刻备份。成功才更新 `data/backup-state.json` 的 `last_ok`，上传失败只留本地归档，15 分钟后重试。
-- 每日备份成功后按 `AI_MEMORY_QDRANT_SNAPSHOT_DAYS`（默认 7 天）补做一次 Qdrant 集合快照，快照由 Qdrant 落在其 snapshots 目录，只保留最近 `AI_MEMORY_QDRANT_SNAPSHOT_KEEP`（默认 2）份；状态写 `data/qdrant-snapshot-state.json`，`memory_health` 返回 `qdrant_snapshot_last_ok` / `qdrant_snapshot_age_hours` / `qdrant_snapshot_last_error` / `qdrant_snapshot_overdue`。快照失败不影响当日归档备份，下次备份再重试。
+- 每日备份成功后按 `AI_MEMORY_QDRANT_SNAPSHOT_DAYS`（默认 7 天）补做一次 Qdrant 集合快照，快照由 Qdrant 落在其 snapshots 目录，并下载一份到 `AI_MEMORY_QDRANT_SNAPSHOT_DIR`（默认 `data/backups/qdrant`），两处都只保留最近 `AI_MEMORY_QDRANT_SNAPSHOT_KEEP`（默认 2）份；状态写 `data/qdrant-snapshot-state.json`，`memory_health` 返回 `qdrant_snapshot_last_ok` / `qdrant_snapshot_age_hours` / `qdrant_snapshot_last_error` / `qdrant_snapshot_overdue`。快照失败不影响当日归档备份，下次备份再重试，并递增 `ai_memory_qdrant_snapshot_failures_total`、触发 `qdrant_snapshot_failure` 告警；`/metrics` 另给 `ai_memory_qdrant_snapshot_overdue` 和 `ai_memory_qdrant_snapshot_age_seconds`。重排超时会触发 `rerank_timeout` 告警。
 - 只支持 `AI_MEMORY_VECTOR_STORE=qdrant`，核心记忆版本回退也依赖 Qdrant。
 
 ### Graphiti 图库备份

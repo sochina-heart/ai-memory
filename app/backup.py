@@ -1502,6 +1502,70 @@ def create_collection_snapshot(
     return target
 
 
+def archive_snapshot(
+    collection: str,
+    snapshot_name: str,
+    directory: Path,
+    *,
+    base_url: str,
+    api_key: str = "",
+    ssl_context: ssl.SSLContext | None = None,
+    opener: Callable[[urllib.request.Request], Any] | None = None,
+    timeout: float = 300.0,
+    keep: int = 2,
+) -> tuple[Path, int]:
+    """Download one Qdrant snapshot into the NAS backup directory and prune old copies."""
+    name = Path(snapshot_name).name
+    if not name or not name.endswith(".snapshot"):
+        raise BackupError("qdrant snapshot name is invalid")
+    base = (base_url or "").strip().rstrip("/")
+    if not base:
+        raise BackupError("qdrant snapshot archive needs a base URL")
+    url = (
+        f"{base}/collections/{urllib.parse.quote(collection, safe='')}"
+        f"/snapshots/{urllib.parse.quote(name, safe='')}"
+    )
+    headers = {"User-Agent": "ai-memory-backup/1"}
+    if api_key:
+        headers["api-key"] = api_key
+    request = urllib.request.Request(url, headers=headers, method="GET")
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / name
+    part = directory / (name + ".part")
+    try:
+        if opener is not None:
+            response = opener(request)
+        else:
+            response = urllib.request.urlopen(  # nosemgrep
+                request, context=ssl_context, timeout=timeout
+            )
+        with response:
+            with part.open("wb") as out:
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+        part.replace(target)
+    except Exception as exc:  # noqa: BLE001 - keep caller state on download failure
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise BackupError(f"qdrant snapshot archive failed: {type(exc).__name__}") from exc
+    copies = sorted(
+        directory.glob("*.snapshot"), key=lambda path: path.stat().st_mtime, reverse=True
+    )
+    keep_count = max(1, int(keep))
+    for old in copies[keep_count:]:
+        if old != target:
+            try:
+                old.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("qdrant snapshot archive prune failed path=%s", old, exc_info=True)
+    return target, target.stat().st_size
+
+
 def newest_archive_time(directory: Path) -> datetime | None:
     """Fallback while no state file exists: the freshest local archive wins."""
     try:
