@@ -20,6 +20,7 @@ SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
 API_BASE="${API_BASE:-https://localhost:8765}"
 API_CA_FILE="${API_CA_FILE-$REMOTE_ROOT/certs/ai-memory-ca.crt}"
 SERVICE="${SERVICE:-ai-memory-mcp.service}"
+DEPLOY_KEEP_BACKUPS="${DEPLOY_KEEP_BACKUPS:-5}"
 
 shquote() {
     local escaped="${1//\'/\'\\\'\'}"
@@ -82,7 +83,7 @@ fi
 if [ "$SKIP_BACKUP" -eq 0 ]; then
     echo
     echo "[2/5] 备份远端代码与数据..."
-    ssh "${SSH_OPTS[@]}" "$TARGET" "bash -s -- $(shquote "$REMOTE_ROOT") $(shquote "$TIMESTAMP")" <<'REMOTE'
+    ssh "${SSH_OPTS[@]}" "$TARGET" "bash -s -- $(shquote "$REMOTE_ROOT") $(shquote "$TIMESTAMP") $(shquote "$DEPLOY_KEEP_BACKUPS")" <<'REMOTE'
 set -e
 cd "$1"
 cp -a app "app.bak-$2"
@@ -92,8 +93,20 @@ for f in data/secrets.sqlite data/secrets.key data/secrets.key.lock \
     [ -f "$f" ] && cp -a "$f" "data.bak-$2/" || true
 done
 cp -a .env "data.bak-$2/env" 2>/dev/null || true
+keep="$3"
+case "$keep" in
+    ''|*[!0-9]*) keep=5 ;;
+esac
+[ "$keep" -lt 1 ] && keep=1
+for prefix in app.bak data.bak; do
+    mapfile -t old < <(ls -1dt "$prefix"-* 2>/dev/null | tail -n +"$((keep + 1))" || true)
+    for dir in "${old[@]}"; do
+        [ -n "$dir" ] && rm -rf -- "$dir"
+    done
+done
 echo "  代码备份: $1/app.bak-$2"
 echo "  数据备份: $1/data.bak-$2"
+echo "  保留最近 ${keep} 份备份"
 REMOTE
 else
     echo

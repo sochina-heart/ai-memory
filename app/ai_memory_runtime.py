@@ -1303,6 +1303,11 @@ BACKUP_OVERDUE_AFTER = 48 * 3600.0
 BACKUP_TICK = 300.0
 BACKUP_RETRY = 900.0
 BACKUP_STATE = Path(_env("AI_MEMORY_BACKUP_STATE", str(ROOT / "data" / "backup-state.json")))
+QDRANT_SNAPSHOT_DAYS = max(0, _env_int("AI_MEMORY_QDRANT_SNAPSHOT_DAYS", 7))
+QDRANT_SNAPSHOT_KEEP = max(1, _env_int("AI_MEMORY_QDRANT_SNAPSHOT_KEEP", 2))
+QDRANT_SNAPSHOT_STATE = Path(
+    _env("AI_MEMORY_QDRANT_SNAPSHOT_STATE", str(ROOT / "data" / "qdrant-snapshot-state.json"))
+)
 # Backup audit rows share the auxiliary SQLite file with the cache and queue.
 BACKUP_HISTORY_DB = Path(_env("AI_MEMORY_SQLITE_PATH", str(ROOT / "data" / "ai-memory.sqlite")))
 # Dictionaries are display metadata; tests override this to keep the repo clean.

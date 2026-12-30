@@ -21,6 +21,7 @@ from app.backup import (
     archive_name,
     build_archive,
     chunk_spans,
+    create_collection_snapshot,
     delete_remote_archive,
     download,
     ftp_client,
@@ -38,6 +39,7 @@ from app.backup import (
     public_url,
     read_archive,
     read_sqlite_snapshot,
+    record_snapshot,
     record_success,
     remote_key_error,
     replay_actions,
@@ -45,6 +47,8 @@ from app.backup import (
     s3_object_request,
     seal_archive,
     seconds_until_local_at,
+    snapshot_due,
+    snapshot_status,
     store_ftp,
     store_ftp_chunks,
     upload,
@@ -1014,3 +1018,44 @@ def test_remote_xml_billion_laughs_raises_backup_error() -> None:
     with pytest.raises(BackupError) as excinfo:
         _xml_root(payload)
     assert str(excinfo.value) == "remote storage returned invalid XML"
+
+
+def test_qdrant_snapshot_state_due_and_prune(tmp_path: Path) -> None:
+    state = tmp_path / "snapshot-state.json"
+    now = datetime(2026, 12, 30, tzinfo=UTC)
+    assert snapshot_due(state, 7, now=now) is True
+    record_snapshot(state, now, ok=True, name="snap-1", size=123)
+    assert snapshot_due(state, 7, now=now + timedelta(days=6)) is False
+    assert snapshot_due(state, 7, now=now + timedelta(days=7)) is True
+    record_snapshot(state, now + timedelta(days=8), ok=False, error="timeout")
+    status = snapshot_status(state)
+    assert status["last_ok"] == now.isoformat()
+    assert status["last_error"] == "timeout"
+
+    class Snap:
+        def __init__(self, name: str, creation_time: str = "") -> None:
+            self.name = name
+            self.creation_time = creation_time
+            self.size = 10
+
+    class Client:
+        def __init__(self) -> None:
+            self.items = [Snap("old.snapshot", "2026-12-01")]
+            self.deleted: list[str] = []
+
+        def list_snapshots(self, collection_name: str) -> list[Snap]:
+            return list(self.items)
+
+        def create_snapshot(self, collection_name: str, wait: bool = True) -> None:
+            assert wait is False
+            self.items.append(Snap("new.snapshot", "2026-12-30"))
+
+        def delete_snapshot(
+            self, collection_name: str, snapshot_name: str, wait: bool = True
+        ) -> None:
+            self.deleted.append(snapshot_name)
+
+    client = Client()
+    snap = create_collection_snapshot(client, "ai-memory-v5", keep=1, timeout_s=1, poll_s=0.01)
+    assert snap.name == "new.snapshot"
+    assert client.deleted == ["old.snapshot"]

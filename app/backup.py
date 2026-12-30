@@ -19,6 +19,7 @@ import sqlite3
 import ssl
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1399,6 +1400,106 @@ def record_success(path: Path, when: datetime, *, name: str = "", remote: str = 
         "remote": remote,
     }
     path.write_text(json.dumps(document))
+
+
+def snapshot_status(state_path: Path) -> dict[str, Any]:
+    """Latest Qdrant snapshot metadata; missing or corrupt state stays empty."""
+    body = _load_json(state_path)
+    last_ok = body.get("last_ok")
+    last_attempt = body.get("last_attempt")
+    return {
+        "last_ok": last_ok if isinstance(last_ok, str) and last_ok else None,
+        "last_attempt": last_attempt if isinstance(last_attempt, str) else None,
+        "name": body.get("name") if isinstance(body.get("name"), str) else "",
+        "bytes": int(body.get("bytes") or 0) if isinstance(body.get("bytes"), (int, float)) else 0,
+        "last_error": body.get("last_error") if isinstance(body.get("last_error"), str) else "",
+    }
+
+
+def snapshot_due(state_path: Path, days: int, *, now: datetime | None = None) -> bool:
+    if days <= 0:
+        return False
+    moment = now or datetime.now(UTC)
+    last = parse_iso(str(snapshot_status(state_path).get("last_ok") or ""))
+    if last is None:
+        return True
+    return (moment - last).total_seconds() >= days * 86400
+
+
+def record_snapshot(
+    state_path: Path,
+    when: datetime,
+    *,
+    ok: bool,
+    name: str = "",
+    size: int = 0,
+    error: str = "",
+) -> None:
+    previous = snapshot_status(state_path)
+    stamp = when.astimezone(UTC).isoformat()
+    document = {
+        "version": 1,
+        "last_attempt": stamp,
+        "last_ok": stamp if ok else previous.get("last_ok"),
+        "name": name if ok else previous.get("name", ""),
+        "bytes": int(size) if ok else previous.get("bytes", 0),
+        "last_error": "" if ok else str(error)[:200],
+    }
+    _save_json(state_path, document)
+
+
+def create_collection_snapshot(
+    client: Any,
+    collection: str,
+    *,
+    keep: int = 2,
+    timeout_s: float = 300.0,
+    poll_s: float = 5.0,
+) -> Any:
+    """Ask Qdrant for a collection snapshot, wait for it, and prune old ones."""
+    before = {snap.name for snap in client.list_snapshots(collection_name=collection)}
+    client.create_snapshot(collection_name=collection, wait=False)
+    deadline = time.monotonic() + max(1.0, float(timeout_s))
+    target = None
+    last_error = ""
+    while True:
+        try:
+            snapshots = client.list_snapshots(collection_name=collection)
+        except Exception as exc:  # noqa: BLE001 - transient disconnect while Qdrant writes
+            last_error = f"{type(exc).__name__}: {exc}"
+            snapshots = []
+        fresh = [snap for snap in snapshots if snap.name not in before]
+        if fresh:
+            target = max(
+                fresh,
+                key=lambda snap: (
+                    str(getattr(snap, "creation_time", "") or ""),
+                    str(snap.name),
+                ),
+            )
+            break
+        if time.monotonic() >= deadline:
+            detail = f" ({last_error})" if last_error else ""
+            raise BackupError(f"qdrant snapshot timed out{detail}")
+        time.sleep(max(0.1, float(poll_s)))
+    snapshots = client.list_snapshots(collection_name=collection)
+    ordered = sorted(
+        snapshots,
+        key=lambda snap: (
+            str(getattr(snap, "creation_time", "") or ""),
+            str(snap.name),
+        ),
+        reverse=True,
+    )
+    keep_count = max(1, int(keep))
+    for old in ordered[keep_count:]:
+        if old.name == target.name:
+            continue
+        try:
+            client.delete_snapshot(collection_name=collection, snapshot_name=old.name, wait=True)
+        except Exception:
+            logger.warning("qdrant old snapshot delete failed name=%s", old.name, exc_info=True)
+    return target
 
 
 def newest_archive_time(directory: Path) -> datetime | None:

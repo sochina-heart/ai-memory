@@ -3736,6 +3736,7 @@ def _run_backup(reason: str = "manual") -> dict[str, Any]:
             rt.backup_lib.record_success(
                 rt.BACKUP_STATE, datetime.now(UTC), name=name, remote=remote
             )
+            _maybe_qdrant_snapshot()
             rt.logger.info(
                 "backup archive name=%s bytes=%s memories=%s graph_nodes=%s graph_relationships=%s",
                 name,
@@ -3778,6 +3779,66 @@ def _run_backup(reason: str = "manual") -> dict[str, Any]:
             finished_at=datetime.now(UTC),
             **entry,
         )
+
+
+def _maybe_qdrant_snapshot(now: datetime | None = None) -> Any | None:
+    """Create a weekly Qdrant snapshot and prune older ones; never fail the archive backup."""
+    days = int(getattr(rt, "QDRANT_SNAPSHOT_DAYS", 0) or 0)
+    client = getattr(rt, "QDRANT_CLIENT", None)
+    state = getattr(rt, "QDRANT_SNAPSHOT_STATE", None)
+    if days <= 0 or client is None or state is None:
+        return None
+    moment = now or datetime.now(UTC)
+    try:
+        if not rt.backup_lib.snapshot_due(Path(state), days, now=moment):
+            return None
+        snap = rt.backup_lib.create_collection_snapshot(
+            client,
+            rt.COLLECTION,
+            keep=int(getattr(rt, "QDRANT_SNAPSHOT_KEEP", 2) or 2),
+        )
+    except Exception as exc:  # noqa: BLE001 - keep daily archive backup independent
+        try:
+            rt.backup_lib.record_snapshot(Path(state), moment, ok=False, error=str(exc))
+        except Exception:
+            rt.logger.warning("qdrant snapshot state write failed", exc_info=True)
+        rt.logger.warning("qdrant snapshot failed: %s", exc)
+        return None
+    rt.backup_lib.record_snapshot(
+        Path(state),
+        moment,
+        ok=True,
+        name=str(getattr(snap, "name", "")),
+        size=int(getattr(snap, "size", 0) or 0),
+    )
+    rt.logger.info(
+        "qdrant snapshot ok name=%s bytes=%s",
+        getattr(snap, "name", ""),
+        getattr(snap, "size", 0),
+    )
+    return snap
+
+
+def _qdrant_snapshot_health() -> dict[str, Any]:
+    days = int(getattr(rt, "QDRANT_SNAPSHOT_DAYS", 0) or 0)
+    state = getattr(rt, "QDRANT_SNAPSHOT_STATE", None)
+    status = (
+        rt.backup_lib.snapshot_status(Path(state))
+        if state is not None
+        else {"last_ok": None, "last_error": "", "name": "", "bytes": 0}
+    )
+    last = rt.backup_lib.parse_iso(str(status.get("last_ok") or ""))
+    age_hours = None
+    if last is not None:
+        age_hours = round((datetime.now(UTC) - last).total_seconds() / 3600.0, 1)
+    overdue = bool(days > 0 and (last is None or (age_hours or 0.0) > days * 24.0))
+    return {
+        "qdrant_snapshot_days": days,
+        "qdrant_snapshot_last_ok": status.get("last_ok"),
+        "qdrant_snapshot_age_hours": age_hours,
+        "qdrant_snapshot_last_error": status.get("last_error") or "",
+        "qdrant_snapshot_overdue": overdue,
+    }
 
 
 def _scheduled_backup(reason: str) -> bool:
@@ -4469,6 +4530,7 @@ def memory_health() -> dict[str, Any]:
             ),
             "backup_max_cpu": rt.BACKUP_MAX_CPU,
             "backup_max_mem": rt.BACKUP_MAX_MEM,
+            **_qdrant_snapshot_health(),
             "distill_queue": rt._DISTILL_QUEUE.name,
             "distill_queued": distill_queued,
             "graphiti_queue": graphiti_queue_health(),
