@@ -213,6 +213,23 @@ def _scripted_llm(response: str) -> FakeLLM:
     return llm
 
 
+def test_run_filters_noise_queries_before_model_and_reports_empty_error() -> None:
+    good = _record_gap("这个项目的部署目录在哪里", days_ago=1)
+    _record_gap("soft", days_ago=0)
+    _record_gap("You are running as a local coding agent for a workspace", days_ago=0)
+    llm = FakeLLM()
+    llm.responses = ["", ""]
+
+    result = gap_clusters.run(llm=llm)
+
+    assert result["meta"]["source_count"] == 1
+    assert result["meta"]["fallback"] is True
+    assert result["meta"]["error"] == "empty"
+    assigned = [gap_id for cluster in result["clusters"] for gap_id in cluster["gap_ids"]]
+    assert assigned == [good]
+    assert len(llm.calls) == 2
+
+
 def test_repeat_run_same_input_keeps_the_same_input_digest() -> None:
     _record_gap("同一个查询", days_ago=1)
     _record_gap("另一个查询", days_ago=0)

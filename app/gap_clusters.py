@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 import time
 from datetime import datetime
@@ -29,6 +30,15 @@ _QUERY_CAP = 300
 _LABEL_CAP = 40
 _SUGGEST_CAP = 200
 _MAX_CLUSTERS = 30
+_NOISE_MARKERS = (
+    "you are running as",
+    "you are an ai",
+    "local coding agent",
+    "system prompt",
+    "[new comment]",
+    "assigned issue id",
+)
+_SHORT_TOKEN = re.compile(r"[a-zA-Z0-9_./:-]{1,4}")
 
 _SYSTEM = "你是记忆检索缺口分析助手。只输出 JSON 对象，不要 markdown 或额外解释。"
 _PROMPT = """下面是一批检索后没有命中或分数过低的查询。请按主题聚类，并指出知识库里缺什么。
@@ -199,6 +209,19 @@ def _record_result(result: dict[str, Any]) -> None:
         )
 
 
+def _is_noise_query(value: Any) -> bool:
+    """Drop prompts and single-token probes that only add noise to clustering."""
+    text = " ".join(str(value or "").split())
+    if not text:
+        return True
+    lower = text.lower()
+    if any(marker in lower for marker in _NOISE_MARKERS):
+        return True
+    if len(text) > 400:
+        return True
+    return bool(_SHORT_TOKEN.fullmatch(text))
+
+
 def _line(gap: dict[str, Any]) -> str:
     query = diag.clean_text(gap.get("query"), _QUERY_CAP)
     return (
@@ -317,11 +340,15 @@ def _build_report(
 
 def run(*, llm: Any | None = None) -> dict[str, Any]:
     """Cluster the recent gaps once. Reports only; no memory write."""
-    gaps = gap_log.recent(
-        rt.BACKUP_HISTORY_DB,
-        days=int(rt.GAP_CLUSTER_DAYS),
-        limit=int(rt.GAP_CLUSTER_LIMIT),
-    )
+    gaps = [
+        gap
+        for gap in gap_log.recent(
+            rt.BACKUP_HISTORY_DB,
+            days=int(rt.GAP_CLUSTER_DAYS),
+            limit=int(rt.GAP_CLUSTER_LIMIT),
+        )
+        if not _is_noise_query(gap.get("query"))
+    ]
     started = time.perf_counter()
     model = str(getattr(rt, "LLM_MODEL", "") or "")
     if not gaps:
@@ -359,16 +386,22 @@ def run(*, llm: Any | None = None) -> dict[str, Any]:
     fallback = False
     error = ""
     clusters: list[dict[str, Any]] | None = None
-    try:
-        raw = diag.chat(client_llm, _SYSTEM, _PROMPT.format(lines=lines), task="gap_cluster")
-    except Exception as exc:  # noqa: BLE001 - one batch failure falls back
-        rt.logger.warning("gap cluster model failed: %s", type(exc).__name__)
+    valid_ids = {int(gap["id"]) for gap in gaps}
+    for _ in range(2):
         raw = ""
-        error = type(exc).__name__
-    if raw:
-        clusters = _parse_clusters(raw, {int(gap["id"]) for gap in gaps})
-        if clusters is None:
-            error = error or "parse"
+        error = ""
+        try:
+            raw = diag.chat(client_llm, _SYSTEM, _PROMPT.format(lines=lines), task="gap_cluster")
+        except Exception as exc:  # noqa: BLE001 - retry once then fall back
+            rt.logger.warning("gap cluster model failed: %s", type(exc).__name__)
+            error = type(exc).__name__
+        if raw:
+            clusters = _parse_clusters(raw, valid_ids)
+            if clusters:
+                break
+            error = "parse"
+        else:
+            error = error or "empty"
     if not clusters:
         clusters = _fallback(gaps)
         fallback = True
