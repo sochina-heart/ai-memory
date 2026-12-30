@@ -35,6 +35,7 @@
 - 技能草稿按成功次数或检索次数入选：待生成，见 [2026-12-29-pending-skill-draft-access.md](2026-12-29-pending-skill-draft-access.md)。已有后端覆盖在 `tests/test_skill_drafts.py`。
 - 技能草稿列表与详情：待生成，见 [2026-12-29-pending-skill-draft-list.md](2026-12-29-pending-skill-draft-list.md)。
 - 技能草稿按项目汇总相近 workflow：待生成，见 [2026-12-29-pending-skill-draft-merge.md](2026-12-29-pending-skill-draft-merge.md)。
+- 技能草稿只收有步骤的流程：待生成，见 [2026-12-30-pending-skill-draft-steps.md](2026-12-30-pending-skill-draft-steps.md)。
 
 ## 测试数据的标记
 

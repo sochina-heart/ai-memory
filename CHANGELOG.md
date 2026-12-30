@@ -1,5 +1,10 @@
 # 变更
 
+## 未发布 — 2026-12-30
+
+- 技能草稿只收正文带有可执行步骤的 workflow。一句约定、坑点和偏好即使检索次数达到门槛也不写草稿；重新生成会去掉这类未确认旧文件。已确认草稿仍不覆盖。待生成用例见 [docs/testing/2026-12-30-pending-skill-draft-steps.md](docs/testing/2026-12-30-pending-skill-draft-steps.md)。
+- 11:24 后端部署到 NAS 正式环境（技能草稿只收有步骤的流程）：备份 `app.bak-20261230-112405` / `data.bak-20261230-112405`，本地与远端 `app/policy.py`、`app/skill_drafts.py` 哈希一致，`ai-memory-mcp.service` active（NRestarts 0），重启后日志无 ERROR / Traceback，未带令牌的 `/dashboard/summary|dicts|backups|skill-drafts` 为 401。部署后重新生成：30 份草稿；「改文件用临时文件 + os.replace 原子替换。」已去掉。
+
 ## 未发布 — 2026-12-29
 
 - 技能草稿改为同一项目里内容接近的 workflow 合成一份：向量余弦都不低于 0.75 才并入同一组，跨项目不合并。没有向量时仍按单条写出。已确认草稿里的来源不再进入新草稿；未确认的旧单条文件在重新生成后清掉。列表「来源」在多条时显示条数，详情列出全部来源 id。待生成用例见 [docs/testing/2026-12-29-pending-skill-draft-merge.md](docs/testing/2026-12-29-pending-skill-draft-merge.md)。
