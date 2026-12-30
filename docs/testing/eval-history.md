@@ -21,6 +21,12 @@
 | 2026-12-21 20:40 | 200 + 30 | 0.945 | 0.805 | 25/30 | 1960.5ms | 3009 | 同一套题面，部署收尾后重跑。报告记录 `query_rewrite=false`、`query_rewrite_mode=rewrite`、`onnx_rerank=true`、`rerank_provider=dashscope`。p50 517.0ms；相对上一行 top1 +0.015，回归门禁 `eval_recall` 无告警 |
 | 2026-12-24 18:08 | 200 + 30 | 0.965 | 0.844 | 25/30 | 1380.1ms | 3527 | 同一套 2026-12-19 问句，只改了 gold id 和 project。分母 199，失效 gold 1 条未计入。报告 `gold_checked=true`、`gold_invalid=1`、`query_rewrite=false`、`onnx_rerank=true`、`rerank_provider=dashscope`。p50 519.1ms。与 12-21 的分母和 gold 不同，不能逐题对比 |
 | 2026-12-26 11:16 | 200 + 30 | 0.935 | 0.829 | 24/30 | 1235.4ms | 3873 | 同一套问句。2026-12-26 又修订 17 条 gold 的 project。分母 199，`gold_project_stale=0`，失效 gold 1 条未计入。未命中 13。报告 `gold_checked=true`、`gold_invalid=1`、`query_rewrite=false`、`onnx_rerank=true`、`rerank_provider=dashscope`。p50 522.5ms。与 12-24 的 gold project 和集合条数不同，不能逐题对比 |
+| 2026-12-27 05:00 | 200 + 30 | 0.930 | 0.834 | 24/30 | 2041.5ms | 3996 | 定时重跑，同一套问句与开关（`query_rewrite=false`、`onnx_rerank=true`、`rerank_provider=dashscope`）。分母 199，`gold_invalid=1`。未命中 14，p50 990.0ms。报告 `data/reports/9.json`（调度记录 `data/eval_recall/7.json`） |
+| 2026-12-28 07:34 | 200 + 30 | 0.940 | 0.839 | 24/30 | 1902.2ms | 4054 | 定时重跑，同题面同开关。未命中 12，p50 897.8ms。报告 `data/reports/10.json`（`data/eval_recall/8.json`） |
+| 2026-12-29 10:08 | 200 + 30 | 0.920 | 0.819 | 24/30 | 3236.4ms | 4127 | 定时重跑，同题面同开关。未命中 16，p50 961.4ms。回归门禁以本次为 reference。报告 `data/reports/11.json`（`data/eval_recall/9.json`） |
+| 2026-12-30 12:41 | 200 + 30 | 0.884 | 0.784 | 24/30 | 930.7ms | 4291 | 定时重跑，同题面同开关。未命中 23，p50 592.8ms。相对 12-29 基线 recall -0.035、top1 -0.035，未超过门禁 `score_drop=0.05`；相对 12-26 基线为 -0.051 / -0.045。新增未命中 7 条、恢复 0 条（7 条前次均为 rank 1，其中 2 条本次检索为空）。报告 `data/reports/12.json`（`data/eval_recall/10.json`） |
+
+12-27 至 12-30 补齐后的基线显示：题面、gold 和检索开关（`query_rewrite=false`、`onnx_rerank=true`、`rerank_provider=dashscope`）完全一致，集合从 3996 点增至 4291 点（+7.4%），recall@5 从 0.930 降到 0.884、top1 从 0.834 降到 0.784。12-28 曾回到 0.940，12-29 为 0.920，12-30 单次下降 0.035（未命中 16→23，其中 7 条新掉、0 条恢复，5 条前次 rank 1 且仍返回满 5 条，2 条检索为空）。门禁以 12-29 为基线，差值 0.035 低于 0.05 阈值所以未告警；但相对 12-26 基线已下降 0.051，应判为真实的召回下降（与集合增长同向），下一步优先排查 12-30 新增记忆对 top5 的挤占或重排结果变化，不要按延迟改善（p99 3236ms→931ms）当作质量提升。
 
 2026-12-22 与 12-23 的定时重跑得到 `recall@5 0.900 / top1 0.795`，未命中 20。这不是检索回退：其中 7 条 gold 已在 12-19、12-20 近重合并后对默认检索不可见，12-21 的 11 条未命中里已经包含这 7 条；另外一批题面仍指向已迁走的旧路径 project。所以上表不补 12-22、12-23 的分数行，也不把 `0.900` 和 12-21 的 `0.945` 直接比。2026-12-24 修订正式题面 16 条后重跑，见上表 18:08 行。失效那条的保留侧仍是 staging，默认检索看不到。
 
