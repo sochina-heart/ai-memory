@@ -2430,7 +2430,7 @@ def _memory_brief_body(
     )
     for item in ranked:
         item["rank_score"] = round(_brief_rank(item), 4)
-        if item.get("last_accessed_at"):
+        if item.get("last_accessed_at") and not rt.QUIET_READ.get():
             factor = policy.access_factor(
                 rt._parse_ts(item.get("last_accessed_at")), half_life_days=rt.ACCESS_HALF_LIFE
             )

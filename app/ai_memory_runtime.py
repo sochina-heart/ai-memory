@@ -2254,6 +2254,12 @@ def _rescore(item: dict[str, Any], key: str) -> None:
     if item.get(key) is None:
         return
     base = float(item[key])
+    if QUIET_READ.get():
+        item["access_factor"] = 1.0
+        item["quality_factor"] = 1.0
+        item["cite_factor"] = 1.0
+        item[key] = round(base, 6)
+        return
     stamp = _parse_ts(
         item.get("last_accessed_at") or item.get("updated_at") or item.get("created_at")
     )

@@ -315,3 +315,27 @@ def test_dashboard_brief_and_graph_reject_knobs(view: str) -> None:
 def test_dashboard_rejects_invalid_numbers(body: dict[str, Any]) -> None:
     status, payload = dashboard._search(body)
     assert status == 400 and payload["ok"] is False
+
+
+def test_rescore_neutralizes_history_factors_under_quiet_read() -> None:
+    item = {
+        "rrf_score": 0.5,
+        "last_accessed_at": "2020-01-01T00:00:00+00:00",
+        "cite_count": 9,
+        "confidence": 0.2,
+        "created_at": "2020-01-01T00:00:00+00:00",
+        "category": "fact",
+    }
+    token = rt.QUIET_READ.set(True)
+    try:
+        rt._rescore(item, "rrf_score")
+    finally:
+        rt.QUIET_READ.reset(token)
+    assert item["rrf_score"] == 0.5
+    assert item["access_factor"] == 1.0
+    assert item["quality_factor"] == 1.0
+    assert item["cite_factor"] == 1.0
+
+    live = dict(item)
+    rt._rescore(live, "rrf_score")
+    assert live["rrf_score"] != 0.5
