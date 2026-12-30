@@ -122,6 +122,17 @@ ssh "${SSH_OPTS[@]}" "$TARGET" \
     "find $(shquote "$REMOTE_ROOT/app") -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true"
 echo "  上传完成"
 
+# --- 3.5 安装 logrotate 配置 ---
+LOGROTATE_CONF="$ROOT/scripts/logrotate-ai-memory-mcp.conf"
+if [ -f "$LOGROTATE_CONF" ]; then
+    echo
+    echo "[3/5] 安装 logrotate 配置..."
+    sed "s#/tmp/zfsv3/sata11/18574262289/data/document/ai-memory#${REMOTE_ROOT}#g" "$LOGROTATE_CONF" \
+        | ssh "${SSH_OPTS[@]}" "$TARGET" \
+            "sudo -n tee /etc/logrotate.d/ai-memory-mcp >/dev/null && sudo -n logrotate -d /etc/logrotate.d/ai-memory-mcp >/dev/null 2>&1 || true"
+    echo "  /etc/logrotate.d/ai-memory-mcp 已更新"
+fi
+
 # --- 4. 重启服务 ---
 echo
 echo "[4/5] 重启 ${SERVICE}..."
