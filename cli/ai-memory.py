@@ -487,7 +487,7 @@ CLIENTS: dict[str, dict] = {
     "codebuddy": {
         "label": "CodeBuddy CLI",
         "config": lambda: HOME / ".codebuddy" / "settings.json",
-        "events": ("SessionStart", "UserPromptSubmit", "Stop"),
+        "events": ("SessionStart", "UserPromptSubmit", "Stop", "PreCompact"),
     },
     "workbuddy": {
         "label": "WorkBuddy",
@@ -498,7 +498,7 @@ CLIENTS: dict[str, dict] = {
     "codex": {
         "label": "Codex CLI",
         "config": lambda: HOME / ".codex" / "hooks.json",
-        "events": ("SessionStart", "Stop", "PreCompact"),
+        "events": ("SessionStart", "UserPromptSubmit", "Stop", "PreCompact"),
     },
     "trae": {
         "label": "Trae CN",
@@ -1015,6 +1015,45 @@ def _mark_done(key: str, info: dict) -> None:
         pass
 
 
+def _absorb_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _state_record(key: str) -> dict | None:
+    path = _state_file(key)
+    try:
+        if time.time() - path.stat().st_mtime >= SESSION_TTL:
+            return None
+        raw = json.loads(path.read_text(encoding="utf-8") or "{}")
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _absorb_unchanged(key: str, digest: str) -> bool:
+    """同一去重键在有效期内，且 transcript 尾部摘要没变，才跳过再次吸收。
+
+    旧 state 没有 digest 时仍按「这个 session 已经抽过」跳过，避免升级后把
+    尚未过期的会话整段再送一遍。
+    """
+    record = _state_record(key)
+    if record is None:
+        return False
+    previous = record.get("digest")
+    if not isinstance(previous, str) or not previous:
+        return True
+    return previous == digest
+
+
+def _absorb_log_fields(data: dict) -> str:
+    queued = "true" if data.get("queued") else "false"
+    text = f"facts={data.get('facts', 0)} skipped={data.get('skipped', 0)} queued={queued}"
+    reason = str(data.get("reason") or "").strip()
+    if reason:
+        text += f" reason={reason}"
+    return text
+
+
 def _outbox_path() -> Path:
     return HOOK_BASE / "outbox.jsonl"
 
@@ -1298,10 +1337,18 @@ def _outbox_flush(cli: Client, deadline: float, client: str) -> int:
             except OSError:
                 left = -1
             if key:
-                _mark_done(key, {"replayed": True})
+                replayed = str((claimed.get("args") or {}).get("transcript") or "")
+                _mark_done(
+                    key,
+                    {
+                        "replayed": True,
+                        "chars": len(replayed),
+                        "digest": _absorb_digest(replayed),
+                    },
+                )
             sent += 1
-            facts = data.get("facts", 0) if isinstance(data, dict) else 0
-            _log(client, f"outbox replayed facts={facts} pending={left}")
+            fields = _absorb_log_fields(data if isinstance(data, dict) else {})
+            _log(client, f"outbox replayed {fields} pending={left}")
         finally:
             _client_timeout(cli, previous)
 
@@ -1723,7 +1770,8 @@ def _hook_stop(
         _flush_outbox_standalone(client, deadline)
         return EXIT_OK
     key = f"{kind}:{session_id or path}"
-    if _already_done(key):
+    digest = _absorb_digest(text)
+    if _absorb_unchanged(key, digest):
         _log(client, f"skip ({event}: already absorbed)")
         _flush_outbox_standalone(client, deadline)
         return EXIT_OK
@@ -1741,7 +1789,7 @@ def _hook_stop(
     try:
         failed_any = False
         for target_key, scope_project in targets:
-            if target_key != key and _already_done(target_key):
+            if target_key != key and _absorb_unchanged(target_key, digest):
                 _log(client, f"skip ({event}: {target_key} already absorbed)")
                 continue
             args: dict = {
@@ -1765,11 +1813,14 @@ def _hook_stop(
                 failed_any = True
                 continue
             _outbox_drop(target_key)
-            _mark_done(target_key, {"project": scope_project, "chars": len(text)})
+            _mark_done(
+                target_key,
+                {"project": scope_project, "chars": len(text), "digest": digest},
+            )
             _log(
                 client,
                 f"ok event={event} project={scope_project or 'global'} chars={len(text)} "
-                f"facts={data.get('facts', 0)} skipped={data.get('skipped', 0)} "
+                f"{_absorb_log_fields(data)} "
                 f"ms={int((time.perf_counter() - started) * 1000)}",
             )
         if not failed_any:
@@ -2561,13 +2612,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.json:
                 print(dump(payload))
             else:
-                print(
-                    f"facts={payload.get('facts', 0)} skipped={payload.get('skipped', 0)} "
-                    f"({elapsed:.0f}ms)"
-                )
-                reason = payload.get("reason")
-                if reason:
-                    print(reason)
+                print(f"{_absorb_log_fields(payload)} ({elapsed:.0f}ms)")
         elif args.cmd == "review":
             action = args.review_cmd
             if not action:

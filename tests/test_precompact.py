@@ -327,8 +327,18 @@ def test_default_install_events_include_precompact_only_for_supported_clients(
         "Stop",
         "PreCompact",
     )
-    assert cli.CLIENTS["codex"]["events"] == ("SessionStart", "Stop", "PreCompact")
-    assert cli.CLIENTS["codebuddy"]["events"] == ("SessionStart", "UserPromptSubmit", "Stop")
+    assert cli.CLIENTS["codex"]["events"] == (
+        "SessionStart",
+        "UserPromptSubmit",
+        "Stop",
+        "PreCompact",
+    )
+    assert cli.CLIENTS["codebuddy"]["events"] == (
+        "SessionStart",
+        "UserPromptSubmit",
+        "Stop",
+        "PreCompact",
+    )
     assert cli.CLIENTS["workbuddy"]["events"] == ("SessionStart", "SessionEnd")
     assert cli.CLIENTS["trae"]["events"] == ("SessionStart", "Stop")
     assert cli.CLIENTS["grok"]["events"] == ("SessionStart", "Stop", "PreCompact")
@@ -353,11 +363,11 @@ def test_default_install_events_include_precompact_only_for_supported_clients(
         data = json.loads(path.read_text(encoding="utf-8"))
         hooks = data.get("hooks") or {}
         spec = cli.CLIENTS[name]
-        if name in {"claude", "codex", "grok", "cursor", "qoder"}:
+        if name in {"claude", "codebuddy", "codex", "grok", "cursor", "qoder"}:
             assert cli._event_key(spec, "PreCompact") in hooks, name
         else:
             assert cli._event_key(spec, "PreCompact") not in hooks, name
-        if name in {"claude", "codebuddy", "qoder"}:
+        if name in {"claude", "codebuddy", "codex", "qoder"}:
             assert cli._event_key(spec, "UserPromptSubmit") in hooks, name
         else:
             assert cli._event_key(spec, "UserPromptSubmit") not in hooks, name

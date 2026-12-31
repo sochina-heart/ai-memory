@@ -709,7 +709,16 @@ def test_outbox_flush_replays_raw_args_and_marks_done(hook_dirs, monkeypatch):
     assert sent == 1
     assert fake.calls == [("memory_absorb", args)]
     assert not hook_dirs.outbox.exists()
-    assert done == [("k1", {"replayed": True})]
+    assert done == [
+        (
+            "k1",
+            {
+                "replayed": True,
+                "chars": 50,
+                "digest": cli._absorb_digest(args["transcript"]),
+            },
+        )
+    ]
     log = hook_dirs.log.read_text(encoding="utf-8")
     assert "outbox replayed" in log
     assert args["transcript"] not in log
