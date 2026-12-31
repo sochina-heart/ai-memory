@@ -1,5 +1,9 @@
 # 变更
 
+## 未发布 — 2026-12-31
+
+- Stop / PreCompact 按 transcript 尾部摘要去重：同一 session 尾部没变才跳过，尾部变了再交给 `memory_absorb`。成功日志和 `ai-memory archive` 输出补上 `queued=`，响应里有 `reason` 时一并写出。CodeBuddy 默认注册 `PreCompact`，Codex 默认注册 `UserPromptSubmit`。待生成用例见 [docs/testing/2026-12-31-pending-hook-absorb.md](docs/testing/2026-12-31-pending-hook-absorb.md)。
+
 ## 未发布 — 2026-12-30
 
 - 技能草稿只收正文带有可执行步骤的 workflow。一句约定、坑点和偏好即使检索次数达到门槛也不写草稿；重新生成会去掉这类未确认旧文件。已确认草稿仍不覆盖。待生成用例见 [docs/testing/2026-12-30-pending-skill-draft-steps.md](docs/testing/2026-12-30-pending-skill-draft-steps.md)。

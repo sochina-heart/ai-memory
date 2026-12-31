@@ -112,9 +112,9 @@ ai-memory install-hooks --config ~/.windsurf/hooks.json --events SessionStart
 | 客户端 | hooks 配置 | 事件 |
 |---|---|---|
 | Claude Code | `~/.claude/settings.json` | SessionStart、UserPromptSubmit、Stop、PreCompact |
-| CodeBuddy | `~/.codebuddy/settings.json` | SessionStart、UserPromptSubmit、Stop |
+| CodeBuddy | `~/.codebuddy/settings.json` | SessionStart、UserPromptSubmit、Stop、PreCompact |
 | WorkBuddy | `%WORKBUDDY_DATA%/settings.json`（默认 `C:\WorkBuddyData\.workbuddy`） | SessionStart、SessionEnd |
-| Codex | `~/.codex/hooks.json` | SessionStart、Stop、PreCompact（需信任 hook） |
+| Codex | `~/.codex/hooks.json` | SessionStart、UserPromptSubmit、Stop、PreCompact（需信任 hook） |
 | Trae CN | `~/.trae/hooks.json` | SessionStart、Stop |
 | Grok | `~/.grok/hooks/ai-memory.json` | SessionStart、Stop、PreCompact（SessionStart 输出顶层 systemMessage；UserPromptSubmit 当前无法注入） |
 | Cursor | `~/.cursor/hooks.json`（扁平条目，camelCase 事件键） | sessionStart、stop、preCompact |
@@ -128,17 +128,19 @@ ai-memory install-hooks --config ~/.windsurf/hooks.json --events SessionStart
 - **UserPromptSubmit**：取 `prompt` 前 500 字做 `memory_search(mode=hybrid, limit=5)`，只注入
   分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。
   命中显式偏好/决策时用 `memory_add` 保守写入（`source` 带 `host:<tag>`）。Claude Code、
-  CodeBuddy 与 Qoder 默认注册；Grok 允许输出会被丢弃，不注册。
+  CodeBuddy、Codex 与 Qoder 默认注册；Grok 允许输出会被丢弃，不注册。
 - **Stop / SessionEnd**：从 payload 取 `transcript_path`（兼容 `session_file` / `rollout_path`
   等 10 个字段名），读尾部 512KB 拼出 `role: text`，截 12000 字符发给服务端
   `memory_absorb`，由模型抽 3–6 条跨会话事实以 `kind=fact` 入库；原始 transcript 不落库。
+  同一 session 里，送给 absorb 的尾部正文和上次成功入队时相同就跳过；尾部变了再抽。
+  成功日志带 `queued=`；响应里有 `reason` 时一并写出。
   开启 `absorb_global` 后会再发一次不带 project 的 `memory_absorb`，把同一段对话抽出的稳定事实同时写进 global scope；两路失败各自进 outbox。
   payload 没有 transcript 或正文不足 120 字符时静默跳过。连不上、超时或服务端拒绝时，
   把这次 `memory_absorb` 的原始参数追加到 `~/.ai-memory-hook/outbox.jsonl`（权限 `0600`，
   最多 20 条，保留 24 小时）。下一次 hook 连上后按原参数重放，成功才删掉；
   超时后的 120 秒内不重放同一条，避免服务端还在抽事实时再送一遍。
   不回假 id，不在本地做嵌入，也不缓存模型自己调用的 `memory_add`。
-- **PreCompact**：和 Stop 一样把 transcript 尾部交给 `memory_absorb`，去重键是 `precompact:<session>`，所以同一次压缩不会和稍后的 Stop 互相挡住。服务端仍然看不到客户端的 token 预算，只在客户端自己发出这个事件时才跑。`ai-memory archive` 是同一条写入路径，给没有 PreCompact 事件的客户端用。写入者是 `hook`，事实进 staging，并按审核范围进审核队列。正文不足 120 字不调用模型。
+- **PreCompact**：和 Stop 一样把 transcript 尾部交给 `memory_absorb`，去重键是 `precompact:<session>`，所以同一次压缩不会和稍后的 Stop 互相挡住。尾部正文变了会再抽。服务端仍然看不到客户端的 token 预算，只在客户端自己发出这个事件时才跑。`ai-memory archive` 是同一条写入路径，给没有 PreCompact 事件的客户端用。写入者是 `hook`，事实进 staging，并按审核范围进审核队列。正文不足 120 字不调用模型。
 
 `ai-memory review` 不带子命令时在终端里逐条看待审：`a 1` 采纳，`r 1` 拒绝，`d 1` 看版本链，`e 1 新正文` 改正文，`A` 采纳本页，`q` 退出。`review list` 列出短摘录。`review diff <id>` 走 `memory_history`。`review approve` / `reject` 可以一次带多个 id。`review edit` 走 `memory_update`，不自动采纳。检索仍用 `ai-memory search`。
 

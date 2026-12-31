@@ -12,14 +12,14 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 |---|---|---|---|---|
 | MCP `initialize.instructions` | 每次建立 MCP 连接 | playbook + core 三槽（who / where / task） | 约 2.5 KB，一次 | 客户端支持 MCP |
 | `SessionStart` hook | 每个新会话 | 只注入已填写的 core 槽 | 约 0.7 KB，一次 | 客户端支持 hook 且认 `hookSpecificOutput.additionalContext`（Grok 认顶层 `systemMessage`，Cursor 认顶层 `additional_context`） |
-| `UserPromptSubmit` hook | 每次用户提交（Claude Code / CodeBuddy 默认注册） | `memory_search` 命中前 5 条，并保守写入显式偏好/决策 | 每次一次检索 | 客户端支持 hook 且允许在提交时注入上下文 |
+| `UserPromptSubmit` hook | 每次用户提交（Claude Code / CodeBuddy / Codex / Qoder 默认注册） | `memory_search` 命中前 5 条，并保守写入显式偏好/决策 | 每次一次检索 | 客户端支持 hook 且允许在提交时注入上下文 |
 | `Stop` / `SessionEnd` hook | 会话收尾 | 把对话尾部交给 `memory_absorb` 抽事实 | 3–6 s，后台 | 客户端给出 transcript 路径 |
 
 `SessionStart` 调 `memory_core_get`，只渲染 who / where / task 里有正文的槽，按 `session_id` 24 小时去重，state 在 `~/.ai-memory-hook/state`。
 
-`UserPromptSubmit` 取 `prompt` 前 500 字做混合检索，只注入分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。Claude Code / CodeBuddy / Qoder 默认注册，Grok 不注册。
+`UserPromptSubmit` 取 `prompt` 前 500 字做混合检索，只注入分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。Claude Code / CodeBuddy / Codex / Qoder 默认注册，Grok 不注册。
 
-`Stop` / `SessionEnd` 从 payload 取 transcript 路径（兼容 `transcript_path` 等字段名），读尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`。开启 `absorb_global` 后会再发一次不带 project 的 `memory_absorb`，把同一段对话抽出的稳定事实同时写进 global scope。正文不足 120 字符、没有 transcript、同一 session 已经抽过时静默跳过；hook 不向 stdout 写内容。连不上、超时或服务端拒绝时，原始参数写入 `~/.ai-memory-hook/outbox.jsonl`（`0600`，最多 20 条，保留 24 小时），下次 hook 连上后原样重放，成功才删除。
+`Stop` / `SessionEnd` 从 payload 取 transcript 路径（兼容 `transcript_path` 等字段名），读尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`。开启 `absorb_global` 后会再发一次不带 project 的 `memory_absorb`，把同一段对话抽出的稳定事实同时写进 global scope。正文不足 120 字符、没有 transcript，或同一 session 的 transcript 尾部和上次成功入队时相同，就静默跳过；尾部变了再抽。hook 不向 stdout 写内容。成功日志带 `queued=`。连不上、超时或服务端拒绝时，原始参数写入 `~/.ai-memory-hook/outbox.jsonl`（`0600`，最多 20 条，保留 24 小时），下次 hook 连上后原样重放，成功才删除。
 
 包装脚本只转发：`exec ai-memory hook <client>`，事件由 payload 的 `hook_event_name` 决定。入口一般是 `~/bin/ai-memory`，软链到仓库的 `cli/linux/ai-memory`，再执行 `cli/ai-memory.py`；`~/.local/bin/ai-memory` 也可作为 PATH 入口。包装脚本优先用 `~/bin/ai-memory` 的绝对路径，避免客户端 hook 环境 PATH 里找不到命令。
 
@@ -30,9 +30,9 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 | 客户端 | hooks 配置 | 事件 |
 |---|---|---|
 | Claude Code | `~/.claude/settings.json` | `SessionStart`、`UserPromptSubmit`、`Stop`、`PreCompact` |
-| CodeBuddy CLI | `~/.codebuddy/settings.json` | `SessionStart`、`UserPromptSubmit`、`Stop` |
+| CodeBuddy CLI | `~/.codebuddy/settings.json` | `SessionStart`、`UserPromptSubmit`、`Stop`、`PreCompact` |
 | WorkBuddy | `$WORKBUDDY_DATA/settings.json` 或 `$WORKBUDDY_HOME/settings.json`，默认 `~/.workbuddy/settings.json` | `SessionStart`、`SessionEnd` |
-| Codex CLI | `~/.codex/hooks.json` | `SessionStart`、`Stop`、`PreCompact` |
+| Codex CLI | `~/.codex/hooks.json` | `SessionStart`、`UserPromptSubmit`、`Stop`、`PreCompact` |
 | Trae / Trae CN | `~/.trae/hooks.json`、`~/.trae-cn/hooks.json` | `SessionStart`、`Stop` |
 | Grok | `~/.grok/hooks/ai-memory.json` | `SessionStart`、`Stop`、`PreCompact` |
 | Cursor | `~/.cursor/hooks.json`（扁平条目，事件键 camelCase） | `sessionStart`、`stop`、`preCompact` |
@@ -105,7 +105,7 @@ tail -20 ~/.ai-memory-hook/hook-trace.log
 |---|---|---|
 | `skip (already injected this session)` | 同一 session 重复触发 | 无 |
 | `skip (Stop: no transcript in payload)` | 收尾 payload 没给 transcript 路径 | 看 trace 的 `keys=[...]`，把字段名补进 `_TRANSCRIPT_KEYS` |
-| `skip (Stop: already absorbed)` | 这个 session 已经抽过 | 无 |
+| `skip (Stop: already absorbed)` | 这个 session 的 transcript 尾部和上次吸收时相同 | 无 |
 | `fail (Stop: absorb 超时（8s）)` | 抽事实仍用 8 秒查询超时 | 确认 `cli/ai-memory.py` 已把 `Stop` 路径超时抬到 25 秒 |
 
 ## 已知坑
@@ -123,12 +123,12 @@ tail -20 ~/.ai-memory-hook/hook-trace.log
 |---|---|---|
 | 新会话没有核心槽 | `tail ~/.ai-memory-hook/hook.log` | 客户端没重启；Grok 的开场本来就不走这条 hook |
 | 有 `SessionStart` 但不是 core 三槽 | 包装脚本是否调 `ai-memory hook <client>`，入口是否指向本仓库 CLI | 包装脚本残留旧调用或入口指向别处 |
-| 收尾没有 `facts=` | `hook.log` 中同一 session 的 Stop 行 | 没有 transcript、正文太短或会话结束 Stop 被掐断 |
+| 收尾没有 `queued=` | `hook.log` 中同一 session 的 Stop 行 | 没有 transcript、正文太短、尾部未变而跳过，或会话结束 Stop 被掐断。`facts=0 queued=true` 表示已入队，后台还在抽 |
 | `ai-memory health` 连不上 | `config.json` 的 url、`ca` 和 pin | 地址不可达、CA 文件缺失或不受信任，或叶证书更换后指纹未更新 |
 
 ## 边界
 
-- Claude Code 与 CodeBuddy 默认注册 `UserPromptSubmit`，让普通 global / 项目记忆在每次提问时按检索结果注入；Grok 当前允许时丢弃 `UserPromptSubmit` 的 stdout，因此不注册，开场核心记忆走 MCP instructions / SessionStart。
+- Claude Code、CodeBuddy、Codex 与 Qoder 默认注册 `UserPromptSubmit`，让普通 global / 项目记忆在每次提问时按检索结果注入；Grok 当前允许时丢弃 `UserPromptSubmit` 的 stdout，因此不注册，开场核心记忆走 MCP instructions / SessionStart。
 - Grok 的 `SessionStart` 输出顶层 `{"systemMessage": "..."}`，Cursor 输出顶层 `{"additional_context": "..."}`，其余支持的客户端输出 `hookSpecificOutput.additionalContext`。
 - 原始 transcript 不入库，只入抽出来的事实。
 - Grok 的开场读走 MCP instructions；Cursor / Qoder 的 hooks 由 `install-hooks` 统一注册。

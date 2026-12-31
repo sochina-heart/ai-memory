@@ -7,10 +7,10 @@
 
 | 文件 | 注册位置 | 事件 |
 |---|---|---|
-| `ai-memory-brief-claude.sh` | `~/.claude/settings.json` → `hooks` | SessionStart、Stop |
-| `ai-memory-brief-codebuddy.sh` | `~/.codebuddy/settings.json` → `hooks` | SessionStart、Stop |
+| `ai-memory-brief-claude.sh` | `~/.claude/settings.json` → `hooks` | SessionStart、UserPromptSubmit、Stop、PreCompact |
+| `ai-memory-brief-codebuddy.sh` | `~/.codebuddy/settings.json` → `hooks` | SessionStart、UserPromptSubmit、Stop、PreCompact |
 | `ai-memory-brief-workbuddy.sh` | `~/.workbuddy/settings.json`（或 `$WORKBUDDY_DATA`） | SessionStart、SessionEnd |
-| `ai-memory-brief-codex.sh` | `~/.codex/hooks.json` → `hooks` | SessionStart、Stop |
+| `ai-memory-brief-codex.sh` | `~/.codex/hooks.json` → `hooks` | SessionStart、UserPromptSubmit、Stop、PreCompact |
 | `ai-memory-brief-trae.sh` | `~/.trae/hooks.json` → `hooks` | SessionStart、Stop |
 | `ai-memory-brief-grok.sh` | `~/.grok/hooks/ai-memory.json` → `hooks` | SessionStart、Stop、PreCompact |
 | `ai-memory-brief-cursor.sh` | `~/.cursor/hooks.json` → `hooks`（扁平条目） | sessionStart、stop、preCompact |
@@ -30,10 +30,11 @@ ai-memory install-hooks claude codex
 事件分工：
 
 - `SessionStart`：注入 core 的 who/where/task 三槽。
-- `Stop` / `SessionEnd`：读 transcript 尾部，调服务端 `memory_absorb` 抽事实入库。开启 `absorb_global`
+- `Stop` / `SessionEnd` / `PreCompact`：读 transcript 尾部，调服务端 `memory_absorb` 抽事实入库。同一 session
+  里尾部正文和上次成功入队时相同就跳过，尾部变了再抽。成功日志带 `queued=`。开启 `absorb_global`
   后会再发一次不带 project 的 `memory_absorb`，把同一段对话同时写进 global scope。
-- `UserPromptSubmit`：Claude Code / CodeBuddy 默认注册，按提问召回前 5 条；其他客户端需要时用
-  `ai-memory install-hooks <client> --events UserPromptSubmit`。
+- `UserPromptSubmit`：Claude Code / CodeBuddy / Codex / Qoder 默认注册，按提问召回前 5 条；Grok 不注册
+  （stdout 会被丢弃），其他客户端需要时用 `ai-memory install-hooks <client> --events UserPromptSubmit`。
 
 `config.example.json` 是脱敏模板，真实配置只留在 `~/.ai-memory-hook/config.json`（含 token，不入库）。
 CA 文件不存在且 `pin_sha256` 为空时拒绝连接；填了指纹才跳过链校验并核对叶证书。
