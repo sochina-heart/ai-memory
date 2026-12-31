@@ -85,7 +85,7 @@ ai-memory pin     get [who|where|task] | set <slot> "正文"（空串=清空）
 ai-memory call    <任意工具> [--args '{…}']   # 没封装的后门，@file 读 JSON
 ai-memory archive [--file PATH] [--project P] # 把对话抽成暂存事实；省略 --file 则读 stdin
 ai-memory review                              # 终端逐条审核
-ai-memory review list|diff|approve|reject|edit
+ai-memory review list|diff|approve|reject|edit [--dry-run]
 ai-memory outbox-flush                        # 重放本机 outbox；空队列立即返回，失败仍退出 0
 ai-memory hook    <client> [--event E]        # hook 总入口，读 stdin，按 hook_event_name 分流
 ai-memory install-hooks [clients…] [--dry-run] [--config PATH] [--events A,B]
@@ -146,7 +146,9 @@ ai-memory install-hooks --config ~/.windsurf/hooks.json --events SessionStart
   不回假 id，不在本地做嵌入，也不缓存模型自己调用的 `memory_add`。
 - **PreCompact**：和 Stop 一样把 transcript 尾部交给 `memory_absorb`，去重键是 `precompact:<session>`，所以同一次压缩不会和稍后的 Stop 互相挡住。尾部正文变了会再抽。服务端仍然看不到客户端的 token 预算，只在客户端自己发出这个事件时才跑。`ai-memory archive` 是同一条写入路径，给没有 PreCompact 事件的客户端用。写入者是 `hook`，事实进 staging，并按审核范围进审核队列。正文不足 120 字不调用模型。
 
-`ai-memory review` 不带子命令时在终端里逐条看待审：`a 1` 采纳，`r 1` 拒绝，`d 1` 看版本链，`e 1 新正文` 改正文，`A` 采纳本页，`q` 退出。`review list` 列出短摘录。`review diff <id>` 走 `memory_history`。`review approve` / `reject` 可以一次带多个 id。`review edit` 走 `memory_update`，不自动采纳。检索仍用 `ai-memory search`。
+`ai-memory review` 不带子命令时在终端里逐条看待审：`a 1` 采纳，`r 1` 拒绝，`d 1` 看版本链，`e 1 新正文` 改正文，`A` 采纳本页，`q` 退出。`review list` 列出短摘录。`review diff <id>` 走 `memory_history`。`review approve` / `reject` 可以一次带多个 id；加上 `--dry-run` 只列出将处理的条目，不改状态。`review edit` 走 `memory_update`，不自动采纳。检索仍用 `ai-memory search`。
+
+服务端治理脚本不走这条 CLI：`scripts/eval-recall.py affected|remap|validate|rollback` 同步题面 gold，`scripts/scope-govern.py` 默认只盘点伪项目，`scripts/conflict-batch.py` 默认只列出冲突建议。后两个写入正式库都要同时给 `--apply` 和 `--confirm`。
 
 SessionStart / UserPromptSubmit 一般输出 `{"hookSpecificOutput":{"additionalContext":…}}`；Grok 的 SessionStart 输出顶层 `{"systemMessage":…}`；Cursor 的 sessionStart 输出顶层 `{"additional_context":…}`；Stop 不输出任何内容。异常一律静默 `exit 0`，绝不弄坏客户端。
 机器标签来自 `local_host()`：合法的 `AI_MEMORY_HOST_TAG` 优先，否则读 `~/.ai-memory-hook/host-id`，再否则按发行版和主机名推断 `ws-…`。

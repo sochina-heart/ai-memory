@@ -43,7 +43,7 @@
     --out data/eval-gold-repair.json
 ```
 
-`repair` 默认不写回；确认后加 `--apply` 才改 gold id 和 project。
+`repair` 默认不写回；确认后加 `--apply` 才改 gold id 和 project。删除、合并或迁移 gold 前可用 `affected` 列出受影响题，用 `remap` 按映射改 id（默认 dry-run，`--apply` 先备份再原子写入），用 `validate` 校验，用 `rollback` 从备份恢复题面。问句和弃答集不动。
 
 参数消融用 `ablate`（同一进程扫多组 RRF/MMR，只比 top1/recall@5，不写回默认值）：
 
