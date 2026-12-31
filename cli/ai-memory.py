@@ -13,7 +13,7 @@
         timeout      秒，默认 8
         absorb_global  收尾抽取时是否再写一份到 global，默认 false
     环境变量：AI_MEMORY_MCP_URL / AI_MEMORY_TOKEN / AI_MEMORY_CA / AI_MEMORY_PIN /
-    AI_MEMORY_TIMEOUT / AI_MEMORY_ABSORB_GLOBAL
+    AI_MEMORY_TIMEOUT / AI_MEMORY_ABSORB_GLOBAL / AI_MEMORY_HOST_TAG
     注意：配置文件只放 ~/.ai-memory-hook/config.json，不要复用旧客户端目录。
 
 退出码：0 成功；2 服务端拒绝或参数错误；3 连不上、TLS 失败或鉴权失败。
@@ -108,6 +108,11 @@ LINUX_ONLY = re.compile(
     re.IGNORECASE,
 )
 HOST_RE = re.compile(r"host:([A-Za-z0-9._-]+)")
+# 显式机器 ID：<类别前缀>-<标准小写 UUID>。srv- 只用于存量远程主机，不作为环境变量合法值。
+HOST_ID_RE = re.compile(
+    r"^(?:win|linux|wsl|vm-win|vm-linux)-"
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+)
 REMOTE_PATH = re.compile(r"(/srv/|/opt/|/var/lib/)")
 DECISION_PAT = re.compile(
     r"(记住|以后都|以后再|从此|以后不|不要再|别再|不准|禁止|约定|"
@@ -116,6 +121,8 @@ DECISION_PAT = re.compile(
 )
 QUESTION_PAT = re.compile(r"[?？]$|^(怎么|什么|为什么|如何|能不能|是否|哪里|哪个)")
 _HOST_CACHE: str | None = None
+_HOST_SOURCE = "auto"
+_HOST_WARN: str | None = None
 
 
 class TransportError(RuntimeError):
@@ -860,15 +867,7 @@ def _hook_cwd(payload: dict) -> str:
     return os.getcwd()
 
 
-def local_host() -> str:
-    """机器标签 ws-（工作站）/ srv-（服务器），写进 source 供跨机器标注。"""
-    global _HOST_CACHE
-    if _HOST_CACHE:
-        return _HOST_CACHE
-    forced = os.environ.get("AI_MEMORY_HOST_TAG")
-    if forced:
-        _HOST_CACHE = forced.lower()
-        return _HOST_CACHE
+def _infer_host() -> str:
     dist, ver = "", ""
     try:
         with open("/etc/os-release") as fh:
@@ -881,7 +880,65 @@ def local_host() -> str:
     except OSError:
         dist = sys.platform
     host = (socket.gethostname() or "host").split(".")[0][:12]
-    _HOST_CACHE = f"ws-{dist}{ver}-{host}".lower() if dist else f"ws-{host}".lower()
+    return f"ws-{dist}{ver}-{host}".lower() if dist else f"ws-{host}".lower()
+
+
+def _warn_host(message: str) -> None:
+    try:
+        sys.stderr.write(message + "\n")
+    except OSError:
+        pass
+    _log("host", message)
+
+
+def _read_host_id_file() -> str:
+    try:
+        return (HOOK_BASE / "host-id").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _accept_host_id(raw: str) -> str | None:
+    candidate = raw.strip().lower()
+    if HOST_ID_RE.fullmatch(candidate):
+        return candidate
+    return None
+
+
+def local_host() -> str:
+    """机器标签：合法环境变量优先，其次本机 host-id 文件，否则按发行版和主机名推断。"""
+    global _HOST_CACHE, _HOST_SOURCE, _HOST_WARN
+    if _HOST_CACHE:
+        return _HOST_CACHE
+    forced = (os.environ.get("AI_MEMORY_HOST_TAG") or "").strip()
+    if forced:
+        accepted = _accept_host_id(forced)
+        if accepted:
+            _HOST_CACHE = accepted
+            _HOST_SOURCE = "env"
+            _HOST_WARN = None
+            return _HOST_CACHE
+        _HOST_WARN = (
+            f"AI_MEMORY_HOST_TAG 非法：{forced[:80]}，"
+            "须为 win|linux|wsl|vm-win|vm-linux 加标准小写 UUID；已回落自动推断"
+        )
+        _warn_host(_HOST_WARN)
+    stored = _read_host_id_file()
+    if stored:
+        accepted = _accept_host_id(stored)
+        if accepted:
+            _HOST_CACHE = accepted
+            _HOST_SOURCE = "file"
+            return _HOST_CACHE
+        file_warn = (
+            f"host-id 文件非法：{stored[:80]}，"
+            "须为 win|linux|wsl|vm-win|vm-linux 加标准小写 UUID；已回落自动推断"
+        )
+        _HOST_WARN = f"{_HOST_WARN}；{file_warn}" if _HOST_WARN else file_warn
+        _warn_host(file_warn)
+    inferred = _infer_host()
+    _HOST_CACHE = inferred
+    _HOST_SOURCE = "auto"
     return _HOST_CACHE
 
 
@@ -2055,6 +2112,19 @@ def _doctor_interpreter() -> dict:
     return _doctor_row("interpreter", "ok", detail)
 
 
+def _doctor_host() -> dict:
+    tag = local_host()
+    if _HOST_SOURCE == "env":
+        origin = "环境变量 AI_MEMORY_HOST_TAG"
+    elif _HOST_SOURCE == "file":
+        origin = "本机文件 ~/.ai-memory-hook/host-id"
+    else:
+        origin = "自动推断"
+    if _HOST_WARN:
+        return _doctor_row("host", "warn", f"{tag} · {origin} · {_HOST_WARN}")
+    return _doctor_row("host", "ok", f"{tag} · {origin}")
+
+
 def _doctor_launcher() -> dict:
     launcher = _ai_memory_launcher()
     path = Path(launcher)
@@ -2217,7 +2287,7 @@ def render_doctor(data: dict, elapsed: float = 0.0) -> str:
 
 def cmd_doctor(as_json: bool = False) -> int:
     started = time.perf_counter()
-    checks = [_doctor_interpreter(), _doctor_launcher()]
+    checks = [_doctor_interpreter(), _doctor_launcher(), _doctor_host()]
     try:
         cfg = load_config()
     except TransportError as exc:
@@ -2548,7 +2618,10 @@ def main(argv: list[str] | None = None) -> int:
             data, el = _call(cfg, "memory_search", body)
             _emit(data, args.json, render_search, el)
         elif args.cmd == "add":
-            body = {"text": " ".join(args.text), "source": args.source}
+            source = args.source or "cli"
+            if "host:" not in source:
+                source = f"host:{local_host()};{source}"
+            body = {"text": " ".join(args.text), "source": source}
             for key in ("project", "category", "secret_ref", "supersedes"):
                 if getattr(args, key, None):
                     body[key] = getattr(args, key)

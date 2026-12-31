@@ -1370,7 +1370,7 @@ def test_cmd_doctor_skips_service_when_config_fails(capsys, monkeypatch):
     assert cli.cmd_doctor(as_json=True) == 1
     payload = json.loads(capsys.readouterr().out)
     assert service_called == []
-    assert [row["name"] for row in payload["checks"]] == ["interpreter", "launcher", "config"]
+    assert [row["name"] for row in payload["checks"]] == ["interpreter", "launcher", "host", "config"]
 
 
 def test_doctor_render_counts_warnings_without_blocking():
