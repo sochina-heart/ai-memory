@@ -74,6 +74,24 @@ TLS 两层：
 
 直接挂 MCP 的客户端各自写端点（`~/.grok/config.toml` 的 `[mcp_servers.ai-memory]`、`~/.codex/config.toml` 的 `[mcp_servers.ai-memory]`、`~/.cursor/mcp.json` 或 `~/.config/Trae CN/User/mcp.json` 的 `mcpServers.ai-memory`）。token 只留在本机文件里，不写入仓库。
 
+## 机器 ID
+
+未设置时，客户端仍按 `/etc/os-release` 与主机名推断 `ws-…`。重装、改主机名或升级发行版会让这个标签变化，历史记忆会被当成他机。稳定标识用 `AI_MEMORY_HOST_TAG`。
+
+格式：`<类别前缀>-<标准小写 UUID>`。Linux 实体机用 `linux-`，WSL 用 `wsl-`，Linux 虚拟机用 `vm-linux-`。一台机器一个 UUID，重装后继续用同一个。WSL 与宿主 Windows 各自独立，不要共用。
+
+`scripts/ensure-host-tag.sh` 只用于 Linux 实体机、Linux 虚拟机和 WSL，不能用于原生 Windows。Windows 宿主用 `scripts/ensure-host-tag.ps1`。
+
+在仓库根目录执行：
+
+```sh
+bash scripts/ensure-host-tag.sh
+```
+
+脚本会：已有合法 ID 就复用；没有则对已确认机器写入映射表里的 ID，未知机器再生成新 UUID。随后写入 `~/.ai-memory-hook/host-id`、`~/.config/environment.d/ai-memory-host.conf`，并在 `~/.profile` 与 `~/.bashrc` 导出 `AI_MEMORY_HOST_TAG`。客户端优先读环境变量，没有时读 `host-id` 文件，所以 hook 不必等 IDE 重启也能用上新 ID。新开终端后环境变量才会进入 shell。
+
+用 `ai-memory doctor` 看 `host` 行。Windows 宿主见 [Windows 集成方案](client-integration-windows.md)。
+
 ## 安装
 
 ```sh

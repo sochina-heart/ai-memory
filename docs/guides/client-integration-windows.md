@@ -75,6 +75,28 @@ EVENT_TIMEOUT = {
 
 `absorb_global` 默认 false。设为 true 且当前目录解析出 project 时，收尾抽取会同时写项目 scope 和 global scope；失败按 scope 分别进 outbox。没有 project 时只写 global，不受该开关影响。环境变量 `AI_MEMORY_ABSORB_GLOBAL` 可覆盖配置文件。
 
+## 机器 ID
+
+未设置时，客户端仍按系统与主机名推断 `ws-…`。稳定标识用 `AI_MEMORY_HOST_TAG`。
+
+格式：`<类别前缀>-<标准小写 UUID>`。Windows 实体机用 `win-`，Windows 虚拟机用 `vm-win-`。一台机器一个 UUID，重装后继续用同一个。同一台电脑上的 Windows 与 WSL 各自独立，不要共用。
+
+原生 Windows 只用 PowerShell 脚本，不要跑 `scripts/ensure-host-tag.sh`。后者是 bash 脚本，依赖 `/proc`、`hostname -s`、`~/.profile` 和 `environment.d`，在 Windows 命令行里不能用。
+
+在仓库根目录执行：
+
+```powershell
+powershell -File scripts/ensure-host-tag.ps1
+```
+
+若执行策略拦截，改用：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/ensure-host-tag.ps1
+```
+
+脚本会：已有合法 ID 就复用；没有则对已确认机器写入映射表里的 ID，未知机器再生成新 UUID。随后写入 `%USERPROFILE%\.ai-memory-hook\host-id`，并设置用户级环境变量。客户端优先读环境变量，没有时读 `host-id` 文件。新开的终端和 IDE 才会继承用户环境变量。用 `ai-memory doctor` 看 `host` 行。同一台电脑上的 WSL 要另开 Linux 终端跑 `bash scripts/ensure-host-tag.sh`，见 [Linux 集成方案](client-integration-linux.md)。
+
 TLS 分两层：
 
 - 有 `ca` 文件 → 严格链校验（含 SAN 主机名）。

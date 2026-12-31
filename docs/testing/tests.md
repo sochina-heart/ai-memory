@@ -38,6 +38,7 @@
 - 技能草稿只收有步骤的流程：待生成，见 [2026-12-30-pending-skill-draft-steps.md](2026-12-30-pending-skill-draft-steps.md)。
 - Stop 按 transcript 尾部再吸收：`tests/test_cli.py`；`ai-memory archive` 输出 `queued=` 与 CodeBuddy / Codex 默认事件：`tests/test_precompact.py`。
 - outbox 定时重试与 hook 早退分支补发：`tests/test_cli.py`。
+- 显式机器 ID 环境变量、非法值回落与 doctor 来源显示：待生成，见 [2026-12-31-pending-machine-id-env.md](2026-12-31-pending-machine-id-env.md)。已有 hook 写入用例在 `tests/test_cli.py`，通过 monkeypatch `local_host` 固定标签。
 
 ## 测试数据的标记
 

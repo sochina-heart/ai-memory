@@ -34,7 +34,7 @@
 - 服务端增加 `host` 字段或改变记忆库数据结构（服务端目前没有 host 字段，机器标识只在 `source` 中）。
 - 改变 `[他机:…]` / `[远程主机:…]` 的限量与保留规则（但需确认 `srv-` 前缀与远程主机判定的兼容方式，见待确认项）。
 - 让两台机器共用同一个 UUID（WSL、Windows、虚拟机各自独立生成并固定）。
-- 自动在操作系统层面写入用户环境变量（由用户自行配置）。
+- 安装 hook 时静默改写用户环境变量。需要时由用户运行脚本：Linux / WSL 用 `scripts/ensure-host-tag.sh`，原生 Windows 用 `scripts/ensure-host-tag.ps1`。bash 脚本不能用于 Windows 命令行。
 
 ## 优先级
 
@@ -110,4 +110,6 @@
 
 ## 当前状态及实现/变更记录
 
-- 2026-12-31：需求提出并落盘。只读核对现状：`AI_MEMORY_HOST_TAG` 已在 `cli/ai-memory.py:868` 支持覆盖 `local_host()`，但未提供格式校验、未在 `doctor` 显示、未写入集成文档；`memory_update` 不支持改 `source`。完成全量标签盘点（4288 条中 3395 条带 `host:`），确认 `srv-` 保留、标准 UUID、`AI_MEMORY_HOST_TAG` 与存量迁移授权；生成 4 个机器 UUID 并确认全部模糊标签归属，映射表已定。尚未实现 R2–R4，尚未写环境变量与迁移存量数据。
+- 2026-12-31：需求提出并落盘。只读核对现状：`AI_MEMORY_HOST_TAG` 已支持覆盖 `local_host()`，但未提供格式校验、未在 `doctor` 显示、未写入集成文档；`memory_update` 不支持改 `source`。完成全量标签盘点（4288 条中 3395 条带 `host:`），确认 `srv-` 保留、标准 UUID、`AI_MEMORY_HOST_TAG` 与存量迁移授权；生成 4 个机器 UUID 并确认全部模糊标签归属，映射表已定。
+- 2026-12-31：客户端落地 R2–R3。合法 `AI_MEMORY_HOST_TAG` 覆盖机器 ID；非法值回落自动推断并提示；`doctor` 显示 ID 与来源；Linux / Windows 集成文档写明设置方法。按需求不自动写入操作系统环境变量。R4 存量迁移须等各机环境变量生效后再做，避免先改库、客户端仍写旧标签。
+- 2026-12-31：用户要求提供脚本写入环境变量。新增 `scripts/ensure-host-tag.sh` / `.ps1`：有则复用，无则按映射或生成；客户端同时可读 `~/.ai-memory-hook/host-id`。R4 仍待各机 ID 生效后执行。

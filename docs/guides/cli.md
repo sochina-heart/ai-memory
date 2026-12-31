@@ -60,7 +60,7 @@ cli/
 ```
 
 优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT` / `AI_MEMORY_ABSORB_GLOBAL`
-> 配置文件 > 内置默认。`absorb_global` 默认 false；设为 true 且当前目录解析出 project 时，收尾抽取会同时写项目 scope 和 global scope；没有 project 时只写 global，不受该开关影响。配置文件只放 `~/.ai-memory-hook/config.json`，不要复用其他客户端的配置目录。
+> 配置文件 > 内置默认。机器 ID 另由 `AI_MEMORY_HOST_TAG` 指定，不进配置文件。`absorb_global` 默认 false；设为 true 且当前目录解析出 project 时，收尾抽取会同时写项目 scope 和 global scope；没有 project 时只写 global，不受该开关影响。配置文件只放 `~/.ai-memory-hook/config.json`，不要复用其他客户端的配置目录。
 
 ## TLS
 
@@ -75,7 +75,7 @@ cli/
 
 ```bash
 ai-memory health
-ai-memory doctor                              # 本机自检：解释器 / 配置 / 服务 / 各客户端 hook（含包装脚本可执行性与 SessionStart 探针）
+ai-memory doctor                              # 本机自检：解释器 / 配置 / 机器 ID / 服务 / 各客户端 hook（含包装脚本可执行性与 SessionStart 探针）
 ai-memory brief   [--project P] [--limit 6] [--offset 0]
 ai-memory search  "关键词" [--project P] [--limit 8] [--as-of YYYY-MM-DD] [--category …] [--tag …] [--mode …]
 ai-memory add     "原文" [--project P] [--category gotcha] [--tag …] [--secret-ref …] [--supersedes ID] [--valid-from …]
@@ -149,8 +149,11 @@ ai-memory install-hooks --config ~/.windsurf/hooks.json --events SessionStart
 `ai-memory review` 不带子命令时在终端里逐条看待审：`a 1` 采纳，`r 1` 拒绝，`d 1` 看版本链，`e 1 新正文` 改正文，`A` 采纳本页，`q` 退出。`review list` 列出短摘录。`review diff <id>` 走 `memory_history`。`review approve` / `reject` 可以一次带多个 id。`review edit` 走 `memory_update`，不自动采纳。检索仍用 `ai-memory search`。
 
 SessionStart / UserPromptSubmit 一般输出 `{"hookSpecificOutput":{"additionalContext":…}}`；Grok 的 SessionStart 输出顶层 `{"systemMessage":…}`；Cursor 的 sessionStart 输出顶层 `{"additional_context":…}`；Stop 不输出任何内容。异常一律静默 `exit 0`，绝不弄坏客户端。
-机器标签来自 `local_host()`（`ws-` 工作站 / `srv-` 服务器）；他机条目标注 `[他机:…]` 并限量，
-远程服务器条目标注 `[远程主机:…]` 但保留。日志 `~/.ai-memory-hook/hook.log`（>256KB 自截断），
+机器标签来自 `local_host()`：合法的 `AI_MEMORY_HOST_TAG` 优先，否则读 `~/.ai-memory-hook/host-id`，再否则按发行版和主机名推断 `ws-…`。
+合法 ID 为 `win|linux|wsl|vm-win|vm-linux` 加标准小写 UUID；非法值回落下一来源，并在 stderr、`hook.log` 和 `doctor` 里提示。
+他机条目标注 `[他机:…]` 并限量；存量 `srv-` 远程服务器标注 `[远程主机:…]` 但保留。
+`ai-memory doctor` 的 `host` 行显示当前机器 ID 及来源（环境变量、本机文件或自动推断）。
+生成或复用本机 ID：Linux / WSL 用 `scripts/ensure-host-tag.sh`，原生 Windows 用 `scripts/ensure-host-tag.ps1`。bash 脚本不能在 Windows 命令行里跑。日志 `~/.ai-memory-hook/hook.log`（>256KB 自截断），
 trace `~/.ai-memory-hook/hook-trace.log`（超过 256KB 轮转到 `hook-trace.log.1`），prompt 缓存 `~/.ai-memory-hook/hook-cache.json`。两者都是 `0600`，不记录原始 payload。
 
 `cli/windows/hooks/installed/` 与 `cli/linux/hooks/installed/` 提供脱敏示例副本；真实 token 与运行时日志 / state 只留在 `~/.ai-memory-hook/`，不入库。
