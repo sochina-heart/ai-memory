@@ -581,6 +581,14 @@ def _apply_supersede(keep_id: str, drop_id: str) -> tuple[bool, str, dict[str, A
         return False, "不能失效核心槽或受保护记忆", {}
     if rt._is_hidden(keep_payload) or rt._is_hidden(drop_payload):
         return False, "一侧记忆已失效", {}
+    try:
+        from app import eval_gold
+
+        if drop_id in eval_gold.load_live_golds():
+            return False, "失效侧仍是评测 gold，先修订题面", {}
+    except Exception:
+        rt.logger.warning("eval gold check failed for %s", drop_id, exc_info=True)
+        return False, "无法核对评测 gold，先检查题面文件", {}
     if str(keep_payload.get("user_id") or "global") != str(drop_payload.get("user_id") or "global"):
         return False, "两条记忆不在同一 scope", {}
     if not rt._acquire_write_lock("conflict_review"):
@@ -1108,6 +1116,151 @@ def decide(suggestion_id: str, decision: str) -> dict[str, Any]:
     updated = dict(suggestion)
     updated["decision"] = record
     return {"ok": True, "suggestion": updated, "applied": applied}
+
+
+_BATCH_MAX = 200
+
+
+def list_pending(action: str | None = None) -> dict[str, Any]:
+    """Undecided suggestions, optionally filtered by action. Read-only."""
+    wanted = (action or "").strip().lower()
+    if wanted and wanted not in _ACTIONS:
+        return {"ok": False, "error": "action 不在建议动作里"}
+    body = snapshot()
+    items: list[dict[str, Any]] = []
+    for item in body.get("suggestions") or []:
+        if not isinstance(item, dict):
+            continue
+        decision = item.get("decision") if isinstance(item.get("decision"), dict) else {}
+        status = str(decision.get("decision") or "")
+        if status and status != "revoked":
+            continue
+        if wanted and str(item.get("action") or "") != wanted:
+            continue
+        items.append(
+            {
+                "suggestion_id": item.get("suggestion_id"),
+                "action": item.get("action"),
+                "left_id": item.get("left_id"),
+                "right_id": item.get("right_id"),
+                "keep_id": item.get("keep_id"),
+                "drop_id": item.get("drop_id"),
+                "reason": item.get("reason"),
+            }
+        )
+    return {"ok": True, "count": len(items), "items": items, "action": wanted}
+
+
+def preview_many(suggestion_ids: list[str], decision: str) -> dict[str, Any]:
+    """Impact list for a batch decision. Does not write."""
+    verdict = (decision or "").strip().lower()
+    if verdict not in {"accepted", "dismissed"}:
+        return {"ok": False, "error": "decision must be accepted or dismissed"}
+    ids = _batch_ids(suggestion_ids)
+    if isinstance(ids, dict):
+        return ids
+    from app import eval_gold
+
+    try:
+        golds = eval_gold.load_live_golds()
+    except ValueError as exc:
+        return {"ok": False, "error": f"无法核对评测 gold：{exc}"}
+    decisions = _read_decisions()
+    items: list[dict[str, Any]] = []
+    for suggestion_id in ids:
+        suggestion = _find_suggestion(suggestion_id)
+        if suggestion is None:
+            items.append({"suggestion_id": suggestion_id, "ok": False, "error": "没有这条建议"})
+            continue
+        existing = decisions.get(suggestion_id)
+        drop_id = str(suggestion.get("drop_id") or "")
+        action = str(suggestion.get("action") or "")
+        blocked = verdict == "accepted" and action in {"supersede", "stale"} and drop_id in golds
+        items.append(
+            {
+                "suggestion_id": suggestion_id,
+                "ok": not blocked,
+                "action": action,
+                "keep_id": suggestion.get("keep_id"),
+                "drop_id": drop_id,
+                "decision": verdict,
+                "already": isinstance(existing, dict) and existing.get("decision") == verdict,
+                "eval_gold": drop_id in golds,
+                "would_apply": verdict == "accepted" and action in {"supersede", "stale"},
+                "error": "失效侧仍是评测 gold，先修订题面" if blocked else "",
+            }
+        )
+    return {
+        "ok": True,
+        "dry_run": True,
+        "decision": verdict,
+        "count": len(items),
+        "items": items,
+    }
+
+
+def decide_many(
+    suggestion_ids: list[str], decision: str, *, confirm: bool = False
+) -> dict[str, Any]:
+    """Batch decide. Without confirm this only returns the dry-run impact list."""
+    preview = preview_many(suggestion_ids, decision)
+    if not preview.get("ok"):
+        return preview
+    if not confirm:
+        return preview
+    results: list[dict[str, Any]] = []
+    succeeded = skipped = failed = 0
+    for item in preview["items"]:
+        suggestion_id = str(item.get("suggestion_id") or "")
+        if not item.get("ok"):
+            failed += 1
+            results.append(item)
+            continue
+        if item.get("already"):
+            skipped += 1
+            results.append({**item, "ok": True, "skipped": True})
+            continue
+        result = decide(suggestion_id, decision)
+        if result.get("ok"):
+            succeeded += 1
+            results.append(
+                {
+                    "suggestion_id": suggestion_id,
+                    "ok": True,
+                    "applied": result.get("applied"),
+                }
+            )
+        else:
+            failed += 1
+            results.append(
+                {
+                    "suggestion_id": suggestion_id,
+                    "ok": False,
+                    "error": result.get("error") or "处理失败",
+                }
+            )
+    return {
+        "ok": failed == 0,
+        "dry_run": False,
+        "decision": decision,
+        "succeeded": succeeded,
+        "skipped": skipped,
+        "failed": failed,
+        "results": results,
+    }
+
+
+def _batch_ids(suggestion_ids: list[str]) -> list[str] | dict[str, Any]:
+    ids: list[str] = []
+    for value in suggestion_ids:
+        text = str(value or "").strip()
+        if text and text not in ids:
+            ids.append(text)
+    if not ids:
+        return {"ok": False, "error": "suggestion_ids 不能为空"}
+    if len(ids) > _BATCH_MAX:
+        return {"ok": False, "error": f"suggestion_ids 最多 {_BATCH_MAX} 条"}
+    return ids
 
 
 def _worker() -> None:

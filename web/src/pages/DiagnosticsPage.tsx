@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   decideConflict,
+  decideConflicts,
   decideTagSuggest,
   draftGapCluster,
   applyTuningSuggest,
@@ -1060,6 +1061,10 @@ function ConflictPanel() {
     suggestion: ConflictSuggestion
     decision: 'accepted' | 'dismissed' | 'revoked'
   } | null>(null)
+  const [actionFilter, setActionFilter] = useState('')
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const [pendingBatch, setPendingBatch] = useState<'accepted' | 'dismissed' | null>(null)
+  const [batchPreview, setBatchPreview] = useState('')
 
   const refresh = useCallback(() => setReloadKey((value) => value + 1), [])
   usePoll(view?.running, refresh)
@@ -1082,10 +1087,16 @@ function ConflictPanel() {
     return () => controller.abort()
   }, [token, reloadKey, report])
 
+  const visibleSuggestions = (view?.suggestions ?? []).filter((item) =>
+    actionFilter ? item.action === actionFilter : true,
+  )
   const suggestionPage = useLocalPagination({
-    total: view?.suggestions.length ?? 0,
-    resetKey: `${report}:${textOf(view?.meta?.ran_at)}`,
+    total: visibleSuggestions.length,
+    resetKey: `${report}:${actionFilter}:${textOf(view?.meta?.ran_at)}`,
   })
+  const pendingVisible = visibleSuggestions.filter(
+    (item) => !item.decision || item.decision.decision === 'revoked',
+  )
 
   async function run() {
     setBusy(true)
@@ -1130,6 +1141,70 @@ function ConflictPanel() {
     }
   }
 
+  async function previewBatch(decision: 'accepted' | 'dismissed') {
+    const ids = pendingVisible
+      .filter((item) => selected.has(item.suggestion_id))
+      .map((item) => item.suggestion_id)
+    if (ids.length === 0) {
+      setNotice('先勾选待处理的建议。')
+      return
+    }
+    setBusy(true)
+    try {
+      const next = await decideConflicts(
+        ids,
+        decision,
+        token,
+        false,
+        view?.selected_report || undefined,
+      )
+      const rows = next.batch?.items ?? []
+      const blocked = rows.filter((item) => !item.ok)
+      setBatchPreview(
+        `将${decision === 'accepted' ? '确认' : '忽略'} ${rows.length} 条` +
+          (blocked.length ? `，其中 ${blocked.length} 条因评测 gold 被拦住` : '') +
+          `：${rows
+            .slice(0, 6)
+            .map((item) => item.suggestion_id)
+            .join('、')}${rows.length > 6 ? '…' : ''}。确认后才会写入。`,
+      )
+      setPendingBatch(decision)
+      setError(null)
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submitBatch() {
+    if (!pendingBatch) return
+    const ids = pendingVisible
+      .filter((item) => selected.has(item.suggestion_id))
+      .map((item) => item.suggestion_id)
+    setBusy(true)
+    try {
+      const next = await decideConflicts(
+        ids,
+        pendingBatch,
+        token,
+        true,
+        view?.selected_report || undefined,
+      )
+      setView(next)
+      setSelected(new Set())
+      setPendingBatch(null)
+      setError(null)
+      setNotice(
+        `批量完成，成功 ${next.batch?.succeeded ?? 0} 条，跳过 ${next.batch?.skipped ?? 0} 条，失败 ${next.batch?.failed ?? 0} 条。`,
+      )
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (error) return <Banner tone="bad" text={error} />
   if (!view) return <p className="empty">{loading ? '正在读取…' : '还没有冲突巡检数据。'}</p>
 
@@ -1154,6 +1229,17 @@ function ConflictPanel() {
             </select>
           </label>
         ) : null}
+        <label className="diag-select">
+          动作
+          <select value={actionFilter} onChange={(event) => setActionFilter(event.target.value)}>
+            <option value="">全部</option>
+            {Object.entries(ACTION_LABEL).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
         <Button variant="primary" disabled={busy || view.running} onClick={run}>
           {view.running ? '巡检中…' : '运行冲突巡检'}
         </Button>
@@ -1195,13 +1281,32 @@ function ConflictPanel() {
         className="diag-card"
         actions={<span className="diag-count">{view.suggestions.length} 条</span>}
       >
-        {view.suggestions.length === 0 ? (
-          <DiagEmpty title="还没有建议" hint="先运行一次巡检。" />
+        {visibleSuggestions.length === 0 ? (
+          <DiagEmpty title="还没有建议" hint="先运行一次巡检，或换一个动作过滤。" />
         ) : (
           <>
+            <div className="batch-toolbar" role="group" aria-label="批量处理冲突建议">
+              <span className="batch-count">已选 {selected.size} 条</span>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy || selected.size === 0}
+                onClick={() => void previewBatch('accepted')}
+              >
+                批量确认
+              </Button>
+              <Button
+                size="sm"
+                disabled={busy || selected.size === 0}
+                onClick={() => void previewBatch('dismissed')}
+              >
+                批量忽略
+              </Button>
+            </div>
             <div className="diag-table">
               <table className="diag-table-inner">
                 <colgroup>
+                  <col style={{ width: '36px' }} />
                   <col style={{ width: '84px' }} />
                   <col style={{ width: '96px' }} />
                   <col style={{ width: '26%' }} />
@@ -1211,6 +1316,7 @@ function ConflictPanel() {
                 </colgroup>
                 <thead>
                   <tr>
+                    <th aria-label="选择" />
                     <th>动作</th>
                     <th>来源</th>
                     <th>建议</th>
@@ -1220,10 +1326,27 @@ function ConflictPanel() {
                   </tr>
                 </thead>
                 <tbody>
-                  {view.suggestions
+                  {visibleSuggestions
                     .slice(suggestionPage.start, suggestionPage.start + suggestionPage.pageSize)
                     .map((item) => (
                       <tr key={item.suggestion_id}>
+                        <td>
+                          {!item.decision || item.decision.decision === 'revoked' ? (
+                            <input
+                              type="checkbox"
+                              checked={selected.has(item.suggestion_id)}
+                              onChange={() =>
+                                setSelected((current) => {
+                                  const next = new Set(current)
+                                  if (next.has(item.suggestion_id)) next.delete(item.suggestion_id)
+                                  else next.add(item.suggestion_id)
+                                  return next
+                                })
+                              }
+                              aria-label={`选择 ${item.suggestion_id}`}
+                            />
+                          ) : null}
+                        </td>
                         <td>
                           <Tag tone={actionTone(item.action)}>
                             {ACTION_LABEL[item.action] ?? item.action}
@@ -1383,6 +1506,17 @@ function ConflictPanel() {
           busy={busy}
           onConfirm={submit}
           onCancel={() => setPending(null)}
+        />
+      ) : null}
+      {pendingBatch ? (
+        <ConfirmDialog
+          title={pendingBatch === 'accepted' ? '确认批量处理建议' : '确认批量忽略建议'}
+          body={batchPreview}
+          confirmLabel={pendingBatch === 'accepted' ? '确认' : '忽略'}
+          danger={pendingBatch === 'accepted'}
+          busy={busy}
+          onConfirm={() => void submitBatch()}
+          onCancel={() => setPendingBatch(null)}
         />
       ) : null}
     </div>

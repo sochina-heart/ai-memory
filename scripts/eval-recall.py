@@ -22,10 +22,18 @@
     .runtime/venv/bin/python scripts/eval-recall.py repair \\
         --questions <本地目录>/questions.json \\
         --out data/eval-gold-repair.json
+    .runtime/venv/bin/python scripts/eval-recall.py remap \\
+        --questions <本地目录>/questions.json \\
+        --map-file data/eval-gold-map.json
+    .runtime/venv/bin/python scripts/eval-recall.py rollback \\
+        --questions <本地目录>/questions.json \\
+        --backup <本地目录>/questions.json.bak-YYYYMMDD-HHMMSS
 
 `ablate` 在同一个进程里扫多组 RRF/MMR 参数，只比 top1/recall@5，不写回默认值。
 `inspect` 只读核对每条 gold 是否仍可见。`repair` 默认只出对照；
 加上 `--apply` 才改题面里的 gold id 和 project，问句不动。
+`affected` 列出受影响 gold。`remap` 按映射改 gold，默认 dry-run；`--apply` 先备份再原子写入。
+`validate` 校验题面。`rollback` 只从备份恢复题面文件。
 
 题面由记忆正文反向生成，所以召回天然偏高：这是回归标尺，不是绝对质量分。
 报告里同时记集合条数、模型名和 git 版本，跨版本比较前先看这三项是否一致。
@@ -51,7 +59,10 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from app import ai_memory_runtime as rt  # noqa: E402
-from app import policy  # noqa: E402
+from app import (  # noqa: E402
+    eval_gold,
+    policy,
+)
 
 _MIN_CHARS = 30
 _MAX_CHARS = 600
@@ -407,8 +418,7 @@ def _question_for(llm: Any, row: dict[str, Any]) -> tuple[str, int]:
 
 
 def _write(path: Path, body: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    eval_gold.atomic_write(path, body)
 
 
 def _question_model(fallback: Any) -> tuple[Any, str, str] | None:
@@ -874,14 +884,168 @@ def repair(questions: Path, out: Path, *, apply: bool) -> int:
             "invalid_left": skipped_invalid,
             "reason": "gold id / project only; questions unchanged",
         }
+        backup = eval_gold.backup_questions(questions)
+        report["backup"] = str(backup)
+        _write(out, report)
         _write(questions, body)
         print(f"题面已修订 {changed} 条，失效未改 {skipped_invalid} 条，写入 {questions}")
+        print(f"备份 {backup}")
     else:
         print(
             f"对照：将改 {changed} 条 gold id/project，失效 {skipped_invalid} 条保持原样"
             + ("；未加 --apply，题面未写" if not apply else "")
         )
     print(f"修订对照已写入 {out}")
+    return 0
+
+
+def _visible_ids(ids: set[str]) -> tuple[set[str], list[str]]:
+    visible: set[str] = set()
+    missing: list[str] = []
+    for memory_id in sorted(ids):
+        state, row = _retrieve_gold(memory_id)
+        if state == "ok" and row is not None and _searchable(row):
+            visible.add(memory_id)
+        else:
+            missing.append(memory_id)
+    return visible, missing
+
+
+def affected(questions: Path, ids: list[str], out: Path) -> int:
+    """List question rows whose gold id is in `ids`. Read-only."""
+    try:
+        body = eval_gold.load_questions(questions)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    rows = eval_gold.affected(body, set(ids))
+    report = {
+        "checked_at": _now(),
+        "questions_file": str(questions),
+        "ids": ids,
+        "affected": rows,
+        "count": len(rows),
+    }
+    _write(out, report)
+    print(f"受影响题面 {len(rows)} 条")
+    print(f"对照已写入 {out}")
+    return 0
+
+
+def remap(
+    questions: Path,
+    map_file: Path,
+    out: Path,
+    *,
+    apply: bool,
+) -> int:
+    """Rewrite gold ids from a mapping. Default is a dry run."""
+    try:
+        original = eval_gold.load_questions(questions)
+        mapping = eval_gold.parse_mapping(json.loads(map_file.read_text(encoding="utf-8")))
+    except (ValueError, json.JSONDecodeError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    plan = eval_gold.plan_remap(original, mapping)
+    targets = {row["new_id"] for row in plan["changes"]}
+    rt._connect_memory()
+    if not _can_retrieve():
+        print("读不到向量库，不能修订题面", file=sys.stderr)
+        return 1
+    _visible, missing = _visible_ids(targets)
+    report = {
+        "checked_at": _now(),
+        "questions_file": str(questions),
+        "applied": False,
+        **plan,
+        "missing_targets": missing,
+    }
+    if missing:
+        _write(out, report)
+        print("目标 id 不存在或当前不可见，已阻断写入", file=sys.stderr)
+        return 1
+    if apply and plan["changed"]:
+        updated = eval_gold.apply_mapping(original, mapping)
+        updated["repaired_at"] = report["checked_at"]
+        updated["repair"] = {
+            "changed": plan["changed"],
+            "reason": "gold remap; questions unchanged",
+        }
+        problems = eval_gold.validate(updated, original=original)
+        leftover = [
+            row["old_id"] for row in plan["changes"] if row["old_id"] in eval_gold.gold_ids(updated)
+        ]
+        if leftover:
+            problems.append("旧 gold id 仍有残留")
+        if problems:
+            report["errors"] = problems
+            _write(out, report)
+            print("校验失败，题面未写", file=sys.stderr)
+            for item in problems:
+                print(item, file=sys.stderr)
+            return 1
+        backup = eval_gold.backup_questions(questions)
+        _write(questions, updated)
+        written = eval_gold.load_questions(questions)
+        after = eval_gold.validate(written, original=original)
+        if after:
+            eval_gold.rollback_questions(questions, backup)
+            report["errors"] = after
+            report["backup"] = str(backup)
+            _write(out, report)
+            print("写入后校验失败，已从备份恢复", file=sys.stderr)
+            return 1
+        report["applied"] = True
+        report["backup"] = str(backup)
+        print(f"题面已重指向 {plan['changed']} 条，备份 {backup}")
+    else:
+        print(
+            f"对照：将改 {plan['changed']} 条 gold"
+            + ("；未加 --apply，题面未写" if not apply else "")
+        )
+    _write(out, report)
+    print(f"修订对照已写入 {out}")
+    return 0
+
+
+def validate_questions(questions: Path, out: Path) -> int:
+    try:
+        body = eval_gold.load_questions(questions)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    visible = None
+    rt._connect_memory()
+    if _can_retrieve():
+        visible, _missing = _visible_ids(eval_gold.gold_ids(body))
+        # Keep invalid golds visible to the checker only when they are searchable.
+        visible = visible
+    problems = eval_gold.validate(body, visible=visible)
+    report = {
+        "checked_at": _now(),
+        "questions_file": str(questions),
+        "ok": not problems,
+        "errors": problems,
+    }
+    _write(out, report)
+    if problems:
+        print("题面校验失败", file=sys.stderr)
+        for item in problems:
+            print(item, file=sys.stderr)
+        return 1
+    print("题面校验通过")
+    print(f"对照已写入 {out}")
+    return 0
+
+
+def rollback(questions: Path, backup: Path) -> int:
+    try:
+        eval_gold.rollback_questions(questions, backup)
+        eval_gold.load_questions(questions)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(f"已从 {backup} 恢复 {questions}")
     return 0
 
 
@@ -921,6 +1085,25 @@ def main(argv: list[str] | None = None) -> int:
     fix.add_argument("--out", type=Path, default=Path("data/eval-gold-repair.json"))
     fix.add_argument("--apply", action="store_true", help="写回题面；不加则只出对照")
 
+    hit = sub.add_parser("affected", help="列出 gold 落在给定 id 上的题面，只读")
+    hit.add_argument("--questions", type=Path, required=True)
+    hit.add_argument("--ids", required=True, help="逗号分隔的 memory id")
+    hit.add_argument("--out", type=Path, default=Path("data/eval-gold-affected.json"))
+
+    move = sub.add_parser("remap", help="按映射改 gold id，默认不写回")
+    move.add_argument("--questions", type=Path, required=True)
+    move.add_argument("--map-file", type=Path, required=True)
+    move.add_argument("--out", type=Path, default=Path("data/eval-gold-remap.json"))
+    move.add_argument("--apply", action="store_true", help="写回题面；不加则只出对照")
+
+    check = sub.add_parser("validate", help="校验题面 JSON、键集合和 gold id")
+    check.add_argument("--questions", type=Path, required=True)
+    check.add_argument("--out", type=Path, default=Path("data/eval-gold-validate.json"))
+
+    undo = sub.add_parser("rollback", help="从备份恢复题面文件，不删其他目录")
+    undo.add_argument("--questions", type=Path, required=True)
+    undo.add_argument("--backup", type=Path, required=True)
+
     args = parser.parse_args(argv)
     if args.command == "generate":
         return generate(args.limit, args.seed, args.out)
@@ -930,6 +1113,15 @@ def main(argv: list[str] | None = None) -> int:
         return inspect(args.questions, args.out)
     if args.command == "repair":
         return repair(args.questions, args.out, apply=args.apply)
+    if args.command == "affected":
+        ids = [item.strip() for item in str(args.ids).split(",") if item.strip()]
+        return affected(args.questions, ids, args.out)
+    if args.command == "remap":
+        return remap(args.questions, args.map_file, args.out, apply=args.apply)
+    if args.command == "validate":
+        return validate_questions(args.questions, args.out)
+    if args.command == "rollback":
+        return rollback(args.questions, args.backup)
     return run(args.questions, args.report, args.limit, args.mode)
 
 

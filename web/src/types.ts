@@ -539,11 +539,22 @@ export type ReviewDecision = {
 /** 批量审核结果：HTTP 成功只代表请求被处理，逐条结果在 results 里。 */
 export type ReviewBatchDecision = {
   ok: boolean
-  total: number
-  succeeded: number
-  skipped: number
-  failed: number
-  results: {
+  dry_run?: boolean
+  decision?: string
+  count?: number
+  total?: number
+  succeeded?: number
+  skipped?: number
+  failed?: number
+  items?: {
+    memory_id: string
+    ok: boolean
+    status?: string
+    target?: string
+    unchanged?: boolean
+    error?: string
+  }[]
+  results?: {
     memory_id: string
     ok: boolean
     changed?: boolean

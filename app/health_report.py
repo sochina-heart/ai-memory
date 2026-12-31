@@ -77,17 +77,29 @@ def _item(point_id: str, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _active_visible(payload: dict[str, Any], point_id: str) -> bool:
+    """Same gate as default memory_list: hide superseded, expired, cold, private, staged."""
+    return not rt._skip_for_retrieval(payload, memory_id=point_id or None)
+
+
 def build() -> dict[str, Any]:
     """Count and list suggestions. Item text is never copied into the report."""
     counts = {kind: 0 for kind in _KINDS}
+    active_counts = {kind: 0 for kind in _KINDS}
+    history_counts = {kind: 0 for kind in _KINDS}
     items: list[dict[str, Any]] = []
     kept = {kind: 0 for kind in _KINDS}
     if rt.QDRANT_CLIENT is not None:
         for point in rt._scroll_collection():
             point_id = str(point.id or "")
             payload = dict(point.payload or {})
+            active = _active_visible(payload, point_id)
             for kind in _kind(payload):
                 counts[kind] += 1
+                if active:
+                    active_counts[kind] += 1
+                else:
+                    history_counts[kind] += 1
                 if point_id and kept[kind] < _CAP:
                     items.append(_item(point_id, kind, payload))
                     kept[kind] += 1
@@ -125,6 +137,8 @@ def build() -> dict[str, Any]:
         "advice_only": True,
         "generated_at": datetime.now(UTC).isoformat(),
         "counts": counts,
+        "active_counts": active_counts,
+        "history_counts": history_counts,
         "items": items,
         "graph_episodes": orphans,
         "conflicts": conflicts,

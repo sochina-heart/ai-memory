@@ -431,7 +431,7 @@ def methods_for(path: str) -> str | None:
         "/dashboard/injection-eval",
     }:
         return "GET, POST, OPTIONS"
-    if path == "/dashboard/conflict-review/decide":
+    if path in {"/dashboard/conflict-review/decide", "/dashboard/conflict-review/decide-batch"}:
         return _POST
     if path in {"/dashboard/gap-clusters/draft", "/dashboard/gap-clusters/revoke"}:
         return _POST
@@ -576,6 +576,8 @@ def handle(
         return _conflict_review_read(query)
     if path == "/dashboard/conflict-review/decide":
         return _conflict_review_decide(body or {})
+    if path == "/dashboard/conflict-review/decide-batch":
+        return _conflict_review_decide_batch(body or {})
     if path == "/dashboard/injections":
         return _injections(query)
     if path == "/dashboard/rerank-eval":
@@ -2295,6 +2297,25 @@ def _conflict_review_decide(body: Mapping[str, Any]) -> tuple[int, dict[str, Any
     payload = _conflict_review_payload(report if isinstance(report, str) else None)
     payload["decided"] = result
     if not result.get("ok"):
+        payload["ok"] = False
+        payload["error"] = result.get("error") or "处理失败"
+        return 400, payload
+    return 200, payload
+
+
+def _conflict_review_decide_batch(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    from app import conflict_review
+
+    raw_ids = body.get("suggestion_ids")
+    decision = body.get("decision")
+    if not isinstance(raw_ids, list) or not isinstance(decision, str):
+        return 400, {"ok": False, "error": "suggestion_ids 和 decision 都要填写"}
+    confirm = body.get("confirm") is True
+    result = conflict_review.decide_many([str(item) for item in raw_ids], decision, confirm=confirm)
+    report = body.get("report")
+    payload = _conflict_review_payload(report if isinstance(report, str) else None)
+    payload["batch"] = result
+    if result.get("error") and "items" not in result and "results" not in result:
         payload["ok"] = False
         payload["error"] = result.get("error") or "处理失败"
         return 400, payload

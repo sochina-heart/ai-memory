@@ -10,6 +10,7 @@ import {
   loadReviewQueue,
 } from '../api.ts'
 import { Banner, FlashBanner } from '../components/Banner.tsx'
+import { ConfirmDialog } from '../components/ConfirmDialog.tsx'
 import { Pager } from '../components/Pager.tsx'
 import { ReviewArchivePanel } from '../components/ReviewArchivePanel.tsx'
 import { Button } from '../components/ui/Button.tsx'
@@ -101,6 +102,8 @@ export function ReviewQueuePage() {
   const [batchBusy, setBatchBusy] = useState(false)
   const [batchProgress, setBatchProgress] = useState(0)
   const [batchTotal, setBatchTotal] = useState(0)
+  const [pendingBatch, setPendingBatch] = useState<'accept' | 'reject' | null>(null)
+  const [batchPreview, setBatchPreview] = useState('')
 
   function updateDraft(patch: Partial<Filters>) {
     setDraft((current) => ({ ...current, ...patch }))
@@ -244,6 +247,36 @@ export function ReviewQueuePage() {
     })
   }
 
+  async function previewBatch(decision: 'accept' | 'reject') {
+    const targets = (records ?? []).filter(
+      (record) =>
+        activeSelected.has(record.memory_id) &&
+        (decision === 'accept' ? record.status !== 'accepted' : record.status !== 'rejected'),
+    )
+    if (targets.length === 0) {
+      setNotice('勾选的记录已经是目标状态，没有需要处理的。')
+      return
+    }
+    setError(null)
+    try {
+      const preview = await decideReviews(
+        targets.map((record) => record.memory_id),
+        decision,
+        token,
+        true,
+      )
+      const ids = (preview.items ?? []).map((item) => item.memory_id)
+      setBatchPreview(
+        `将${decision === 'accept' ? '采纳' : '驳回'} ${ids.length} 条：${ids.slice(0, 8).join('、')}${
+          ids.length > 8 ? '…' : ''
+        }。确认后才会改审核状态。`,
+      )
+      setPendingBatch(decision)
+    } catch (reason: unknown) {
+      setError(errorText(reason))
+    }
+  }
+
   async function batchDecide(decision: 'accept' | 'reject') {
     // 只对当前页面里、还没有处于目标状态的勾选行动手。
     const targets = (records ?? []).filter(
@@ -256,6 +289,7 @@ export function ReviewQueuePage() {
       setNotice('勾选的记录已经是目标状态，没有需要处理的。')
       return
     }
+    setPendingBatch(null)
     setBatchBusy(true)
     setError(null)
     setNotice(null)
@@ -270,9 +304,9 @@ export function ReviewQueuePage() {
       for (let offset = 0; offset < ids.length; offset += REVIEW_BATCH_MAX) {
         const chunk = ids.slice(offset, offset + REVIEW_BATCH_MAX)
         const result = await decideReviews(chunk, decision, token)
-        ok += result.succeeded
-        skipped += result.skipped
-        for (const item of result.results) {
+        ok += result.succeeded ?? 0
+        skipped += result.skipped ?? 0
+        for (const item of result.results ?? []) {
           if (!item.ok) failures.push(`${item.memory_id}：${item.error ?? '处理失败'}`)
         }
         setBatchProgress((value) => value + chunk.length)
@@ -401,7 +435,7 @@ export function ReviewQueuePage() {
             size="sm"
             variant="primary"
             disabled={activeSelected.size === 0 || batchBusy}
-            onClick={() => void batchDecide('accept')}
+            onClick={() => void previewBatch('accept')}
           >
             {batchBusy ? `处理中 ${batchProgress}/${batchTotal}` : '批量采纳'}
           </Button>
@@ -409,7 +443,7 @@ export function ReviewQueuePage() {
             size="sm"
             variant="danger"
             disabled={activeSelected.size === 0 || batchBusy}
-            onClick={() => void batchDecide('reject')}
+            onClick={() => void previewBatch('reject')}
           >
             {batchBusy ? `处理中 ${batchProgress}/${batchTotal}` : '批量驳回'}
           </Button>
@@ -530,6 +564,17 @@ export function ReviewQueuePage() {
           }}
         />
       </section>
+      {pendingBatch ? (
+        <ConfirmDialog
+          title={pendingBatch === 'accept' ? '确认批量采纳' : '确认批量驳回'}
+          body={batchPreview}
+          confirmLabel={pendingBatch === 'accept' ? '采纳' : '驳回'}
+          danger={pendingBatch === 'reject'}
+          busy={batchBusy}
+          onConfirm={() => void batchDecide(pendingBatch)}
+          onCancel={() => setPendingBatch(null)}
+        />
+      ) : null}
       {detailId !== null ? (
         <Modal
           title="审核这条记忆"

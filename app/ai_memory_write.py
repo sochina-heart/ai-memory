@@ -890,6 +890,9 @@ def memory_update(
     expiration_date is `YYYY-MM-DD`. clear_expiration removes the date.
     secret_ref works as in memory_add: after a redaction it is appended as
     `→ 真实值：<ref>`, and without it the response carries pointer_required=true.
+    Rewriting the body also clears a stale `pointer_missing` flag when the new
+    text no longer needs a pointer. Category, tags, expiration, and protection
+    updates leave that flag alone.
     protected true pins the memory: it is marked hot, skipped by distill, and
     evolve will not supersede it. protected false clears the pin. Omit it to
     leave the flag alone.
@@ -1065,6 +1068,8 @@ def memory_update(
             )
         try:
             result = rt.memory.update(**update_kwargs)
+            if content and not pointer_missing:
+                _clear_pointer_missing(memory_id)
         finally:
             rt.WRITE_LOCK.release()
         rt._invalidate_brief_cache()
@@ -1113,6 +1118,21 @@ def memory_update(
         return rt._finish(payload, started, "memory_update")
     except Exception:
         return rt._internal_error(started, "memory_update")
+
+
+def _clear_pointer_missing(memory_id: str) -> None:
+    """Drop a stale pointer_missing flag. store.update skips None, so delete the key."""
+    if rt.QDRANT_CLIENT is None:
+        return
+    try:
+        rt.QDRANT_CLIENT.delete_payload(
+            collection_name=rt.COLLECTION,
+            keys=["pointer_missing"],
+            points=[memory_id],
+            wait=True,
+        )
+    except Exception:
+        rt.logger.warning("clear pointer_missing failed for %s", memory_id, exc_info=True)
 
 
 def _redistill_updated(memory_id: str) -> None:

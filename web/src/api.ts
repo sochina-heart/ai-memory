@@ -659,8 +659,9 @@ export function decideReviews(
   memoryIds: string[],
   decision: 'accept' | 'reject',
   token: string,
+  dryRun = false,
 ): Promise<ReviewBatchDecision> {
-  const body = { memory_ids: memoryIds, decision }
+  const body = { memory_ids: memoryIds, decision, ...(dryRun ? { dry_run: true } : {}) }
   assertBody(body)
   return expectOk(
     send('/dashboard/review-queue/batch', { method: 'POST', body, token, timeoutMs: 60_000 }),
@@ -1296,6 +1297,26 @@ export type ConflictReviewView = {
   restart_required?: boolean
   apply_error?: string
   decided?: { ok: boolean; error?: string; applied?: boolean; revoked?: boolean }
+  batch?: {
+    ok: boolean
+    dry_run?: boolean
+    succeeded?: number
+    skipped?: number
+    failed?: number
+    count?: number
+    items?: {
+      suggestion_id: string
+      ok: boolean
+      action?: string
+      keep_id?: string | null
+      drop_id?: string | null
+      eval_gold?: boolean
+      would_apply?: boolean
+      error?: string
+    }[]
+    results?: { suggestion_id: string; ok: boolean; error?: string; skipped?: boolean }[]
+    error?: string
+  }
 }
 
 export function loadConflictReview(
@@ -1332,6 +1353,28 @@ export function decideConflict(
       body: { suggestion_id: suggestionId, decision, ...(report ? { report } : {}) },
       token,
       timeoutMs: 20_000,
+    }),
+  )
+}
+
+export function decideConflicts(
+  suggestionIds: string[],
+  decision: 'accepted' | 'dismissed',
+  token: string,
+  confirm: boolean,
+  report?: string,
+): Promise<ConflictReviewView> {
+  return expectOk(
+    send('/dashboard/conflict-review/decide-batch', {
+      method: 'POST',
+      body: {
+        suggestion_ids: suggestionIds,
+        decision,
+        confirm,
+        ...(report ? { report } : {}),
+      },
+      token,
+      timeoutMs: 60_000,
     }),
   )
 }

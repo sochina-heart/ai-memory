@@ -315,6 +315,8 @@ def decide_batch(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     decision = str(body.get("decision") or "").strip().lower()
     if decision not in {"accept", "reject"}:
         return 400, {"ok": False, "error": "decision must be accept or reject"}
+    if body.get("dry_run") is True:
+        return 200, preview_decide(ids, decision)
 
     results: list[dict[str, Any]] = []
     succeeded = skipped = failed = 0
@@ -403,10 +405,42 @@ def memory_review_list(
     }
 
 
+def preview_decide(memory_ids: list[str], decision: str) -> dict[str, Any]:
+    """Impact list for review decisions. Does not write."""
+    verdict = str(decision or "").strip().lower()
+    if verdict not in {"accept", "reject"}:
+        return {"ok": False, "error": "decision must be accept or reject"}
+    items: list[dict[str, Any]] = []
+    for memory_id in memory_ids:
+        row = review_queue.get(rt.BACKUP_HISTORY_DB, memory_id)
+        if row is None:
+            items.append({"memory_id": memory_id, "ok": False, "error": "review item not found"})
+            continue
+        target = "accepted" if verdict == "accept" else "rejected"
+        items.append(
+            {
+                "memory_id": memory_id,
+                "ok": True,
+                "status": row.get("status"),
+                "target": target,
+                "tool": row.get("tool"),
+                "unchanged": row.get("status") == target,
+            }
+        )
+    return {
+        "ok": True,
+        "dry_run": True,
+        "decision": verdict,
+        "count": len(items),
+        "items": items,
+    }
+
+
 def memory_review_decide(
     decision: str,
     memory_id: str | None = None,
     memory_ids: list[str] | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     """Accept or reject one row, or many. Accept clears staging. Reject keeps the point."""
     ids: list[str] = []
@@ -418,6 +452,8 @@ def memory_review_decide(
             ids.append(text)
     if not ids:
         return {"ok": False, "error": "memory_id is required"}
+    if dry_run:
+        return preview_decide(ids, decision)
     if len(ids) == 1:
         _code, payload = decide({"memory_id": ids[0], "decision": decision})
         return payload

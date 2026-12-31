@@ -2532,9 +2532,11 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("--json", action="store_true")
     ra = review.add_parser("approve", help="采纳一条或多条，清掉 staging")
     ra.add_argument("memory_ids", nargs="+")
+    ra.add_argument("--dry-run", action="store_true", help="只列出将处理的条目，不改状态")
     ra.add_argument("--json", action="store_true")
     rr = review.add_parser("reject", help="拒绝一条或多条，保留原文")
     rr.add_argument("memory_ids", nargs="+")
+    rr.add_argument("--dry-run", action="store_true", help="只列出将处理的条目，不改状态")
     rr.add_argument("--json", action="store_true")
     re_ = review.add_parser("edit", help="改正文后再决定是否采纳")
     re_.add_argument("memory_id")
@@ -2733,11 +2735,10 @@ def main(argv: list[str] | None = None) -> int:
                     _print_history(payload)
             elif action in {"approve", "reject"}:
                 decision = "accept" if action == "approve" else "reject"
-                data, _elapsed = _call(
-                    cfg,
-                    "memory_review_decide",
-                    {"memory_ids": args.memory_ids, "decision": decision},
-                )
+                body = {"memory_ids": args.memory_ids, "decision": decision}
+                if getattr(args, "dry_run", False):
+                    body["dry_run"] = True
+                data, _elapsed = _call(cfg, "memory_review_decide", body)
                 payload = _require_ok(data)
                 if args.json:
                     print(dump(payload))
