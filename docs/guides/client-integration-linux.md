@@ -19,7 +19,7 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 
 `UserPromptSubmit` 取 `prompt` 前 500 字做混合检索，只注入分数不低于 0.35 的前 5 条；同一 prompt 90 秒内重复提交会跳过，检索失败或没有命中就不输出。Claude Code / CodeBuddy / Codex / Qoder 默认注册，Grok 不注册。
 
-`Stop` / `SessionEnd` 从 payload 取 transcript 路径（兼容 `transcript_path` 等字段名），读尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`。开启 `absorb_global` 后会再发一次不带 project 的 `memory_absorb`，把同一段对话抽出的稳定事实同时写进 global scope。正文不足 120 字符、没有 transcript，或同一 session 的 transcript 尾部和上次成功入队时相同，就静默跳过；尾部变了再抽。hook 不向 stdout 写内容。成功日志带 `queued=`。连不上、超时或服务端拒绝时，原始参数写入 `~/.ai-memory-hook/outbox.jsonl`（`0600`，最多 20 条，保留 24 小时），下次 hook 连上后原样重放，成功才删除。
+`Stop` / `SessionEnd` 从 payload 取 transcript 路径（兼容 `transcript_path` 等字段名），读尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`。开启 `absorb_global` 后会再发一次不带 project 的 `memory_absorb`，把同一段对话抽出的稳定事实同时写进 global scope。正文不足 120 字符、没有 transcript，或同一 session 的 transcript 尾部和上次成功入队时相同，就静默跳过；尾部变了再抽。hook 不向 stdout 写内容。成功日志带 `queued=`。连不上、超时或服务端拒绝时，原始参数写入 `~/.ai-memory-hook/outbox.jsonl`（`0600`，最多 20 条，保留 24 小时），下次 hook 连上后原样重放，成功才删除。`UserPromptSubmit` 因重复提问或检索失败早退时也会尝试重放。新电脑要在无人交互时排空本机队列，按下文「本机 outbox 定时重放」挂当前用户 crontab。
 
 包装脚本只转发：`exec ai-memory hook <client>`，事件由 payload 的 `hook_event_name` 决定。入口一般是 `~/bin/ai-memory`，软链到仓库的 `cli/linux/ai-memory`，再执行 `cli/ai-memory.py`；`~/.local/bin/ai-memory` 也可作为 PATH 入口。包装脚本优先用 `~/bin/ai-memory` 的绝对路径，避免客户端 hook 环境 PATH 里找不到命令。
 
@@ -90,6 +90,33 @@ ai-memory install-hooks claude codex
 4. 摘掉该客户端不支持的事件上的 `ai-memory-brief-*` hook（只摘自己写的）。
 
 装完或改完配置要重启客户端，`SessionStart` 只在新会话触发。
+
+## 本机 outbox 定时重放
+
+outbox 按用户、按机器存放在 `~/.ai-memory-hook/outbox.jsonl`。`install-hooks` 不会自动挂定时任务；每台 Linux 新电脑在客户端配通之后，自己执行一次安装脚本。
+
+前提：
+
+1. 仓库放在固定路径，本机已有 `cli/linux/ai-memory`。
+2. `~/.ai-memory-hook/config.json`、CA 已配好，`ai-memory health` 能通。
+3. 当前用户能用 crontab，且 cron 在跑：`systemctl is-active cron`。
+
+在仓库根目录执行：
+
+```sh
+./scripts/install-outbox-flush-cron.sh
+./scripts/check-outbox-flush-schedule.sh
+```
+
+安装脚本把 `scripts/outbox-flush-cron.sh` 写入当前用户 crontab，默认每 3 分钟一次，标记为 `# ai-memory-outbox-flush`。重复执行不会叠第二条。改间隔：
+
+```sh
+OUTBOX_FLUSH_CRON='*/2 * * * *' ./scripts/install-outbox-flush-cron.sh
+```
+
+间隔须 ≥120 秒。crontab 里写的是安装当时的仓库绝对路径，仓库挪位置后要重新安装。任务以当前用户运行，才能读到本机 `config.json` 和 CA。
+
+检查脚本只读，退出码：`0` 已挂且调度器在跑，`1` 没挂，`2` 已挂但 cron 没在跑。跑过之后看 `~/.ai-memory-hook/outbox-flush.cron.log`，应出现 `exit=0`。空队列时 `hook.log` 不会新增 `[cli] outbox` 行。
 
 ## 验证
 

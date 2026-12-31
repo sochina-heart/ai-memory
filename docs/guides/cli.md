@@ -86,6 +86,7 @@ ai-memory call    <任意工具> [--args '{…}']   # 没封装的后门，@file
 ai-memory archive [--file PATH] [--project P] # 把对话抽成暂存事实；省略 --file 则读 stdin
 ai-memory review                              # 终端逐条审核
 ai-memory review list|diff|approve|reject|edit
+ai-memory outbox-flush                        # 重放本机 outbox；空队列立即返回，失败仍退出 0
 ai-memory hook    <client> [--event E]        # hook 总入口，读 stdin，按 hook_event_name 分流
 ai-memory install-hooks [clients…] [--dry-run] [--config PATH] [--events A,B]
                                           # 把注册表里的事件装到本机所有客户端，幂等
@@ -138,6 +139,9 @@ ai-memory install-hooks --config ~/.windsurf/hooks.json --events SessionStart
   payload 没有 transcript 或正文不足 120 字符时静默跳过。连不上、超时或服务端拒绝时，
   把这次 `memory_absorb` 的原始参数追加到 `~/.ai-memory-hook/outbox.jsonl`（权限 `0600`，
   最多 20 条，保留 24 小时）。下一次 hook 连上后按原参数重放，成功才删掉；
+  `UserPromptSubmit` 因重复提问或检索失败早退时也会尝试重放。也可手动或自行挂定时任务执行
+  `ai-memory outbox-flush`（建议间隔 ≥120 秒）；空队列立即返回，失败仍退出 0。
+  Linux 新电脑在仓库根目录执行 `scripts/install-outbox-flush-cron.sh`，挂到当前用户 crontab；是否已挂上用 `scripts/check-outbox-flush-schedule.sh` 检查。步骤见 [Linux 集成方案](client-integration-linux.md) 的「本机 outbox 定时重放」。
   超时后的 120 秒内不重放同一条，避免服务端还在抽事实时再送一遍。
   不回假 id，不在本地做嵌入，也不缓存模型自己调用的 `memory_add`。
 - **PreCompact**：和 Stop 一样把 transcript 尾部交给 `memory_absorb`，去重键是 `precompact:<session>`，所以同一次压缩不会和稍后的 Stop 互相挡住。尾部正文变了会再抽。服务端仍然看不到客户端的 token 预算，只在客户端自己发出这个事件时才跑。`ai-memory archive` 是同一条写入路径，给没有 PreCompact 事件的客户端用。写入者是 `hook`，事实进 staging，并按审核范围进审核队列。正文不足 120 字不调用模型。

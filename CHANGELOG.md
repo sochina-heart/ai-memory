@@ -2,7 +2,8 @@
 
 ## 未发布 — 2026-12-31
 
-- Stop / PreCompact 按 transcript 尾部摘要去重：同一 session 尾部没变才跳过，尾部变了再交给 `memory_absorb`。成功日志和 `ai-memory archive` 输出补上 `queued=`，响应里有 `reason` 时一并写出。CodeBuddy 默认注册 `PreCompact`，Codex 默认注册 `UserPromptSubmit`。待生成用例见 [docs/testing/2026-12-31-pending-hook-absorb.md](docs/testing/2026-12-31-pending-hook-absorb.md)。
+- `UserPromptSubmit` 因重复提问或检索失败早退时会重放 outbox；检索失败后若剩余预算不够一次抽取，补发时间补到该事件客户端超时上限。新增 `ai-memory outbox-flush`，供手动或自行挂定时任务排空本机队列；空队列立即返回，失败仍退出 0。Linux 新电脑用 `scripts/install-outbox-flush-cron.sh` 挂当前用户 crontab，用 `scripts/check-outbox-flush-schedule.sh` 检查是否已挂上。步骤见 [Linux 集成方案](docs/guides/client-integration-linux.md)。用例见 `tests/test_cli.py`。
+- Stop / PreCompact 按 transcript 尾部摘要去重：同一 session 尾部没变才跳过，尾部变了再交给 `memory_absorb`。成功日志和 `ai-memory archive` 输出补上 `queued=`，响应里有 `reason` 时一并写出。CodeBuddy 默认注册 `PreCompact`，Codex 默认注册 `UserPromptSubmit`。用例见 `tests/test_cli.py`、`tests/test_precompact.py`。
 
 ## 未发布 — 2026-12-30
 

@@ -109,6 +109,16 @@ ai-memory install-hooks --config ~/.windsurf/hooks.json --events SessionStart  #
 
 如果客户端像 Cursor 一样用扁平 `[{command, timeout}]` 条目和 camelCase 事件键，在注册表条目里加 `"style": "flat"` 和 `"event_names"` 映射即可，参考 `CLIENTS["cursor"]`。
 
+## 本机 outbox 定时重放
+
+outbox 按用户、按机器存放在 `~/.ai-memory-hook/outbox.jsonl`。`install-hooks` 不会自动挂定时任务。Windows 新电脑在 `ai-memory health` 能通之后，用任务计划程序以当前用户定时执行：
+
+```bat
+ai-memory outbox-flush
+```
+
+间隔须 ≥120 秒，建议 2～5 分钟。任务必须跑在能读到本机 `config.json` 和 CA 的同一用户下。Linux 的 crontab 脚本不用于 Windows。
+
 ## 验证
 
 ```sh
@@ -137,7 +147,7 @@ tail -20 ~/.ai-memory-hook/hook-trace.log
 
 1. **WorkBuddy 的 `SessionStart` payload 不带 `cwd`**：CLI 会回落到 `os.getcwd()`，可能拿到客户端自己的安装目录。`_hook_cwd()` 按优先级尝试多个字段名（`cwd` / `workingDirectory` / `workspace` / `workspaceFolders` / `workspace_roots` / `project_path` 等）和 4 个环境变量（`WORKBUDDY_WORKSPACE` / `CODEBUDDY_WORKSPACE` / `CLAUDE_PROJECT_DIR` / `PWD`），最后才用 `os.getcwd()`；`_project_slug()` 遇到纯版本号目录名（如 `5.12.3`、`v1.2`）折叠成 `workbuddy`，避免污染 project scope。找不到 cwd 时把 payload 快照写进 trace。
 2. **WorkBuddy 的收尾事件叫 `SessionEnd`，不是 `Stop`**：写 `Stop` 不会报错但永不触发；`install-hooks` 会顺手摘掉装错的 `Stop`。
-3. **`Stop` 的 8 秒超时不够抽事实**：模型抽取通常 3–6 秒，慢时更久。`_hook_stop` 把超时抬到 25 秒；仍超时或连不上时原始参数进 `~/.ai-memory-hook/outbox.jsonl`，下次重放。
+3. **`Stop` 的 8 秒超时不够抽事实**：模型抽取通常 3–6 秒，慢时更久。`_hook_stop` 把超时抬到 25 秒；仍超时或连不上时原始参数进 `~/.ai-memory-hook/outbox.jsonl`，下次 hook 或 `ai-memory outbox-flush` 重放。
 4. **Python 版本**：项目要求 3.14（`pyproject.toml` 限定 `>=3.14,<3.15`，代码用到 `datetime.UTC`）。修改服务端代码后可在部署目录用 `.runtime/venv/bin/python -m py_compile app/*.py` 验证。
 5. **Windows 上跑不了完整测试套件**：`tests/fakes.py` → `secret_store` 依赖 `fcntl`，Windows 没有该模块；本地能跑纯函数用例（如 `tests/test_cli.py`），完整套件在 Linux 或 CI 上跑。Windows 上不要塞 `fcntl` 桩。
 6. **日志分流**：工具调用的 `ok=` 行写在服务端的 `logs/service.out.log`，不是 `logs/ai-memory-mcp.log`；只看一个文件会误判“没有请求”。
