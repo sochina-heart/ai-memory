@@ -30,6 +30,7 @@
     ai-memory call memory_backup --args '{}'          # 其余工具的后门
     ai-memory archive [--file PATH]           # 压缩前把对话抽成暂存事实，等审核
     ai-memory review                          # 终端里逐条审核；子命令 list/diff/approve/reject/edit
+    ai-memory outbox-flush                    # 重放本机 outbox 里未送到的 memory_absorb
     ai-memory hook claude                     # hook 总入口：stdin payload 的 hook_event_name
                                                   # SessionStart / Stop / PreCompact
     ai-memory install-hooks               # 把 hook 装到本机所有 AI coding 客户端（幂等）
@@ -1062,6 +1063,18 @@ def _hook_deadline(event: str, started: float) -> float:
     return started + _HOOK_BUDGET.get(event, 28.0)
 
 
+def _early_flush_deadline(event: str, started: float) -> float:
+    """早退补发至少留出一次重放；不超过该事件的客户端 hook 超时。"""
+    now = time.perf_counter()
+    deadline = max(_hook_deadline(event, started), now + OUTBOX_MIN_BUDGET)
+    replay = 8.0  # 一次 absorb 常见 3–6s
+    if deadline - now < replay:
+        cap = started + float(EVENT_TIMEOUT.get(event, 20.0))
+        if cap > now:
+            deadline = min(cap, max(deadline, now + replay))
+    return deadline
+
+
 def _is_timeout(exc: BaseException) -> bool:
     return "超时" in str(exc)
 
@@ -1692,6 +1705,7 @@ def cmd_hook(client: str, force_event: str | None = None) -> int:
                 return EXIT_OK
             if _is_duplicate(prompt):
                 _log(client, "skip (duplicate prompt)")
+                _flush_outbox_standalone(client, _early_flush_deadline(event, started))
                 return EXIT_OK
             args = {"query": prompt[:500], "limit": 5, "mode": "hybrid"}
             if project:
@@ -1699,6 +1713,7 @@ def cmd_hook(client: str, force_event: str | None = None) -> int:
             data, _ = cli.call("memory_search", args)
             if not isinstance(data, dict) or not data.get("ok", True):
                 _log(client, "skip (search failed)")
+                _flush_outbox_standalone(client, _early_flush_deadline(event, started))
                 return EXIT_OK
             hits = data.get("results") or data.get("memories") or data.get("items") or []
             hits = [h for h in hits if (h.get("score") is None or h.get("score", 0) >= 0.35)][:5]
@@ -2433,6 +2448,8 @@ def build_parser() -> argparse.ArgumentParser:
     ar.add_argument("--project")
     ar.add_argument("--json", action="store_true")
 
+    sub.add_parser("outbox-flush", help="重放本机 outbox 里未送到的 memory_absorb")
+
     rv = sub.add_parser("review", help="审核暂存记忆；不带子命令时在终端里逐条看")
     review = rv.add_subparsers(dest="review_cmd")
     rl = review.add_parser("list", help="列出待审，带短摘录")
@@ -2496,6 +2513,13 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:  # noqa: BLE001
             print(f"ai-memory: install-hooks 失败 {exc}", file=sys.stderr)
             return EXIT_USAGE
+
+    if args.cmd == "outbox-flush":
+        try:
+            _flush_outbox_standalone("cli", time.perf_counter() + 30.0)
+        except Exception as exc:  # noqa: BLE001 —— 定时任务失败也保持 0，避免 cron 重试风暴
+            _log("cli", f"outbox hold ({exc})")
+        return EXIT_OK
 
     try:
         cfg = load_config()

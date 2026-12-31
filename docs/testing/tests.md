@@ -36,7 +36,8 @@
 - 技能草稿列表与详情：待生成，见 [2026-12-29-pending-skill-draft-list.md](2026-12-29-pending-skill-draft-list.md)。
 - 技能草稿按项目汇总相近 workflow：待生成，见 [2026-12-29-pending-skill-draft-merge.md](2026-12-29-pending-skill-draft-merge.md)。
 - 技能草稿只收有步骤的流程：待生成，见 [2026-12-30-pending-skill-draft-steps.md](2026-12-30-pending-skill-draft-steps.md)。
-- Stop 按 transcript 尾部再吸收，以及 Codex / CodeBuddy 事件：待生成，见 [2026-12-31-pending-hook-absorb.md](2026-12-31-pending-hook-absorb.md)。已有事件表断言在 `tests/test_precompact.py`。
+- Stop 按 transcript 尾部再吸收：`tests/test_cli.py`；`ai-memory archive` 输出 `queued=` 与 CodeBuddy / Codex 默认事件：`tests/test_precompact.py`。
+- outbox 定时重试与 hook 早退分支补发：`tests/test_cli.py`。
 
 ## 测试数据的标记
 

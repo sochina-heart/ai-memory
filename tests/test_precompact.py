@@ -312,6 +312,22 @@ def test_archive_file_reads_jsonl_tail_or_plain_text_and_calls_absorb(
     assert "跳过" in capsys.readouterr().out
 
 
+def test_archive_output_includes_queued(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plain = tmp_path / "plain.txt"
+    plain.write_text("D" * 200, encoding="utf-8")
+
+    def fake_call(cfg: dict[str, Any], tool: str, args: dict[str, Any]) -> tuple[Any, float]:
+        return {"ok": True, "facts": 0, "skipped": 0, "queued": True}, 1.0
+
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    monkeypatch.setattr(cli, "_call", fake_call)
+
+    assert cli.main(["archive", "--file", str(plain)]) == 0
+    assert "queued=true" in capsys.readouterr().out
+
+
 def test_archive_without_file_reads_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO("C" * 300))
     text = cli._archive_text(None)

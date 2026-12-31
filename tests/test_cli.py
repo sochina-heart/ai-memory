@@ -697,6 +697,77 @@ def test_absorb_ok_drops_pending_row_even_in_cooldown(hook_dirs, monkeypatch):
     assert done == ["stop:s1"]
 
 
+def _run_stop_digest(monkeypatch, text, *, session="s1", outcome=None):
+    """跑一次 Stop，走真实 digest 去重，不短路 `_already_done`。"""
+    monkeypatch.setattr(cli, "_transcript_tail", lambda path: text)
+    monkeypatch.setattr(cli, "_project_slug", lambda cwd: "gitee.com/org/repo")
+    monkeypatch.setattr(cli, "local_host", lambda: "ws-test")
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    fake = _FakeRPC(outcome or ({"ok": True, "facts": 0, "queued": True}, 1.0))
+    monkeypatch.setattr(cli, "Client", lambda cfg: fake)
+    cli._hook_stop(
+        "claude",
+        "Stop",
+        {"transcript_path": "stub.jsonl", "session_id": session},
+        "/cwd",
+        session,
+        time.perf_counter(),
+    )
+    return fake
+
+
+def test_stop_skips_when_transcript_tail_digest_unchanged(hook_dirs, monkeypatch):
+    text = "同一段收尾正文，用来确认尾部没变就跳过。" * 6
+    first = _run_stop_digest(monkeypatch, text)
+    second = _run_stop_digest(monkeypatch, text)
+
+    assert [name for name, _ in first.calls] == ["memory_absorb"]
+    assert second.calls == []
+    log = hook_dirs.log.read_text(encoding="utf-8")
+    assert "skip (Stop: already absorbed)" in log
+
+
+def test_stop_absorbs_again_when_transcript_tail_changes(hook_dirs, monkeypatch):
+    first = _run_stop_digest(monkeypatch, "第一轮收尾正文，足够触发抽取。" * 10)
+    second = _run_stop_digest(monkeypatch, "第二轮收尾正文已经换成新内容。" * 10)
+
+    assert [name for name, _ in first.calls] == ["memory_absorb"]
+    assert [name for name, _ in second.calls] == ["memory_absorb"]
+    assert first.calls[0][1]["transcript"] != second.calls[0][1]["transcript"]
+
+
+def test_stop_absorbs_again_when_truncated_tail_changes_but_length_stays(hook_dirs, monkeypatch):
+    first_text = "a" * 12000
+    second_text = "a" * 11999 + "b"
+    first = _run_stop_digest(monkeypatch, first_text)
+    second = _run_stop_digest(monkeypatch, second_text)
+
+    assert len(first.calls[0][1]["transcript"]) == 12000
+    assert len(second.calls[0][1]["transcript"]) == 12000
+    assert [name for name, _ in second.calls] == ["memory_absorb"]
+
+
+def test_stop_legacy_state_without_digest_still_skips(hook_dirs, monkeypatch):
+    cli._mark_done("stop:s1", {"project": "gitee.com/org/repo", "chars": 200})
+    fake = _run_stop_digest(monkeypatch, "旧 state 没有 digest 时仍应跳过。" * 8)
+
+    assert fake.calls == []
+    log = hook_dirs.log.read_text(encoding="utf-8")
+    assert "skip (Stop: already absorbed)" in log
+
+
+def test_stop_success_log_includes_queued_and_reason(hook_dirs, monkeypatch):
+    _run_stop_digest(
+        monkeypatch,
+        "成功日志要带 queued 和 reason。" * 8,
+        outcome=({"ok": True, "facts": 0, "skipped": 0, "queued": True, "reason": "queued"}, 1.0),
+    )
+
+    log = hook_dirs.log.read_text(encoding="utf-8")
+    assert "queued=true" in log
+    assert "reason=queued" in log
+
+
 def test_outbox_flush_replays_raw_args_and_marks_done(hook_dirs, monkeypatch):
     args = {"transcript": "T" * 50, "source": "S", "project": "P"}
     cli._outbox_enqueue("claude", "k1", args, hold=False)
@@ -832,6 +903,231 @@ def test_outbox_flush_standalone_does_not_build_client_when_empty(hook_dirs, mon
 
     assert cli._outbox_flush(fake, time.perf_counter() + 60, "claude") == 0
     cli._flush_outbox_standalone("claude", time.perf_counter() + 60)
+
+
+def _run_user_prompt(monkeypatch, outcome, prompt, *, session="s1"):
+    payload = {
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": prompt,
+        "cwd": "/cwd",
+        "session_id": session,
+    }
+    monkeypatch.setattr(cli, "_read_stdin", lambda timeout=1.5: json.dumps(payload))
+    monkeypatch.setattr(cli, "_project_slug", lambda cwd: "gitee.com/org/repo")
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    fake = _FakeRPC(outcome)
+    monkeypatch.setattr(cli, "Client", lambda cfg: fake)
+    assert cli.cmd_hook("claude") == 0
+    return fake
+
+
+def test_duplicate_prompt_replays_outbox_and_marks_done(hook_dirs, monkeypatch):
+    args = {"transcript": "待重放正文" * 10, "source": "S", "project": "P"}
+    cli._outbox_enqueue("claude", "stop:s1", args, hold=False)
+    prompt = "重复提问也要补发 outbox"
+    cli._cache_write(prompt)
+    done = []
+    monkeypatch.setattr(cli, "_mark_done", lambda key, info: done.append((key, info)))
+
+    fake = _run_user_prompt(
+        monkeypatch,
+        lambda name, got: ({"ok": True, "facts": 0, "queued": True}, 1.0),
+        prompt,
+    )
+
+    assert fake.calls == [("memory_absorb", args)]
+    assert not hook_dirs.outbox.exists()
+    assert done and done[0][0] == "stop:s1"
+    log = hook_dirs.log.read_text(encoding="utf-8")
+    assert "skip (duplicate prompt)" in log
+    assert "outbox replayed" in log
+
+
+@pytest.mark.parametrize(
+    "outcome,log_key",
+    [
+        (cli.TransportError("连接失败"), "outbox hold"),
+        (({"ok": False, "error": "bad"}, 1.0), "outbox retry"),
+    ],
+)
+def test_search_failed_replays_outbox_and_keeps_row_on_failure(
+    hook_dirs, monkeypatch, outcome, log_key
+):
+    cli._outbox_enqueue("claude", "stop:s1", {"transcript": "失败仍保留"}, hold=False)
+
+    def call(name, got):
+        if name == "memory_search":
+            return {"ok": False}, 1.0
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    fake = _run_user_prompt(monkeypatch, call, "检索失败后补发")
+
+    assert [name for name, _ in fake.calls] == ["memory_search", "memory_absorb"]
+    assert [r["key"] for r in _rows(hook_dirs.outbox)] == ["stop:s1"]
+    log = hook_dirs.log.read_text(encoding="utf-8")
+    assert "skip (search failed)" in log
+    assert log_key in log
+
+
+def test_search_failed_near_hook_budget_still_replays_within_client_timeout(hook_dirs, monkeypatch):
+    cli._outbox_enqueue("claude", "stop:s1", {"transcript": "预算末尾仍补发"}, hold=False)
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(cli.time, "perf_counter", lambda: clock["t"])
+    seen = []
+    real_flush = cli._flush_outbox_standalone
+
+    def spy(client, deadline):
+        seen.append(deadline)
+        return real_flush(client, deadline)
+
+    monkeypatch.setattr(cli, "_flush_outbox_standalone", spy)
+
+    def call(name, got):
+        if name == "memory_search":
+            clock["t"] = 1010.5  # 12s 预算只剩 1.5s，客户端 15s 超时还剩 4.5s
+            return {"ok": False}, 1.0
+        return {"ok": True, "queued": True}, 1.0
+
+    fake = _run_user_prompt(monkeypatch, call, "检索拖到预算末尾")
+
+    assert [name for name, _ in fake.calls] == ["memory_search", "memory_absorb"]
+    assert not hook_dirs.outbox.exists()
+    assert seen
+    assert seen[0] <= 1000.0 + cli.EVENT_TIMEOUT["UserPromptSubmit"]
+    assert seen[0] - 1010.5 >= cli.OUTBOX_MIN_BUDGET
+
+
+@pytest.mark.parametrize("branch", ["duplicate", "search_failed"])
+def test_early_exit_empty_outbox_does_not_replay(hook_dirs, monkeypatch, branch):
+    prompt = "空队列早退不补发"
+    if branch == "duplicate":
+        cli._cache_write(prompt)
+
+        def call(name, got):
+            raise AssertionError("空队列早退不应发 RPC")
+
+    else:
+
+        def call(name, got):
+            if name == "memory_search":
+                return {"ok": False}, 1.0
+            raise AssertionError("空队列不应重放 absorb")
+
+    fake = _run_user_prompt(monkeypatch, call, prompt)
+
+    if branch == "duplicate":
+        assert fake.calls == []
+    else:
+        assert [name for name, _ in fake.calls] == ["memory_search"]
+    assert not hook_dirs.outbox.exists()
+    log = hook_dirs.log.read_text(encoding="utf-8") if hook_dirs.log.exists() else ""
+    assert "outbox replayed" not in log
+    assert "outbox hold" not in log
+    assert "outbox retry" not in log
+
+
+def test_outbox_flush_cli_empty_returns_quickly_without_touching_queue(hook_dirs, monkeypatch):
+    monkeypatch.setattr(cli, "load_config", lambda: pytest.fail("空队列不应读配置"))
+    monkeypatch.setattr(cli, "Client", lambda cfg: pytest.fail("空队列不应建客户端"))
+    started = time.perf_counter()
+
+    assert cli.main(["outbox-flush"]) == 0
+
+    assert time.perf_counter() - started < 0.5
+    assert not hook_dirs.outbox.exists()
+    log = hook_dirs.log.read_text(encoding="utf-8") if hook_dirs.log.exists() else ""
+    assert "outbox replayed" not in log
+    assert "outbox hold" not in log
+    assert "outbox retry" not in log
+
+
+def test_outbox_flush_cli_replays_raw_args_and_marks_done(hook_dirs, monkeypatch):
+    args = {"transcript": "CLI 重放正文" * 8, "source": "S", "project": "P"}
+    cli._outbox_enqueue("claude", "stop:s9", args, hold=False)
+    done = []
+    monkeypatch.setattr(cli, "_mark_done", lambda key, info: done.append((key, info)))
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    fake = _FakeRPC(lambda name, got: ({"ok": True, "facts": 1, "queued": True}, 1.0))
+    monkeypatch.setattr(cli, "Client", lambda cfg: fake)
+
+    assert cli.main(["outbox-flush"]) == 0
+
+    assert fake.calls == [("memory_absorb", args)]
+    assert not hook_dirs.outbox.exists()
+    assert done == [
+        (
+            "stop:s9",
+            {
+                "replayed": True,
+                "chars": len(args["transcript"]),
+                "digest": cli._absorb_digest(args["transcript"]),
+            },
+        )
+    ]
+    log = hook_dirs.log.read_text(encoding="utf-8")
+    assert "outbox replayed" in log
+    assert "pending=0" in log
+
+
+def test_outbox_flush_cli_keeps_row_when_replay_fails(hook_dirs, monkeypatch):
+    cli._outbox_enqueue("claude", "stop:s9", {"transcript": "失败保留"}, hold=False)
+    monkeypatch.setattr(cli, "load_config", lambda: {})
+    fake = _FakeRPC(cli.TransportError("连接失败"))
+    monkeypatch.setattr(cli, "Client", lambda cfg: fake)
+
+    assert cli.main(["outbox-flush"]) == 0
+
+    assert [r["key"] for r in _rows(hook_dirs.outbox)] == ["stop:s9"]
+    log = hook_dirs.log.read_text(encoding="utf-8")
+    assert "outbox hold" in log
+
+
+def test_outbox_flush_does_not_reclaim_inflight_row(hook_dirs, monkeypatch):
+    cli._outbox_enqueue("claude", "k1", {"transcript": "冷却中"}, hold=True)
+    fake = _FakeRPC(lambda name, got: pytest.fail("冷却中的记录不应被再次认领"))
+
+    assert cli._outbox_flush(fake, time.perf_counter() + 60, "cli") == 0
+    assert fake.calls == []
+    claimed = cli._outbox_claim(time.time())
+    assert claimed is None
+
+
+def test_outbox_flush_inflight_blocks_second_claimer_during_replay(hook_dirs, monkeypatch):
+    cli._outbox_enqueue("claude", "k1", {"transcript": "并发认领"}, hold=False)
+
+    def call(name, got):
+        assert cli._outbox_claim(time.time()) is None
+        return {"ok": True}, 1.0
+
+    fake = _FakeRPC(call)
+    assert cli._outbox_flush(fake, time.perf_counter() + 60, "hook") == 1
+    assert not hook_dirs.outbox.exists()
+
+
+def test_outbox_flush_cli_deadline_uses_perf_counter(hook_dirs, monkeypatch):
+    seen = []
+    monkeypatch.setattr(cli.time, "perf_counter", lambda: 1000.0)
+    monkeypatch.setattr(cli.time, "monotonic", lambda: 5.0)
+    monkeypatch.setattr(
+        cli, "_flush_outbox_standalone", lambda client, deadline: seen.append((client, deadline))
+    )
+
+    assert cli.main(["outbox-flush"]) == 0
+    assert seen == [("cli", 1030.0)]
+
+
+def test_outbox_replay_writes_digest_then_changed_stop_absorbs_again(hook_dirs, monkeypatch):
+    first = "重放成功后写入 digest 的正文。" * 8
+    cli._outbox_enqueue("claude", "stop:s1", {"transcript": first}, hold=False)
+    fake = _FakeRPC(lambda name, got: ({"ok": True, "queued": True}, 1.0))
+    assert cli._outbox_flush(fake, time.perf_counter() + 60, "claude") == 1
+    record = cli._state_record("stop:s1")
+    assert record and record.get("digest") == cli._absorb_digest(first)
+
+    changed = _run_stop_digest(monkeypatch, "尾部已经换成另一段，应该再抽一次。" * 8)
+    assert [name for name, _ in changed.calls] == ["memory_absorb"]
 
 
 def test_maybe_remember_transport_error_never_touches_outbox(hook_dirs, monkeypatch):
