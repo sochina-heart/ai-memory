@@ -30,6 +30,7 @@ from app import (
     qdrant_backup,
     schedule_plan,
     schedule_state,
+    scope_field,
     state_backup,
 )
 from app import consolidate as consolidate_lib
@@ -142,6 +143,7 @@ mcp = None  # set by ai_memory_mcp façade
 # inflated JSON so a tiny bomb cannot exhaust the process.
 MAX_EXPORT_BYTES = 32 * 1024 * 1024
 _PAYLOAD_INDEX_FIELDS = (
+    "scope_id",
     "user_id",
     "hash",
     "norm_hash",
@@ -187,7 +189,7 @@ def _fold_summary_point(
     """Drop one point into the day's per-scope buckets. Hidden rows stay out."""
     day_iso = day.isoformat()
     payload = point.payload or {}
-    user_id = str(payload.get("user_id") or "global")
+    user_id = scope_field.payload_scope(payload)
     if user_ids is not None and user_id not in user_ids:
         return
     bucket = buckets.setdefault(
@@ -579,7 +581,7 @@ def _find_active_fact(user_id: str, text: str) -> Any | None:
         return None
     scroll_filter = rt.models.Filter(
         must=[
-            rt.models.FieldCondition(key="user_id", match=rt.models.MatchValue(value=user_id)),
+            scope_field.condition(user_id),
             rt.models.FieldCondition(
                 key="norm_hash", match=rt.models.MatchValue(value=rt._text_digest(text))
             ),
@@ -692,7 +694,7 @@ def _promote_reproduced_fact(point: Any, confidence: float, episode_ids: Sequenc
             wait=True,
         )
     rt.HYBRID_CACHE.upsert(
-        str(payload.get("user_id") or "global"),
+        scope_field.payload_scope(payload),
         point_id,
         rt._payload_text(payload),
     )
@@ -809,7 +811,7 @@ def _contained_fact_id(user_id: str, text: str) -> str | None:
     best_len = -1
     scroll_filter = rt.models.Filter(
         must=[
-            rt.models.FieldCondition(key="user_id", match=rt.models.MatchValue(value=user_id)),
+            scope_field.condition(user_id),
             rt.models.FieldCondition(
                 key="kind", match=rt.models.MatchValue(value=consolidate_lib.KIND_FACT)
             ),
@@ -834,7 +836,7 @@ def _scroll_user_facts(user_id: str) -> list[consolidate_lib.ExistingFact]:
     facts: list[consolidate_lib.ExistingFact] = []
     scroll_filter = rt.models.Filter(
         must=[
-            rt.models.FieldCondition(key="user_id", match=rt.models.MatchValue(value=user_id)),
+            scope_field.condition(user_id),
             rt.models.FieldCondition(
                 key="kind", match=rt.models.MatchValue(value=consolidate_lib.KIND_FACT)
             ),
@@ -1094,7 +1096,7 @@ def _topic_rows(user_id: str, category: str) -> list[tuple[str, str, str, str]]:
         return []
     scroll_filter = rt.models.Filter(
         must=[
-            rt.models.FieldCondition(key="user_id", match=rt.models.MatchValue(value=user_id)),
+            scope_field.condition(user_id),
             rt.models.FieldCondition(
                 key="kind", match=rt.models.MatchValue(value=consolidate_lib.KIND_FACT)
             ),
@@ -1124,7 +1126,7 @@ def _find_topic_card(user_id: str, category: str) -> Any | None:
         return None
     scroll_filter = rt.models.Filter(
         must=[
-            rt.models.FieldCondition(key="user_id", match=rt.models.MatchValue(value=user_id)),
+            scope_field.condition(user_id),
             rt.models.FieldCondition(
                 key="source", match=rt.models.MatchValue(value=consolidate_lib.TOPIC_SOURCE)
             ),
@@ -1729,7 +1731,7 @@ def _graphiti_dead_letter(
     """
     entry = {
         "at": datetime.now(UTC).isoformat(),
-        "user_id": user_id,
+        "scope_id": user_id,
         "episode_id": episode_id,
         "anchor_id": anchor_id,
         "text": text,
@@ -1968,10 +1970,10 @@ def _read_graphiti_inflight() -> list[dict[str, str]]:
     for item in items:
         if not isinstance(item, dict):
             continue
-        user_id = str(item.get("user_id") or "")
+        user_id = str(item.get("scope_id") or item.get("user_id") or "")
         payload = item.get("payload")
         if user_id and isinstance(payload, str):
-            kept.append({"user_id": user_id, "payload": payload})
+            kept.append({"scope_id": user_id, "payload": payload})
     return kept
 
 
@@ -1995,7 +1997,7 @@ def _remember_graphiti_inflight(user_id: str, payload: str, previous: str | None
     if previous:
         drop.add(previous)
     items = [item for item in _read_graphiti_inflight() if item["payload"] not in drop]
-    items.append({"user_id": user_id, "payload": payload})
+    items.append({"scope_id": user_id, "payload": payload})
     _write_graphiti_inflight(items)
 
 
@@ -2011,7 +2013,7 @@ def _recover_graphiti_inflight() -> None:
         return
     kept: list[dict[str, str]] = []
     for item in items:
-        if not rt._GRAPHITI_QUEUE.put(item["user_id"], item["payload"]):
+        if not rt._GRAPHITI_QUEUE.put(item["scope_id"], item["payload"]):
             kept.append(item)
     _write_graphiti_inflight(kept)
 
@@ -2328,7 +2330,7 @@ def _replay_graphiti(shard: tuple[int, int] | None = None) -> dict[str, Any]:
     fact_ids_by_episode: dict[str, dict[str, list[str]]] = {}
     for point in _iter_collection_points():
         payload = point.payload or {}
-        user_id = str(payload.get("user_id") or "global")
+        user_id = scope_field.payload_scope(payload)
         text = rt._payload_text(payload)
         if payload.get("kind") == consolidate_lib.KIND_FACT and text and not rt._is_hidden(payload):
             episode_id = str(payload.get("episode_id") or "").strip()
@@ -2402,7 +2404,7 @@ def _dead_letter_entry(line: str) -> dict[str, Any] | None:
     if not isinstance(entry, dict):
         return None
     text = entry.get("text")
-    user_id = str(entry.get("user_id") or "")
+    user_id = str(entry.get("scope_id") or entry.get("user_id") or "")
     anchor_id = str(entry.get("anchor_id") or "")
     if not user_id or not anchor_id or not isinstance(text, str):
         return None
@@ -2451,7 +2453,10 @@ def replay_dead_letter() -> dict[str, Any]:
                 continue
             counts["entries"] += 1
             status = _ingest_with_retry(
-                entry["user_id"], entry["anchor_id"], entry["text"], entry["when"]
+                str(entry.get("scope_id") or entry.get("user_id") or ""),
+                entry["anchor_id"],
+                entry["text"],
+                entry["when"],
             )
             if status == "failed":
                 counts["failed"] += 1
@@ -2495,7 +2500,7 @@ def replay_entity_links(shard: tuple[int, int] | None = None) -> dict[str, Any]:
     facts_by_user: dict[str, list[consolidate_lib.LinkedFact]] = {}
     for point in _iter_collection_points():
         payload = point.payload or {}
-        user_id = str(payload.get("user_id") or "global")
+        user_id = scope_field.payload_scope(payload)
         text = rt._payload_text(payload)
         if payload.get("kind") == consolidate_lib.KIND_FACT and text and not rt._is_hidden(payload):
             facts_by_user.setdefault(user_id, []).append(
@@ -2617,7 +2622,7 @@ def _backfill_ids(limit: int) -> list[tuple[str, str]]:
             payload = point.payload or {}
             if not _is_distill_episode(payload):
                 continue
-            found.append((str(payload.get("user_id") or "global"), str(point.id)))
+            found.append((scope_field.payload_scope(payload), str(point.id)))
             if len(found) >= limit:
                 break
         if len(found) >= limit:
@@ -2669,7 +2674,7 @@ def _take_evolve_page(
         payload = point.payload or {}
         if not _evolve_candidate(payload):
             continue
-        user_id = str(payload.get("user_id") or "global")
+        user_id = scope_field.payload_scope(payload)
         if winner is None:
             winner = user_id
         if user_id != winner:
@@ -2789,7 +2794,7 @@ def _collect_stamped(limit: int) -> list[tuple[str, str]]:
                     seen_stamp = stamp
                 if not _evolve_candidate(payload):
                     continue
-                user_id = str(payload.get("user_id") or "global")
+                user_id = scope_field.payload_scope(payload)
                 if winner is None:
                     winner = user_id
                 if user_id != winner:
@@ -2830,7 +2835,7 @@ def _evolution_batch_scan(limit: int) -> list[tuple[str, str]]:
         payload = point.payload or {}
         if not _evolve_candidate(payload):
             continue
-        user_id = str(payload.get("user_id") or "global")
+        user_id = scope_field.payload_scope(payload)
         stamp = str(payload.get("evolved_on") or "")
         by_user.setdefault(user_id, []).append((stamp, str(point.id)))
     if not by_user:
@@ -3342,7 +3347,7 @@ def _sweep_promote_pending(point_id: str, payload: Mapping[str, Any]) -> str:
     text = rt._payload_text(payload).strip()
     if not text:
         return "cleared_pending" if _clear_workflow_review(point_id) else "deferred"
-    user_id = str(payload.get("user_id") or "global")
+    user_id = scope_field.payload_scope(payload)
     state = reflect._task_slot_state(user_id, text)
     if state == "unknown":
         return "deferred"
@@ -4306,7 +4311,7 @@ def _apply_restore(
         batch.append(
             rt.models.PointStruct(id=str(action.get("id")), vector=vector, payload=payload)
         )
-        user_id = str(payload.get("user_id") or "global")
+        user_id = scope_field.payload_scope(payload)
         rt.HYBRID_CACHE.upsert(user_id, str(action.get("id")), text)
         if operation == "add":
             counts["added"] += 1
@@ -4893,6 +4898,7 @@ def memory_import(path: str) -> dict[str, Any]:
             if screened != text:
                 _put_payload_text(payload, screened)
                 text = screened
+            scope_field.normalize_payload(payload)
             prepared.append((memory_id, payload, text))
         vectors: list[list[float] | None] = []
         try:

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import eval_gold, policy
+from app import eval_gold, policy, scope_field
 
 DEFAULT_SOURCES = ("workdir", "demo", "soft")
 INVENTORY_ONLY = ("workbuddy",)
@@ -38,7 +38,7 @@ def _hold_reason(payload: dict[str, Any]) -> str:
         return "staged"
     if policy.is_core(payload):
         return "core"
-    if str(payload.get("user_id") or "").startswith("group:") or payload.get("group"):
+    if scope_field.payload_scope(payload, default="").startswith("group:") or payload.get("group"):
         return "group"
     return ""
 
@@ -46,13 +46,13 @@ def _hold_reason(payload: dict[str, Any]) -> str:
 def _target_payload(target: str, project: str | None) -> tuple[dict[str, Any] | None, str]:
     wanted = (target or "").strip().lower()
     if wanted == "global":
-        return {"user_id": "global", "project": "", "scope": "global"}, ""
+        return {"scope_id": "global", "project": "", "scope": "global"}, ""
     if wanted == "archive":
         ref, error = policy.resolve_project(ARCHIVE_PROJECT)
         if error or ref is None:
             return None, error or "archive project is invalid"
         return {
-            "user_id": policy.project_user_id(ref.key),
+            "scope_id": policy.project_user_id(ref.key),
             "project": ref.label,
             "scope": "project",
         }, ""
@@ -61,7 +61,7 @@ def _target_payload(target: str, project: str | None) -> tuple[dict[str, Any] | 
         if error or ref is None:
             return None, error or "target project is required"
         return {
-            "user_id": policy.project_user_id(ref.key),
+            "scope_id": policy.project_user_id(ref.key),
             "project": ref.label,
             "scope": "project",
         }, ""
@@ -137,7 +137,7 @@ def inventory(
                         "id": point_id,
                         "source": slug,
                         "project": _project_label(payload),
-                        "user_id": str(payload.get("user_id") or ""),
+                        "user_id": scope_field.payload_scope(payload, default=""),
                         "category": str(payload.get("category") or ""),
                         "tags": (
                             payload.get("tags") if isinstance(payload.get("tags"), list) else []
@@ -215,6 +215,12 @@ def apply(
                     points=[row["id"]],
                     wait=True,
                 )
+                rt.QDRANT_CLIENT.delete_payload(
+                    collection_name=rt.COLLECTION,
+                    keys=["user_id"],
+                    points=[row["id"]],
+                    wait=True,
+                )
             except Exception as exc:  # noqa: BLE001 - keep going and report the row
                 failed += 1
                 records.append({**row, "result": "failed", "error": type(exc).__name__})
@@ -226,7 +232,7 @@ def apply(
                     "result": "moved",
                     "old_user_id": row["user_id"],
                     "old_project": row["project"],
-                    "new_user_id": payload["user_id"],
+                    "new_user_id": payload["scope_id"],
                     "new_project": payload["project"],
                 }
             )
@@ -288,10 +294,16 @@ def rollback(manifest_path: Path, *, confirm: bool = False) -> dict[str, Any]:
                 rt.QDRANT_CLIENT.set_payload(
                     collection_name=rt.COLLECTION,
                     payload={
-                        "user_id": old_user,
+                        "scope_id": old_user,
                         "project": old_project,
                         "scope": scope,
                     },
+                    points=[memory_id],
+                    wait=True,
+                )
+                rt.QDRANT_CLIENT.delete_payload(
+                    collection_name=rt.COLLECTION,
+                    keys=["user_id"],
                     points=[memory_id],
                     wait=True,
                 )

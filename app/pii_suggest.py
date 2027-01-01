@@ -20,7 +20,7 @@ from typing import Any
 
 from app import ai_diagnostics as diag
 from app import ai_memory_runtime as rt
-from app import policy, report_archive, review_queue, schedule_plan
+from app import policy, report_archive, review_queue, schedule_plan, scope_field
 
 _LOCK = threading.Lock()
 _BUSY = False
@@ -290,14 +290,14 @@ def run() -> dict[str, Any]:
                 rt.BACKUP_HISTORY_DB,
                 tool="pii",
                 memory_id=memory_id,
-                user_id=str(payload.get("user_id") or "global"),
+                user_id=scope_field.payload_scope(payload),
                 project=str(payload.get("project") or ""),
                 enters_search=True,
                 refresh=True,
             )
             entry: dict[str, Any] = {
                 "memory_id": memory_id,
-                "scope": str(payload.get("user_id") or "global"),
+                "scope": scope_field.payload_scope(payload),
                 "project": str(payload.get("project") or ""),
                 "kinds": dict(sorted(kinds.items())),
                 "reason": f"正文命中个人信息：{_kinds_text(kinds)}",

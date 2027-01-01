@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import audit_log, graphiti_memory, policy, schedule_plan
+from app import audit_log, graphiti_memory, policy, schedule_plan, scope_field
 
 _KINDS = (
     "cold",
@@ -52,7 +52,7 @@ def _kind(payload: dict[str, Any]) -> list[str]:
         found.append("cold")
     if policy.is_expired(payload):
         found.append("expired")
-    user_id = str(payload.get("user_id") or "global")
+    user_id = scope_field.payload_scope(payload)
     project = payload.get("project")
     if user_id == "global" and not (isinstance(project, str) and project.strip()):
         found.append("global_without_project")

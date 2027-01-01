@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import retention
+from app import retention, scope_field
 
 
 def handle(method: str, path: str, body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -29,7 +29,7 @@ def handle(method: str, path: str, body: Mapping[str, Any]) -> tuple[int, dict[s
         result = retention.upsert_rule(
             database,
             project=body.get("project") if isinstance(body.get("project"), str) else "",
-            user_id=body.get("user_id") if isinstance(body.get("user_id"), str) else "",
+            user_id=scope_field.query_value(body),
             category=body.get("category") if isinstance(body.get("category"), str) else "",
             ttl_days=body.get("ttl_days"),  # type: ignore[arg-type]
         )

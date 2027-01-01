@@ -12,7 +12,7 @@ from typing import Any
 
 from app import ai_memory_runtime as rt
 from app import consolidate as consolidate_lib
-from app import gap_log, policy
+from app import gap_log, policy, scope_field
 from app.ai_memory_write import _as_vector
 from app.retrieval import cosine_similarity, mmr_select
 
@@ -427,7 +427,7 @@ def _parse_hits(
             memory_id=str(point_id),
         ):
             continue
-        user_id = str(payload.get("user_id") or "global")
+        user_id = scope_field.payload_scope(payload)
         scope = scope_by_user.get(user_id) or ("global" if user_id == "global" else "project")
         items.append(rt._payload_item(str(point_id), score, payload, scope))
     return items
@@ -520,7 +520,7 @@ def _dense_search(
         return [], True
     user_ids = [user_id for user_id, _ in scopes]
     filters: dict[str, Any] = (
-        {"user_id": user_ids[0]} if len(user_ids) == 1 else {"user_id": {"in": user_ids}}
+        {"scope_id": user_ids[0]} if len(user_ids) == 1 else {"scope_id": {"in": user_ids}}
     )
     query_started = time.perf_counter()
     try:
@@ -1022,7 +1022,7 @@ def _all_scope_items(
         )
         for point in points:
             payload = point.payload or {}
-            user_id = str(payload.get("user_id") or "global")
+            user_id = scope_field.payload_scope(payload)
             if user_id == "global" and not include_global:
                 continue
             if rt._skip_for_retrieval(
@@ -1052,7 +1052,7 @@ def _scope_items(
     """Read every payload in a scope via Qdrant pagination. Empty without Qdrant."""
     if rt.QDRANT_CLIENT is None or rt.VECTOR_STORE != "qdrant":
         return []
-    must = [rt.models.FieldCondition(key="user_id", match=rt.models.MatchValue(value=user_id))]
+    must = [scope_field.condition(user_id)]
     if category:
         must.append(
             rt.models.FieldCondition(key="category", match=rt.models.MatchValue(value=category))
@@ -1115,7 +1115,7 @@ def _load_graph_memories(
         if point is None:
             continue
         payload = point.payload or {}
-        if str(payload.get("user_id") or "global") not in allowed_users:
+        if scope_field.payload_scope(payload) not in allowed_users:
             continue
         if rt._skip_for_retrieval(
             payload,
@@ -2821,7 +2821,7 @@ def _timeline_scroll(user_id: str, room: int) -> tuple[dict[str, dict[str, Any]]
     found: dict[str, dict[str, Any]] = {}
     if room <= 0 or rt.QDRANT_CLIENT is None or rt.VECTOR_STORE != "qdrant":
         return found, 0, False
-    must = [rt.models.FieldCondition(key="user_id", match=rt.models.MatchValue(value=user_id))]
+    must = [scope_field.condition(user_id)]
     scroll_filter = rt.models.Filter(must=must)
     offset = None
     examined = 0

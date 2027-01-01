@@ -21,26 +21,32 @@ def test_user_ids_filter_single_string() -> None:
     assert isinstance(flt, models.Filter)
     assert len(flt.must) == 1
     condition = flt.must[0]
-    assert isinstance(condition, models.FieldCondition)
-    assert condition.key == "user_id"
-    assert isinstance(condition.match, models.MatchValue)
-    assert condition.match.value == "global"
+    assert isinstance(condition, models.Filter)
+    keys = {item.key for item in condition.should or []}
+    assert keys == {"scope_id", "user_id"}
+    assert all(
+        isinstance(item.match, models.MatchValue) and item.match.value == "global"
+        for item in condition.should or []
+    )
 
 
 def test_user_ids_filter_in_list() -> None:
     flt = store._user_ids_filter({"in": ["a", "b"]})
     assert isinstance(flt, models.Filter)
     condition = flt.must[0]
-    assert isinstance(condition, models.FieldCondition)
-    assert isinstance(condition.match, models.MatchAny)
-    assert condition.match.any == ["a", "b"]
+    assert isinstance(condition, models.Filter)
+    matches = [item.match for item in condition.should or []]
+    assert all(isinstance(match, models.MatchAny) and match.any == ["a", "b"] for match in matches)
 
 
 def test_user_ids_filter_in_single_collapses_to_value() -> None:
     flt = store._user_ids_filter({"in": ["only"]})
     condition = flt.must[0]
-    assert isinstance(condition.match, models.MatchValue)
-    assert condition.match.value == "only"
+    assert isinstance(condition, models.Filter)
+    assert all(
+        isinstance(item.match, models.MatchValue) and item.match.value == "only"
+        for item in condition.should or []
+    )
 
 
 def test_user_ids_filter_empty_in_is_none() -> None:

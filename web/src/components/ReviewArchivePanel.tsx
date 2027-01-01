@@ -136,14 +136,14 @@ export function ReviewArchivePanel() {
           />
         </label>
         <label>
-          用户
+          作用域
           <ClearableInput
             value={draft.userId}
             maxLength={256}
-            placeholder="完整用户 id"
+            placeholder="完整作用域 id"
             onChange={(value) => updateDraft({ userId: value })}
             onClear={() => updateDraft({ userId: '' })}
-            clearLabel="清除用户筛选"
+            clearLabel="清除作用域筛选"
           />
         </label>
         <div className="review-filter-actions">
@@ -176,7 +176,7 @@ export function ReviewArchivePanel() {
               <th>归档时间</th>
               <th>来源</th>
               <th>项目</th>
-              <th>用户</th>
+              <th>作用域</th>
               <th>记忆 id</th>
               <th>原因</th>
               <th style={{ textAlign: 'right' }}>操作</th>
@@ -205,7 +205,7 @@ export function ReviewArchivePanel() {
                       <ReviewSource tool={record.tool} entersSearch={record.enters_search} />
                     </td>
                     <td>{record.project || '—'}</td>
-                    <td className="mono scope">{record.user_id || '—'}</td>
+                    <td className="mono scope">{record.scope_id || '—'}</td>
                     <td className="mono scope">
                       <div className="clip" title={record.memory_id}>
                         {record.memory_id}

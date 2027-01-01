@@ -42,6 +42,27 @@ def _add_column(connection: sqlite3.Connection, sql: str) -> bool:
     return True
 
 
+_SCOPE_TABLES = (
+    "distill_queue",
+    "retrieval_gap",
+    "review_item",
+    "review_archive",
+    "dedupe_candidate",
+    "retention_rule",
+)
+
+
+def _rename_scope_columns(connection: sqlite3.Connection) -> None:
+    """Rename the legacy scope column in place. Values stay unchanged."""
+    for table in _SCOPE_TABLES:
+        # Table names come from the fixed _SCOPE_TABLES allowlist.
+        pragma = f"PRAGMA table_info({table})"  # nosemgrep: ai-memory-dynamic-sql
+        columns = {str(row[1]) for row in connection.execute(pragma).fetchall()}
+        if "user_id" in columns and "scope_id" not in columns:
+            alter = f"ALTER TABLE {table} RENAME COLUMN user_id TO scope_id"  # nosemgrep
+            connection.execute(alter)
+
+
 def connect(path: str) -> sqlite3.Connection:
     """Open the file, create the tables, and keep the file readable only by this user."""
     file = Path(path)
@@ -50,6 +71,7 @@ def connect(path: str) -> sqlite3.Connection:
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("PRAGMA synchronous=NORMAL")
     connection.execute("PRAGMA busy_timeout=5000")
+    _rename_scope_columns(connection)
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS embed_cache (
@@ -66,7 +88,7 @@ def connect(path: str) -> sqlite3.Connection:
         """
         CREATE TABLE IF NOT EXISTS distill_queue (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id TEXT NOT NULL,
+            scope_id TEXT NOT NULL,
             memory_id TEXT NOT NULL,
             slot TEXT NOT NULL DEFAULT 'ai-memory:distill'
         )
@@ -312,7 +334,7 @@ def connect(path: str) -> sqlite3.Connection:
             query TEXT NOT NULL,
             scope TEXT NOT NULL,
             project TEXT NOT NULL,
-            user_id TEXT NOT NULL,
+            scope_id TEXT NOT NULL,
             top_score REAL,
             score_key TEXT NOT NULL,
             threshold REAL,
@@ -359,7 +381,7 @@ def connect(path: str) -> sqlite3.Connection:
     connection.execute(
         """
         CREATE INDEX IF NOT EXISTS retrieval_gap_user
-        ON retrieval_gap (user_id, id)
+        ON retrieval_gap (scope_id, id)
         """
     )
     connection.execute(
@@ -371,7 +393,7 @@ def connect(path: str) -> sqlite3.Connection:
             tool TEXT NOT NULL,
             memory_id TEXT NOT NULL,
             status TEXT NOT NULL,
-            user_id TEXT NOT NULL,
+            scope_id TEXT NOT NULL,
             project TEXT NOT NULL,
             enters_search INTEGER NOT NULL DEFAULT 1,
             origin TEXT NOT NULL DEFAULT 'app'
@@ -423,7 +445,7 @@ def connect(path: str) -> sqlite3.Connection:
             memory_id TEXT NOT NULL,
             tool TEXT NOT NULL,
             status TEXT NOT NULL,
-            user_id TEXT NOT NULL,
+            scope_id TEXT NOT NULL,
             project TEXT NOT NULL,
             enters_search INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL,
@@ -457,7 +479,7 @@ def connect(path: str) -> sqlite3.Connection:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
-            user_id TEXT NOT NULL,
+            scope_id TEXT NOT NULL,
             project TEXT NOT NULL DEFAULT '',
             left_id TEXT NOT NULL,
             right_id TEXT NOT NULL,
@@ -487,7 +509,7 @@ def connect(path: str) -> sqlite3.Connection:
         ON review_archive (memory_id)
         """
     )
-    # Per-scope retention. A blank project, user_id, or category matches any
+    # Per-scope retention. A blank project, scope_id, or category matches any
     # value. The singleton settings row is inserted on read, not here.
     connection.execute(
         """
@@ -496,7 +518,7 @@ def connect(path: str) -> sqlite3.Connection:
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             project TEXT NOT NULL DEFAULT '',
-            user_id TEXT NOT NULL DEFAULT '',
+            scope_id TEXT NOT NULL DEFAULT '',
             category TEXT NOT NULL DEFAULT '',
             ttl_days INTEGER NOT NULL
         )
@@ -505,7 +527,7 @@ def connect(path: str) -> sqlite3.Connection:
     connection.execute(
         """
         CREATE UNIQUE INDEX IF NOT EXISTS retention_rule_scope
-        ON retention_rule (project, user_id, category)
+        ON retention_rule (project, scope_id, category)
         """
     )
     connection.execute(
@@ -819,7 +841,7 @@ class SqliteDistillQueue:
             if int(count[0]) >= self._maxsize:
                 return False
             self._conn.execute(
-                "INSERT INTO distill_queue (user_id, memory_id, slot) VALUES (?, ?, ?)",
+                "INSERT INTO distill_queue (scope_id, memory_id, slot) VALUES (?, ?, ?)",
                 (user_id, memory_id, self._key),
             )
             return True
@@ -830,7 +852,7 @@ class SqliteDistillQueue:
         def take() -> tuple[str, str] | None:
             row = self._conn.execute(
                 """
-                SELECT id, user_id, memory_id FROM distill_queue
+                SELECT id, scope_id, memory_id FROM distill_queue
                 WHERE slot = ? ORDER BY id LIMIT 1
                 """,
                 (self._key,),

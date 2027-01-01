@@ -1,7 +1,7 @@
 """Self-hosted memory store: Qdrant CRUD + OpenAI-compatible embed/LLM.
 
-Payload shape stays compatible with existing collections (`user_id`, `data`, md5 `hash`,
-plus caller metadata).
+Payload shape stays compatible with existing collections (`scope_id`, `data`, md5 `hash`,
+plus caller metadata). Old points may still carry `user_id` until they are renamed.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 from qdrant_client import models
 
-from app import embed_lane
+from app import embed_lane, scope_field
 
 logger = logging.getLogger("ai-memory-mcp")
 
@@ -227,7 +227,7 @@ class QdrantVectorSearch:
         with_vectors: bool = False,
     ) -> list[dict[str, Any]]:
         del query
-        query_filter = _user_ids_filter(filters.get("user_id"))
+        query_filter = _user_ids_filter(scope_field.filter_values(filters))
         try:
             raw = self.client.query_points(
                 collection_name=self.collection,
@@ -296,7 +296,7 @@ class MemoryStore:
             vector = self.embedding_model.embed(text, "add")
         now = datetime.now(UTC).isoformat()
         payload: dict[str, Any] = {
-            "user_id": user_id,
+            "scope_id": user_id,
             "data": text,
             # Exact-text payload fingerprint kept compatible with existing collections.
             # nosemgrep: ai-memory-weak-hash
@@ -306,6 +306,7 @@ class MemoryStore:
         }
         if metadata:
             payload.update({key: value for key, value in metadata.items() if value is not None})
+        scope_field.normalize_payload(payload, default=user_id)
         if expiration_date:
             payload["expiration_date"] = expiration_date
         self.client.upsert(
@@ -342,6 +343,9 @@ class MemoryStore:
             changed["hash"] = hashlib.md5(text.encode("utf-8")).hexdigest()
         if metadata:
             changed.update({key: value for key, value in metadata.items() if value is not None})
+        if scope_field.FIELD in changed or scope_field.LEGACY in changed:
+            changed[scope_field.FIELD] = scope_field.payload_scope(changed)
+            changed.pop(scope_field.LEGACY, None)
         clear_expiration = False
         if expiration_date != "unset":
             if expiration_date is None:
@@ -453,7 +457,7 @@ class MemoryStore:
         }
 
     def get_all(self, filters: dict[str, Any] | None = None, top_k: int = 100) -> dict[str, Any]:
-        query_filter = _user_ids_filter((filters or {}).get("user_id"))
+        query_filter = _user_ids_filter(scope_field.filter_values(filters))
         points, _offset = self.client.scroll(
             collection_name=self.collection,
             scroll_filter=query_filter,
@@ -481,15 +485,8 @@ def _user_ids_filter(allowed: Any) -> models.Filter | None:
         values = list(allowed.get("in") or [])
         if not values:
             return None
-        if len(values) == 1:
-            condition = models.FieldCondition(
-                key="user_id", match=models.MatchValue(value=values[0])
-            )
-        else:
-            condition = models.FieldCondition(key="user_id", match=models.MatchAny(any=values))
-    else:
-        condition = models.FieldCondition(key="user_id", match=models.MatchValue(value=allowed))
-    return models.Filter(must=[condition])
+        return models.Filter(must=[scope_field.condition(values)])
+    return models.Filter(must=[scope_field.condition(str(allowed))])
 
 
 def _bounded_retry_delay(base: float, retry_after: str | None) -> float:

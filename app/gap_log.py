@@ -148,7 +148,7 @@ def record(
     if not kind or not tool_name:
         return None
     state = query_state if query_state in _STATES else "stored"
-    scope, user_id, label = _scope_fields(scopes, project)
+    scope, scope_id, label = _scope_fields(scopes, project)
     moment = now if now is not None else datetime.now(UTC)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
@@ -164,7 +164,7 @@ def record(
             cursor = connection.execute(
                 """
                 INSERT INTO retrieval_gap (
-                    created_at, tool, kind, mode, query, scope, project, user_id,
+                    created_at, tool, kind, mode, query, scope, project, scope_id,
                     top_score, score_key, threshold, redacted, query_state,
                     query_len, query_flags
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -177,7 +177,7 @@ def record(
                     (query or "")[:_QUERY_CAP],
                     scope,
                     label,
-                    user_id,
+                    scope_id,
                     gap.top_score,
                     (gap.score_key or "")[:16],
                     gap.threshold,
@@ -220,7 +220,7 @@ def listing(
         ("kind", kind),
         ("mode", mode),
         ("project", project),
-        ("user_id", user_id),
+        ("scope_id", user_id),
         ("query_state", query_state if query_state in _STATES else ""),
     ):
         if value:
@@ -241,7 +241,7 @@ def listing(
             rows = connection.execute(
                 f"""
                 SELECT id, created_at, tool, kind, mode, query, scope, project,
-                       user_id, top_score, score_key, threshold, redacted,
+                       scope_id, top_score, score_key, threshold, redacted,
                        query_state, query_len, query_flags
                 FROM retrieval_gap{where}
                 ORDER BY created_at DESC, id DESC
@@ -278,7 +278,7 @@ def recent(
             rows = connection.execute(
                 """
                 SELECT id, created_at, tool, kind, mode, query, scope, project,
-                       user_id, top_score, score_key, threshold, redacted,
+                       scope_id, top_score, score_key, threshold, redacted,
                        query_state, query_len, query_flags
                 FROM retrieval_gap
                 WHERE created_at >= ?
@@ -356,7 +356,7 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
         "query": row["query"],
         "scope": row["scope"],
         "project": row["project"],
-        "user_id": row["user_id"],
+        "scope_id": row["scope_id"],
         "top_score": row["top_score"],
         "score_key": row["score_key"],
         "threshold": row["threshold"],

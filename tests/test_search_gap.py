@@ -202,7 +202,7 @@ def test_record_scopes_and_timestamp(gap_db: Path) -> None:
 
     rows = _rows(gap_db)
     assert [row["scope"] for row in rows] == ["global", "project", "mixed"]
-    assert [row["user_id"] for row in rows] == ["global", "proj-1", "proj-1"]
+    assert [row["scope_id"] for row in rows] == ["global", "proj-1", "proj-1"]
     assert [row["project"] for row in rows] == ["", "ai-memory", "ai-memory"]
     assert rows[0]["created_at"] == audit_log.stamp(NOW)
     assert rows[0]["tool"] == "memory_search"

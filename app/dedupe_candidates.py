@@ -44,12 +44,12 @@ def upsert(path: Path, pairs: list[dict[str, Any]], *, origin: str | None = None
             cursor = connection.execute(
                 """
                 INSERT INTO dedupe_candidate (
-                    created_at, updated_at, user_id, project, left_id, right_id,
+                    created_at, updated_at, scope_id, project, left_id, right_id,
                     suggested_keep, cosine, relation, status, origin
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
                 ON CONFLICT(left_id, right_id) DO UPDATE SET
                     updated_at = excluded.updated_at,
-                    user_id = excluded.user_id,
+                    scope_id = excluded.scope_id,
                     project = excluded.project,
                     suggested_keep = excluded.suggested_keep,
                     cosine = excluded.cosine,
@@ -59,7 +59,7 @@ def upsert(path: Path, pairs: list[dict[str, Any]], *, origin: str | None = None
                 (
                     stamp,
                     stamp,
-                    row["user_id"],
+                    row["scope_id"],
                     row["project"],
                     row["left_id"],
                     row["right_id"],
@@ -89,7 +89,7 @@ def get(path: Path, candidate_id: int) -> dict[str, Any] | None:
         try:
             row = connection.execute(
                 """
-                SELECT id, created_at, updated_at, user_id, project, left_id, right_id,
+                SELECT id, created_at, updated_at, scope_id, project, left_id, right_id,
                        suggested_keep, cosine, relation, status, origin
                 FROM dedupe_candidate WHERE id = ?
                 """,
@@ -134,7 +134,7 @@ def pending(path: Path) -> list[dict[str, Any]]:
         try:
             rows = connection.execute(
                 """
-                SELECT id, created_at, updated_at, user_id, project, left_id, right_id,
+                SELECT id, created_at, updated_at, scope_id, project, left_id, right_id,
                        suggested_keep, cosine, relation, status, origin
                 FROM dedupe_candidate
                 WHERE status = 'pending'
@@ -162,7 +162,7 @@ def listing(
     size = audit_log.page_size(page_size)
     clauses: list[str] = []
     params: list[Any] = []
-    for column, value in (("status", status), ("project", project), ("user_id", user_id)):
+    for column, value in (("status", status), ("project", project), ("scope_id", user_id)):
         if value:
             clauses.append(f"{column} = ?")
             params.append(value)
@@ -180,7 +180,7 @@ def listing(
             # nosemgrep
             rows = connection.execute(
                 f"""
-                SELECT id, created_at, updated_at, user_id, project, left_id, right_id,
+                SELECT id, created_at, updated_at, scope_id, project, left_id, right_id,
                        suggested_keep, cosine, relation, status, origin
                 FROM dedupe_candidate{where}
                 ORDER BY updated_at DESC, id DESC
@@ -220,7 +220,7 @@ def _normalized(pair: dict[str, Any]) -> dict[str, Any] | None:
         "suggested_keep": keep,
         "relation": relation,
         "cosine": cosine,
-        "user_id": str(pair.get("user_id") or "global")[:256],
+        "scope_id": str(pair.get("scope_id") or pair.get("user_id") or "global")[:256],
         "project": str(pair.get("project") or "")[:256],
     }
 
@@ -231,7 +231,7 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
         "id": int(row["id"]),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
-        "user_id": row["user_id"],
+        "scope_id": row["scope_id"],
         "project": row["project"],
         "left_id": row["left_id"],
         "right_id": row["right_id"],

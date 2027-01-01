@@ -8,7 +8,7 @@ from typing import Any, NamedTuple
 
 from app import ai_memory_runtime as rt
 from app import ai_memory_write as write
-from app import policy
+from app import policy, scope_field
 from app import reflexion as reflexion_lib
 from app import rerank as rerank_lib
 
@@ -56,7 +56,7 @@ def _filter_cited_ids(
         if point is None:
             rejected.append(memory_id)
             continue
-        owner = str((point.payload or {}).get("user_id") or "global")
+        owner = scope_field.payload_scope(point.payload or {})
         if owner not in allowed_users:
             rejected.append(memory_id)
             continue
@@ -143,7 +143,7 @@ def _workflow_stats(
         fields["workflow_review"] = "recheck"
         fields["workflow_review_at"] = marked_at
     elif used >= 3 and success > fail and fail == 0 and text:
-        user_id = str(payload.get("user_id") or "global")
+        user_id = scope_field.payload_scope(payload)
         state = _task_slot_state(user_id, text)
         if state in {"other", "unknown"}:
             fields["workflow_review"] = "promote_pending"
@@ -305,7 +305,7 @@ def _bump_cites(
                 rerank_lib.features_of(payload, half_life_days=rt.ACCESS_HALF_LIFE),
                 useful=True,
                 lr=rt.RERANK_LR,
-                scope=payload.get("user_id"),
+                scope=scope_field.payload_scope(payload),
                 category=payload.get("category"),
             )
     return touched
@@ -628,7 +628,7 @@ def memory_feedback(
                 "memory_feedback",
             )
         payload = point.payload or {}
-        owner = str(payload.get("user_id") or "global")
+        owner = scope_field.payload_scope(payload)
         if owner not in {user_id for user_id, _scope in users}:
             return rt._finish(
                 {"ok": False, "error": "memory is outside this scope"},
@@ -708,7 +708,7 @@ def memory_feedback(
                 rerank_lib.features_of(payload, half_life_days=rt.ACCESS_HALF_LIFE),
                 useful=chosen == "useful",
                 lr=rt.RERANK_LR,
-                scope=payload.get("user_id"),
+                scope=scope_field.payload_scope(payload),
                 category=payload.get("category"),
             )
         if promote is not None:

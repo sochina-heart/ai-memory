@@ -108,7 +108,7 @@ export function RetentionPanel() {
       const saved = await saveRetentionRule(
         {
           project: draft.project.trim(),
-          user_id: draft.userId.trim(),
+          scope_id: draft.userId.trim(),
           category: draft.category,
           ttl_days: ttl,
         },
@@ -229,11 +229,11 @@ export function RetentionPanel() {
               />
             </label>
             <label>
-              <span className="sr-only">用户</span>
+              <span className="sr-only">作用域</span>
               <input
                 value={draft.userId}
-                aria-label="用户"
-                placeholder="用户（留空不限）"
+                aria-label="作用域"
+                placeholder="作用域（留空不限）"
                 maxLength={256}
                 onChange={(event) => setDraft({ ...draft, userId: event.target.value })}
               />
@@ -268,7 +268,7 @@ export function RetentionPanel() {
                 <thead>
                   <tr>
                     <th>项目</th>
-                    <th>用户</th>
+                    <th>作用域</th>
                     <th>类别</th>
                     <th>天数</th>
                     <th />
@@ -278,7 +278,7 @@ export function RetentionPanel() {
                   {rules.map((rule) => (
                     <tr key={rule.id}>
                       <td>{rule.project || '不限'}</td>
-                      <td className="mono scope">{rule.user_id || '不限'}</td>
+                      <td className="mono scope">{rule.scope_id || '不限'}</td>
                       <td>{CATEGORIES.find((item) => item.value === rule.category)?.label || '不限'}</td>
                       <td>{rule.ttl_days}</td>
                       <td style={{ textAlign: 'right' }}>

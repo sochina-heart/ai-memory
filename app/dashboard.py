@@ -25,6 +25,7 @@ from app import (
     onnx_eval,
     policy,
     schedule_plan,
+    scope_field,
     secret_store,
 )
 from app.activity import ActivityLog
@@ -2713,7 +2714,7 @@ def _search_gaps(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
         ("kind", 32),
         ("mode", 16),
         ("project", 256),
-        ("user_id", 256),
+        ("scope_id", 256),
         ("state", 16),
     ):
         value = _blank(query.get(name)) or ""
@@ -2726,6 +2727,11 @@ def _search_gaps(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
         ):
             return 400, {"ok": False, "error": f"{name} must be a short token"}
         filters[name] = value
+    if not filters.get("scope_id"):
+        legacy = _blank(query.get("user_id")) or ""
+        if len(legacy) > 256:
+            return 400, {"ok": False, "error": "user_id must be at most 256 characters"}
+        filters["scope_id"] = legacy
     view = gap_log.listing(
         rt.BACKUP_HISTORY_DB,
         page=page,
@@ -2734,7 +2740,7 @@ def _search_gaps(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
         kind=filters["kind"],
         mode=filters["mode"],
         project=filters["project"],
-        user_id=filters["user_id"],
+        user_id=filters["scope_id"],
         query_state=filters["state"],
     )
     return 200, {"ok": True, **view}
@@ -2760,7 +2766,7 @@ def _feedback() -> tuple[int, dict[str, Any]]:
                 collection_name=rt.COLLECTION,
                 limit=256,
                 offset=offset,
-                with_payload=["user_id", "cite_count", "reject_count"],
+                with_payload=["scope_id", "user_id", "cite_count", "reject_count"],
                 with_vectors=False,
             )
             if not points:
@@ -2771,7 +2777,7 @@ def _feedback() -> tuple[int, dict[str, Any]]:
                 wrong = _count_field(payload.get("reject_count"))
                 if useful == 0 and wrong == 0:
                     continue
-                scope = str(payload.get("user_id") or "").strip() or "global"
+                scope = scope_field.payload_scope(payload)
                 bucket = buckets.get(scope)
                 if bucket is None:
                     bucket = [0, 0, 0]
@@ -2798,6 +2804,7 @@ def _feedback() -> tuple[int, dict[str, Any]]:
 
 
 _WORKFLOW_FIELDS = [
+    "scope_id",
     "user_id",
     "category",
     "used_count",
@@ -2896,7 +2903,7 @@ def _workflows() -> tuple[int, dict[str, Any]]:
                 review = payload.get("workflow_review")
                 if review not in _WORKFLOW_REVIEWS:
                     review = None
-                scope = str(payload.get("user_id") or "").strip() or "global"
+                scope = scope_field.payload_scope(payload)
                 rows.append(
                     {
                         "id": str(point.id),

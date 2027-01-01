@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import graphiti_memory, policy
+from app import graphiti_memory, policy, scope_field
 
 Handle = Callable[[Any], str]
 
@@ -196,7 +196,7 @@ def _fold_point(acc: _Tally, point: Any) -> None:
     if useful or wrong:
         acc.useful += useful
         acc.wrong += wrong
-        scope = str(payload.get("user_id") or "").strip() or "global"
+        scope = scope_field.payload_scope(payload)
         bucket = acc.scopes.get(scope)
         if bucket is None:
             bucket = [0, 0, 0]
@@ -211,7 +211,7 @@ def _fold_point(acc: _Tally, point: Any) -> None:
         acc.workflows.append(
             {
                 "id": point_id,
-                "scope": str(payload.get("user_id") or "").strip() or "global",
+                "scope": scope_field.payload_scope(payload),
                 "used_count": _count(payload.get("used_count")),
                 "success_count": _count(payload.get("success_count")),
                 "fail_count": _count(payload.get("fail_count")),

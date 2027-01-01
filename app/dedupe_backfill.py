@@ -25,7 +25,7 @@ from typing import Any
 
 from app import ai_memory_runtime as rt
 from app import ai_memory_write as write
-from app import dedupe_candidates, policy, schedule_plan
+from app import dedupe_candidates, policy, schedule_plan, scope_field
 
 Neighbor = Callable[[str, Sequence[float], str], list[dict[str, Any]] | None]
 _EXCERPT = 200
@@ -68,7 +68,7 @@ def candidate_pairs(
     failures = 0
     for point in points:
         point_id = str(point.get("id") or "")
-        user_id = str(point.get("user_id") or "")
+        user_id = scope_field.payload_scope(point, default="")
         vector = point.get("vector")
         if not point_id or not user_id or not isinstance(vector, (list, tuple)) or not vector:
             continue
@@ -148,7 +148,7 @@ def scan(*, project: str | None = None, limit: int | None = None) -> dict[str, A
             payload = point.payload or {}
             if rt._is_hidden(payload):
                 continue
-            user_id = str(payload.get("user_id") or "")
+            user_id = scope_field.payload_scope(payload, default="")
             if allowed is not None and user_id not in allowed:
                 continue
             vector = write._as_vector(getattr(point, "vector", None))

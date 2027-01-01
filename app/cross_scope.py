@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app import advisory_task, policy, report_archive, review_queue
+from app import advisory_task, policy, report_archive, review_queue, scope_field
 from app import ai_diagnostics as diag
 from app import ai_memory_runtime as rt
 
@@ -179,7 +179,7 @@ def _scan_memories(client: Any) -> tuple[list[dict[str, Any]], int]:
                     "project": str(payload.get("project") or "").strip(),
                     "category": str(payload.get("category") or "fact").strip().lower(),
                     "tags": _clean_tags(payload),
-                    "user_id": str(payload.get("user_id") or "global"),
+                    "user_id": scope_field.payload_scope(payload),
                     "hash": rt._text_digest(text),
                 }
             )

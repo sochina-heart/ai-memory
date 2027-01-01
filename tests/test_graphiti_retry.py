@@ -146,8 +146,8 @@ def test_a_task_that_is_not_due_yet_does_not_block_the_queue(
     assert queue.depth() == 0, "未到期的重试留在 inflight 里，不再塞回队列"
     journal = json.loads(bg._graphiti_inflight_path().read_text(encoding="utf-8"))
     assert len(journal["items"]) == 1
-    assert set(journal["items"][0]) == {"user_id", "payload"}
-    assert journal["items"][0]["user_id"] == "u1"
+    assert set(journal["items"][0]) == {"scope_id", "payload"}
+    assert journal["items"][0]["scope_id"] == "u1"
     assert bg._unpack_graphiti(journal["items"][0]["payload"])[0] == "later"
 
 
@@ -271,7 +271,7 @@ def test_recover_keeps_the_journal_entry_when_the_queue_refuses_it(
     bg._recover_graphiti_inflight()
 
     items = json.loads(journal.read_text(encoding="utf-8"))["items"]
-    assert items == [{"user_id": "u1", "payload": payload}], "队列拒收时载荷留在文件里"
+    assert items == [{"scope_id": "u1", "payload": payload}], "队列拒收时载荷留在文件里"
     del state_path
 
 

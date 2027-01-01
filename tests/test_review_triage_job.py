@@ -38,7 +38,7 @@ def _queue(memory_id: str, *, tool: str = "absorb", payload: dict | None = None)
         now=NOW,
     )
     if payload is not None:
-        payload.setdefault("user_id", "project:abc")
+        payload.setdefault("scope_id", "project:abc")
         rt.QDRANT_CLIENT.world.points[memory_id] = payload
 
 

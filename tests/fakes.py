@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from qdrant_client import models
 
-from app import ai_memory_runtime, policy
+from app import ai_memory_runtime, policy, scope_field
 
 
 def _patch_hub(monkeypatch: pytest.MonkeyPatch, name: str, value: Any) -> None:
@@ -316,14 +316,14 @@ class FakeVectorStore:
         with_vectors: bool = False,
     ) -> list[dict[str, Any]]:
         del query, vector
-        allowed = filters.get("user_id")
+        allowed = scope_field.filter_values(filters)
         if isinstance(allowed, dict):
             allowed = set(allowed.get("in") or [])
         elif allowed:
             allowed = {allowed}
         rows = []
         for point_id, payload in self.world.points.items():
-            if allowed is not None and payload.get("user_id") not in allowed:
+            if allowed is not None and scope_field.payload_scope(payload) not in allowed:
                 continue
             row: dict[str, Any] = {
                 "id": point_id,
@@ -367,7 +367,9 @@ class FakeMemory:
                 "expiration_date": expiration_date,
             }
         )
-        self.world.points[memory_id] = {"user_id": user_id, "data": text, **(metadata or {})}
+        stored = {"scope_id": user_id, "data": text, **(metadata or {})}
+        scope_field.normalize_payload(stored, default=user_id)
+        self.world.points[memory_id] = stored
         return {"results": [{"id": memory_id, "memory": text, "event": "ADD"}]}
 
     def update(
@@ -398,7 +400,7 @@ class FakeMemory:
     def search(
         self, query: str, filters: dict[str, Any] | None = None, top_k: int = 8
     ) -> dict[str, Any]:
-        allowed = (filters or {}).get("user_id")
+        allowed = scope_field.filter_values(filters)
         rows = [
             {
                 "id": point_id,
@@ -407,7 +409,7 @@ class FakeMemory:
                 "metadata": dict(payload),
             }
             for point_id, payload in self.world.points.items()
-            if allowed is None or payload.get("user_id") == allowed
+            if allowed is None or scope_field.payload_scope(payload) == allowed
         ]
         rows.sort(key=lambda row: row["score"], reverse=True)
         return {"results": rows[:top_k]}
@@ -503,12 +505,13 @@ class World:
         **extra: Any,
     ) -> str:
         payload: dict[str, Any] = {
-            "user_id": user_id,
+            "scope_id": user_id,
             "data": text,
             "hash": hashlib.md5(text.encode("utf-8")).hexdigest(),
             "norm_hash": policy.text_digest(text),
         }
         payload.update(extra)
+        scope_field.normalize_payload(payload, default=user_id)
         self.points[point_id] = payload
         self.scores[point_id] = score
         return point_id

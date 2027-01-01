@@ -45,7 +45,7 @@ def queue_listing(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
         tool=filters["tool"],
         status=filters["status"],
         project=filters["project"],
-        user_id=filters["user_id"],
+        user_id=filters["scope_id"],
     )
     return 200, {"ok": True, **view}
 
@@ -67,7 +67,7 @@ def archive_listing(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
         page_size=size,
         tool=filters["tool"],
         project=filters["project"],
-        user_id=filters["user_id"],
+        user_id=filters["scope_id"],
     )
     return 200, {"ok": True, **view}
 
@@ -474,7 +474,7 @@ def forget(body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
 def _filters(query: Mapping[str, str], *, with_status: bool) -> tuple[dict[str, str], str | None]:
     """Trim the shared filters and reject a tool or status outside the vocabulary."""
     found: dict[str, str] = {}
-    limits = {"tool": _TOOL_CHARS, "project": _SCOPE_CHARS, "user_id": _SCOPE_CHARS}
+    limits = {"tool": _TOOL_CHARS, "project": _SCOPE_CHARS, "scope_id": _SCOPE_CHARS}
     if with_status:
         limits["status"] = _STATUS_CHARS
     for name, limit in limits.items():
@@ -482,6 +482,11 @@ def _filters(query: Mapping[str, str], *, with_status: bool) -> tuple[dict[str, 
         if len(value) > limit:
             return found, f"{name} must be at most {limit} characters"
         found[name] = value
+    if not found.get("scope_id"):
+        legacy = api_params.blank(query.get("user_id")) or ""
+        if len(legacy) > _SCOPE_CHARS:
+            return found, f"user_id must be at most {_SCOPE_CHARS} characters"
+        found["scope_id"] = legacy
     found.setdefault("status", "")
     if found["tool"] and found["tool"] not in policy.REVIEW_TOOLS:
         return (

@@ -245,7 +245,7 @@ def test_project_token_narrows_calls_and_denies_other_project_or_group(
     added = ai_memory_mcp.memory_add("narrowed add")
     assert added["ok"] is True
     point_id = added["ids"][0]
-    assert world.points[point_id]["user_id"] == project_id
+    assert world.points[point_id]["scope_id"] == project_id
 
 
 def test_all_projects_requires_unscoped_token(token_db: Path, world: World, tmp_path: Path) -> None:
@@ -289,10 +289,10 @@ def test_global_token_refuses_nonempty_project_and_cannot_write_into_project(
     global_add = ai_memory_mcp.memory_add("global only", project="global")
     assert global_add["ok"] is True
     point_id = global_add["ids"][0]
-    assert world.points[point_id]["user_id"] == "global"
+    assert world.points[point_id]["scope_id"] == "global"
     no_project = ai_memory_mcp.memory_add("global by default")
     assert no_project["ok"] is True
-    assert world.points[no_project["ids"][0]]["user_id"] == "global"
+    assert world.points[no_project["ids"][0]]["scope_id"] == "global"
 
 
 def test_all_write_token_updates_memory_but_admin_only_tools_stay_forbidden(

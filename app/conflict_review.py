@@ -20,7 +20,7 @@ from typing import Any
 
 from app import ai_diagnostics as diag
 from app import ai_memory_runtime as rt
-from app import dedupe_candidates, policy, report_archive, schedule_plan
+from app import dedupe_candidates, policy, report_archive, schedule_plan, scope_field
 
 _LOCK = threading.Lock()
 _BUSY = False
@@ -336,7 +336,7 @@ def _layer_pairs(limit: int) -> list[dict[str, Any]]:
         payload = point.payload or {}
         if rt._is_hidden(payload):
             continue
-        user_id = str(payload.get("user_id") or "global")
+        user_id = scope_field.payload_scope(payload)
         scopes.setdefault(user_id, []).append(point)
     found: list[dict[str, Any]] = []
     decided = _decided_pair_keys()
@@ -589,7 +589,7 @@ def _apply_supersede(keep_id: str, drop_id: str) -> tuple[bool, str, dict[str, A
     except Exception:
         rt.logger.warning("eval gold check failed for %s", drop_id, exc_info=True)
         return False, "无法核对评测 gold，先检查题面文件", {}
-    if str(keep_payload.get("user_id") or "global") != str(drop_payload.get("user_id") or "global"):
+    if scope_field.payload_scope(keep_payload) != scope_field.payload_scope(drop_payload):
         return False, "两条记忆不在同一 scope", {}
     if not rt._acquire_write_lock("conflict_review"):
         return False, "写入繁忙，请稍后重试", {}
@@ -697,7 +697,7 @@ def _undo_supersede(record: dict[str, Any]) -> tuple[bool, str]:
                 restore(new_id=keep_id, old_id=drop_id)
         except Exception:
             rt.logger.warning("conflict review graph restore failed", exc_info=True)
-        owner = str(drop_payload.get("user_id") or "global")
+        owner = scope_field.payload_scope(drop_payload)
         text = rt._payload_text(drop_payload)
         if owner and text:
             rt.HYBRID_CACHE.upsert(owner, drop_id, text)

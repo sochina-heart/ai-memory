@@ -68,14 +68,14 @@ def enqueue(
             cursor = connection.execute(
                 """
                 INSERT INTO review_item (
-                    created_at, updated_at, tool, memory_id, status, user_id, project,
+                    created_at, updated_at, tool, memory_id, status, scope_id, project,
                     enters_search, origin
                 ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)
                 ON CONFLICT(memory_id) DO UPDATE SET
                     updated_at = excluded.updated_at,
                     tool = excluded.tool,
                     status = 'pending',
-                    user_id = excluded.user_id,
+                    scope_id = excluded.scope_id,
                     project = excluded.project,
                     enters_search = excluded.enters_search,
                     origin = excluded.origin
@@ -122,7 +122,7 @@ def get(path: Path, memory_id: str) -> dict[str, Any] | None:
         try:
             row = connection.execute(
                 """
-                SELECT id, created_at, updated_at, tool, memory_id, status, user_id, project,
+                SELECT id, created_at, updated_at, tool, memory_id, status, scope_id, project,
                        enters_search, origin
                 FROM review_item WHERE memory_id = ?
                 """,
@@ -244,7 +244,7 @@ def listing(
         ("tool", tool),
         ("status", status),
         ("project", project),
-        ("user_id", user_id),
+        ("scope_id", user_id),
     ):
         if value:
             clauses.append(f"{column} = ?")
@@ -261,7 +261,7 @@ def listing(
             # nosemgrep
             rows = connection.execute(
                 f"""
-                SELECT id, created_at, updated_at, tool, memory_id, status, user_id, project,
+                SELECT id, created_at, updated_at, tool, memory_id, status, scope_id, project,
                        enters_search, origin
                 FROM review_item{where}
                 ORDER BY updated_at DESC, id DESC
@@ -295,7 +295,7 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
         "tool": row["tool"],
         "memory_id": row["memory_id"],
         "status": row["status"],
-        "user_id": row["user_id"],
+        "scope_id": row["scope_id"],
         "project": row["project"],
         "enters_search": bool(row["enters_search"]),
         "origin": row["origin"],

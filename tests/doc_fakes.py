@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from app import document_ingest, document_parser, policy
+from app import document_ingest, document_parser, policy, scope_field
 from tests.fakes import Point
 
 
@@ -73,8 +73,11 @@ class IngestHarness:
         **extra: Any,
     ) -> str:
         point_id = memory_id or f"old{len(self.points) + 1}"
+        if "user_id" in extra and "scope_id" not in extra:
+            extra = dict(extra)
+            extra["scope_id"] = extra.pop("user_id")
         payload: dict[str, Any] = {
-            "user_id": "global",
+            "scope_id": "global",
             "source": "document",
             "document_path": relative,
             "provenance_ref": ref,
@@ -161,7 +164,9 @@ def ingest(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> IngestHarness:
     monkeypatch.setattr(
         rt,
         "_scroll_user",
-        lambda user_id: [p for p in harness.points if p.payload.get("user_id") == user_id],
+        lambda user_id: [
+            p for p in harness.points if scope_field.payload_scope(p.payload) == user_id
+        ],
     )
     monkeypatch.setattr(document_ingest.doc_ingest_history, "record", harness.record)
     monkeypatch.setattr(document_ingest.write, "memory_add", harness.add)

@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import api_params, dedupe_backfill, dedupe_candidates, dedupe_review
+from app import api_params, dedupe_backfill, dedupe_candidates, dedupe_review, scope_field
 
 _STATUSES = frozenset({"pending", "merged", "dismissed"})
 
@@ -28,7 +28,7 @@ def listing(query: Mapping[str, str]) -> tuple[int, dict[str, Any]]:
     if status and status not in _STATUSES:
         return 400, {"ok": False, "error": "status must be pending, merged, or dismissed"}
     project = (query.get("project") or "").strip()
-    user_id = (query.get("user_id") or "").strip()
+    user_id = scope_field.query_value(query)
     view = dedupe_candidates.listing(
         rt.BACKUP_HISTORY_DB,
         page=page,

@@ -11,7 +11,7 @@ from typing import Any
 from app import ai_memory_runtime as rt
 from app import consolidate as consolidate_lib
 from app import embed_cache as embed_cache_lib
-from app import policy
+from app import policy, scope_field
 from app.retrieval import cosine_similarity
 
 _WRITE_TIMING: contextvars.ContextVar[_WriteTiming | None] = contextvars.ContextVar(
@@ -108,7 +108,7 @@ def _promote_low_trust_restatement(point_id: str, tier: str) -> None:
         return
     text = rt._payload_text(payload)
     if text:
-        rt.HYBRID_CACHE.upsert(str(payload.get("user_id") or "global"), point_id, text)
+        rt.HYBRID_CACHE.upsert(scope_field.payload_scope(payload), point_id, text)
     rt._invalidate_brief_cache()
 
 
@@ -157,7 +157,7 @@ def near_matches(
     ):
         return []
     filters: dict[str, Any] = (
-        {"user_id": user_ids[0]} if len(user_ids) == 1 else {"user_id": {"in": list(user_ids)}}
+        {"scope_id": user_ids[0]} if len(user_ids) == 1 else {"scope_id": {"in": list(user_ids)}}
     )
     try:
         raw = rt.memory.vector_store.search(
@@ -589,7 +589,7 @@ def memory_add(
                     "memory_add",
                 )
             allowed_users = set(rt._dedupe_user_ids(user_id, ref))
-            owner = str((target.payload or {}).get("user_id") or "")
+            owner = scope_field.payload_scope(target.payload or {}, default="")
             if owner not in allowed_users:
                 return rt._finish(
                     {"ok": False, "error": "supersedes target is outside this scope"},
@@ -1091,7 +1091,7 @@ def memory_update(
             pinned_text = rt._payload_text(pinned_payload)
             if pinned_text:
                 rt.HYBRID_CACHE.upsert(
-                    str(pinned_payload.get("user_id") or "global"),
+                    scope_field.payload_scope(pinned_payload),
                     memory_id,
                     pinned_text,
                 )
@@ -1156,7 +1156,7 @@ def _redistill_updated(memory_id: str) -> None:
             )
         except Exception:
             rt.logger.debug("clear distilled_on failed for %s", memory_id, exc_info=True)
-    user_id = str((point.payload or {}).get("user_id") or "global")
+    user_id = scope_field.payload_scope(point.payload or {})
     rt._enqueue_distill(user_id, memory_id)
 
 
@@ -1375,11 +1375,17 @@ def memory_migrate_project(source: str, target: str) -> dict[str, Any]:
                         rt.QDRANT_CLIENT.set_payload(
                             collection_name=rt.COLLECTION,
                             payload={
-                                "user_id": target_id,
+                                "scope_id": target_id,
                                 "project": target_ref.label,
                                 "scope": "project",
                                 "migrated_from": source_id,
                             },
+                            points=[point_id],
+                            wait=True,
+                        )
+                        rt.QDRANT_CLIENT.delete_payload(
+                            collection_name=rt.COLLECTION,
+                            keys=["user_id"],
                             points=[point_id],
                             wait=True,
                         )
@@ -1816,7 +1822,7 @@ def _scroll_cores(user_id: str) -> list[Any]:
         return []
     scroll_filter = rt.models.Filter(
         must=[
-            rt.models.FieldCondition(key="user_id", match=rt.models.MatchValue(value=user_id)),
+            scope_field.condition(user_id),
             rt.models.FieldCondition(key="core", match=rt.models.MatchValue(value=True)),
         ]
     )
@@ -1939,7 +1945,7 @@ def memory_core_restore(memory_id: str, project: str | None = None) -> dict[str,
             return rt._finish(
                 {"ok": False, "error": "not a core memory"}, started, "memory_core_restore"
             )
-        if str(payload.get("user_id") or "") != user_id:
+        if scope_field.payload_scope(payload, default="") != user_id:
             return rt._finish(
                 {"ok": False, "error": "core memory belongs to another scope"},
                 started,

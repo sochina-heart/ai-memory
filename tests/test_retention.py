@@ -42,7 +42,7 @@ def _rule(
     return {
         "id": rule_id,
         "project": project,
-        "user_id": user_id,
+        "scope_id": user_id,
         "category": category,
         "ttl_days": ttl_days,
     }
@@ -50,7 +50,7 @@ def _rule(
 
 def _payload(**overrides: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
-        "user_id": mark_user("alice"),
+        "scope_id": mark_user("alice"),
         "data": "alpha beta",
         "project": "",
         "category": "fact",
@@ -58,6 +58,9 @@ def _payload(**overrides: Any) -> dict[str, Any]:
         "source": "distilled_fact",
         "updated_at": OLD,
     }
+    if "user_id" in overrides and "scope_id" not in overrides:
+        overrides = dict(overrides)
+        overrides["scope_id"] = overrides.pop("user_id")
     base.update(overrides)
     return base
 
@@ -487,7 +490,7 @@ def test_dedupe_candidates_route_still_guards_merge_and_dismiss(
                 "suggested_keep": "keep",
                 "relation": "near",
                 "cosine": 0.8,
-                "user_id": mark_user("alice"),
+                "scope_id": mark_user("alice"),
                 "project": "",
             }
         ],
@@ -545,7 +548,7 @@ def _dedupe_pair(**overrides: Any) -> dict[str, Any]:
         "suggested_keep": "a",
         "relation": "near",
         "cosine": 0.9,
-        "user_id": mark_user("alice"),
+        "scope_id": mark_user("alice"),
         "project": "",
     }
     pair.update(overrides)

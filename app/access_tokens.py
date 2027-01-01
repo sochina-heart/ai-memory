@@ -23,7 +23,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import audit_log, policy
+from app import audit_log, policy, scope_field
 
 logger = logging.getLogger("ai-memory-mcp")
 
@@ -350,7 +350,7 @@ def _memory_denied(grant: Grant, memory_id: str) -> bool:
         return True
     if point is None:
         return True
-    user_id = str((point.payload or {}).get("user_id") or "global")
+    user_id = scope_field.payload_scope(point.payload or {})
     if grant.scope_kind == "global":
         return user_id != "global"
     ref, error = policy.resolve_project(grant.scope_value)

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import audit_log, policy
+from app import audit_log, policy, scope_field
 
 logger = logging.getLogger("ai-memory-mcp")
 
@@ -64,18 +64,18 @@ def is_orphan(payload: dict[str, Any]) -> bool:
 def matching_rule(payload: dict[str, Any], rules: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Most specific rule. Specificity is how many of project, user, category are set."""
     project = str(payload.get("project") or "")
-    user_id = str(payload.get("user_id") or "")
+    user_id = scope_field.payload_scope(payload, default="")
     category = str(payload.get("category") or "").strip().lower()
     best: dict[str, Any] | None = None
     best_score = -1
     for rule in rules:
         if rule["project"] and rule["project"] != project:
             continue
-        if rule["user_id"] and rule["user_id"] != user_id:
+        if rule["scope_id"] and rule["scope_id"] != user_id:
             continue
         if rule["category"] and rule["category"] != category:
             continue
-        score = sum(1 for key in ("project", "user_id", "category") if rule[key])
+        score = sum(1 for key in ("project", "scope_id", "category") if rule[key])
         tighter = score == best_score and best is not None and rule["id"] < best["id"]
         if score > best_score or tighter:
             best = rule
@@ -176,7 +176,7 @@ def list_rules(path: Path) -> list[dict[str, Any]]:
         try:
             rows = connection.execute(
                 """
-                SELECT id, created_at, updated_at, project, user_id, category, ttl_days
+                SELECT id, created_at, updated_at, project, scope_id, category, ttl_days
                 FROM retention_rule
                 ORDER BY id
                 """
@@ -208,9 +208,9 @@ def upsert_rule(
             connection.execute(
                 """
                 INSERT INTO retention_rule (
-                    created_at, updated_at, project, user_id, category, ttl_days
+                    created_at, updated_at, project, scope_id, category, ttl_days
                 ) VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(project, user_id, category) DO UPDATE SET
+                ON CONFLICT(project, scope_id, category) DO UPDATE SET
                     updated_at = excluded.updated_at,
                     ttl_days = excluded.ttl_days
                 """,
@@ -218,7 +218,7 @@ def upsert_rule(
                     stamp,
                     stamp,
                     cleaned["project"],
-                    cleaned["user_id"],
+                    cleaned["scope_id"],
                     cleaned["category"],
                     cleaned["ttl_days"],
                 ),
@@ -409,7 +409,7 @@ def _candidate(point_id: str, payload: dict[str, Any], decision: dict[str, Any])
         "id": point_id,
         "excerpt": _excerpt(payload),
         "project": str(payload.get("project") or ""),
-        "user_id": str(payload.get("user_id") or ""),
+        "scope_id": scope_field.payload_scope(payload, default=""),
         "category": str(payload.get("category") or ""),
         "reason": decision["reason"],
         "action": decision["action"],
@@ -432,7 +432,7 @@ def _clean_rule(
 ) -> tuple[dict[str, Any] | None, str | None]:
     names_ok = isinstance(project, str) and isinstance(user_id, str) and isinstance(category, str)
     if not names_ok:
-        return None, "project, user_id, and category must be strings"
+        return None, "project, scope_id, and category must be strings"
     days_ok = isinstance(ttl_days, int) and not isinstance(ttl_days, bool)
     if not days_ok or ttl_days < 1 or ttl_days > 3650:
         return None, "ttl_days must be an integer between 1 and 3650"
@@ -442,7 +442,7 @@ def _clean_rule(
         return None, f"category must be empty or one of: {allowed}"
     return {
         "project": project.strip()[:256],
-        "user_id": user_id.strip()[:256],
+        "scope_id": user_id.strip()[:256],
         "category": label,
         "ttl_days": ttl_days,
     }, None
@@ -523,7 +523,7 @@ def _rule_row(row: sqlite3.Row) -> dict[str, Any]:
         "created_at": str(row["created_at"]),
         "updated_at": str(row["updated_at"]),
         "project": str(row["project"] or ""),
-        "user_id": str(row["user_id"] or ""),
+        "scope_id": str(row["scope_id"] or ""),
         "category": str(row["category"] or ""),
         "ttl_days": int(row["ttl_days"]),
     }

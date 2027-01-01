@@ -80,7 +80,7 @@ def pending_rows(database: Path) -> list[sqlite3.Row]:
         return list(
             connection.execute(
                 """
-                SELECT id, tool, memory_id, user_id, project, enters_search, created_at
+                SELECT id, tool, memory_id, scope_id, project, enters_search, created_at
                 FROM review_item
                 WHERE status = 'pending'
                 ORDER BY updated_at
@@ -159,7 +159,7 @@ def evaluate(rows: Iterable[sqlite3.Row]) -> tuple[list[dict[str, Any]], dict[st
     row_list = list(rows)
     ids = [str(row["memory_id"]) for row in row_list]
     points = rt._load_points(ids)
-    user_ids = sorted({str(row["user_id"] or "global") for row in row_list}) or ["global"]
+    user_ids = sorted({str(row["scope_id"] or "global") for row in row_list}) or ["global"]
     corpus = visible_corpus(user_ids, exclude=frozenset(ids))
 
     pending_digest: dict[str, str] = {}

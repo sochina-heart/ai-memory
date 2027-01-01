@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app import ai_memory_runtime as rt  # noqa: E402
-from app import backup_gate  # noqa: E402
+from app import backup_gate, scope_field  # noqa: E402
 from tests import marks  # noqa: E402
 
 UUID_RE = re.compile(
@@ -41,10 +41,10 @@ UUID_RE = re.compile(
 
 # Table, the predicate that marks a row, and the columns worth printing.
 TABLES: tuple[tuple[str, str, str], ...] = (
-    ("review_item", "origin = 'test'", "id, memory_id, tool, status, user_id, created_at"),
-    ("review_archive", "origin = 'test'", "id, memory_id, tool, status, user_id, archived_at"),
-    ("distill_queue", "user_id LIKE 'test:%'", "id, user_id, memory_id"),
-    ("retrieval_gap", "user_id LIKE 'test:%'", "id, user_id, query"),
+    ("review_item", "origin = 'test'", "id, memory_id, tool, status, scope_id, created_at"),
+    ("review_archive", "origin = 'test'", "id, memory_id, tool, status, scope_id, archived_at"),
+    ("distill_queue", "scope_id LIKE 'test:%'", "id, scope_id, memory_id"),
+    ("retrieval_gap", "scope_id LIKE 'test:%'", "id, scope_id, query"),
 )
 
 
@@ -139,12 +139,12 @@ def _qdrant_scan() -> list[Any]:
             collection_name=rt.COLLECTION,
             limit=256,
             offset=offset,
-            with_payload=["user_id", "origin"],
+            with_payload=["scope_id", "user_id", "origin"],
             with_vectors=False,
         )
         for point in points:
             payload = point.payload or {}
-            user_id = str(payload.get("user_id") or "")
+            user_id = scope_field.payload_scope(payload, default="")
             if user_id.startswith(marks.TEST_USER_PREFIX) or (
                 str(payload.get("origin") or "") == marks.TEST_ORIGIN
             ):

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import onnx_support
+from app import onnx_support, scope_field
 
 logger = logging.getLogger("ai-memory-mcp")
 
@@ -487,7 +487,7 @@ def enqueue_review(memory_id: str) -> dict[str, Any]:
     if point is None:
         return {"ok": False, "error": "memory not found"}
     payload = point.payload or {}
-    user_id = str(payload.get("user_id") or "global")
+    user_id = scope_field.payload_scope(payload)
     project = str(payload.get("project") or "")
     row_id = review_queue.enqueue(
         rt.BACKUP_HISTORY_DB,

@@ -25,7 +25,7 @@ from app import audit_log, review_queue
 logger = logging.getLogger("ai-memory-mcp")
 
 _COLUMNS = (
-    "id, review_id, memory_id, tool, status, user_id, project, enters_search,"
+    "id, review_id, memory_id, tool, status, scope_id, project, enters_search,"
     " created_at, updated_at, archived_at, reason, origin"
 )
 
@@ -69,10 +69,10 @@ def expire(path: Path, hours: float, *, now: datetime | None = None, limit: int 
             connection.execute(
                 f"""
                 INSERT INTO review_archive (
-                    review_id, memory_id, tool, status, user_id, project, enters_search,
+                    review_id, memory_id, tool, status, scope_id, project, enters_search,
                     created_at, updated_at, archived_at, reason, origin
                 )
-                SELECT id, memory_id, tool, status, user_id, project, enters_search,
+                SELECT id, memory_id, tool, status, scope_id, project, enters_search,
                        created_at, updated_at, ?, 'expired', origin
                 FROM review_item WHERE id IN ({marks})
                 """,
@@ -109,7 +109,7 @@ def listing(
     size = audit_log.page_size(page_size)
     clauses: list[str] = []
     params: list[Any] = []
-    for column, value in (("tool", tool), ("project", project), ("user_id", user_id)):
+    for column, value in (("tool", tool), ("project", project), ("scope_id", user_id)):
         if value:
             clauses.append(f"{column} = ?")
             params.append(value)
@@ -177,7 +177,7 @@ def restore(path: Path, archive_id: int, *, now: datetime | None = None) -> tupl
             connection.execute(
                 """
                 INSERT INTO review_item (
-                    created_at, updated_at, tool, memory_id, status, user_id, project,
+                    created_at, updated_at, tool, memory_id, status, scope_id, project,
                     enters_search, origin
                 ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)
                 """,
@@ -186,7 +186,7 @@ def restore(path: Path, archive_id: int, *, now: datetime | None = None) -> tupl
                     stamp,
                     row["tool"],
                     row["memory_id"],
-                    row["user_id"],
+                    row["scope_id"],
                     row["project"],
                     int(row["enters_search"]),
                     row["origin"],
@@ -231,7 +231,7 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
         "memory_id": row["memory_id"],
         "tool": row["tool"],
         "status": row["status"],
-        "user_id": row["user_id"],
+        "scope_id": row["scope_id"],
         "project": row["project"],
         "enters_search": bool(row["enters_search"]),
         "created_at": row["created_at"],

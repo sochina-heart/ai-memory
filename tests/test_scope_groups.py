@@ -17,7 +17,7 @@ def test_bind_canonical_key_overwrites_and_unbind_keeps_memories(world: World) -
     assert added["ok"] is True
     group_id = policy.group_user_id("platform")
     point_id = added["ids"][0]
-    assert world.points[point_id]["user_id"] == group_id
+    assert world.points[point_id]["scope_id"] == group_id
 
     first = ai_memory_mcp.memory_group_bind("ai-memory", "platform")
     assert first["ok"] is True
@@ -168,7 +168,7 @@ def test_memory_add_with_project_and_group_writes_project(world: World) -> None:
     assert result["project"] == "ai-memory"
     assert result["group"] is None
     payload = world.points[result["ids"][0]]
-    assert payload["user_id"] == policy.project_user_id("ai-memory")
+    assert payload["scope_id"] == policy.project_user_id("ai-memory")
     assert payload["project"] == "ai-memory"
     assert "group" not in payload
 
@@ -181,11 +181,11 @@ def test_memory_add_with_only_group_writes_group_scope(world: World) -> None:
     assert result["project"] is None
     assert result["group"] == "platform"
     payload = world.points[result["ids"][0]]
-    assert payload["user_id"].startswith("group:")
-    assert payload["user_id"] == policy.group_user_id("platform")
+    assert payload["scope_id"].startswith("group:")
+    assert payload["scope_id"] == policy.group_user_id("platform")
     assert payload.get("project") is None
     assert payload["group"] == "platform"
-    assert world.memory.add_calls[0]["user_id"] == payload["user_id"]
+    assert world.memory.add_calls[0]["user_id"] == payload["scope_id"]
 
 
 def test_group_scope_rejects_private_sensitivity(world: World) -> None:

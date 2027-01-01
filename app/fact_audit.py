@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from app import advisory_task, policy, review_queue
+from app import advisory_task, policy, review_queue, scope_field
 from app import ai_diagnostics as diag
 from app import ai_memory_runtime as rt
 from app import consolidate as consolidate_lib
@@ -204,7 +204,7 @@ def _queue_review(payload: dict[str, Any], memory_id: str) -> int | None:
         rt.BACKUP_HISTORY_DB,
         tool="fact_audit",
         memory_id=memory_id,
-        user_id=str(payload.get("user_id") or "global"),
+        user_id=scope_field.payload_scope(payload),
         project=str(payload.get("project") or ""),
         enters_search=True,
         refresh=True,
@@ -325,7 +325,7 @@ def run(*, llm: Any | None = None) -> dict[str, Any]:
                 {
                     "memory_id": memory_id,
                     "source_id": episode_id,
-                    "scope": str(payload.get("user_id") or "global"),
+                    "scope": scope_field.payload_scope(payload),
                     "project": str(payload.get("project") or ""),
                     "text": text[:_TEXT_CAP],
                     "source_text": source_text[:_TEXT_CAP],

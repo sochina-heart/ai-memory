@@ -32,6 +32,7 @@ try:  # Supports both `python app/ai_memory_mcp.py` and `python -m app.ai_memory
         policy,
         resources,  # noqa: F401 - re-exported by ai_memory_mcp façade
         retrieval,
+        scope_field,
     )
     from app import rerank as rerank_lib
     from app import summary as summary_lib
@@ -49,6 +50,7 @@ except ModuleNotFoundError:  # pragma: no cover - direct script fallback
     import rerank as rerank_lib  # type: ignore[no-redef]
     import resources  # type: ignore[no-redef]  # noqa: F401
     import retrieval  # type: ignore[no-redef]
+    import scope_field  # type: ignore[no-redef]
     import summary as summary_lib  # type: ignore[no-redef]
     import vectors as vectors_lib  # type: ignore[no-redef]
 
@@ -1576,7 +1578,7 @@ def _payload_text(payload: Mapping[str, Any]) -> str:
 
 
 def _scope_of(payload: Mapping[str, Any]) -> str:
-    user_id = str(payload.get("user_id") or "global")
+    user_id = scope_field.payload_scope(payload)
     if user_id == "global":
         return "global"
     if user_id.startswith("group:"):
@@ -1598,7 +1600,7 @@ def _payload_item(
         "created_at": payload.get("created_at"),
         "updated_at": payload.get("updated_at"),
         # Private: used by _reinforce; stripped in _finish before the client sees it.
-        "_user_id": str(payload.get("user_id") or "global"),
+        "_user_id": scope_field.payload_scope(payload),
         **_annotation_fields(payload),
         **_confidence_fields(payload),
     }
@@ -1786,7 +1788,7 @@ class _HybridIndexCache:
         if QDRANT_CLIENT is None:
             return []
         scroll_filter = models.Filter(
-            must=[models.FieldCondition(key="user_id", match=models.MatchValue(value=user_id))]
+            must=[scope_field.condition(user_id)]
         )
         rows: list[tuple[str, str]] = []
         offset = None
@@ -1991,10 +1993,8 @@ def _embed_query(text: str) -> list[float] | None:
     return vector
 
 
-def _user_filter(user_ids: Sequence[str]) -> models.FieldCondition:
-    if len(user_ids) == 1:
-        return models.FieldCondition(key="user_id", match=models.MatchValue(value=user_ids[0]))
-    return models.FieldCondition(key="user_id", match=models.MatchAny(any=list(user_ids)))
+def _user_filter(user_ids: Sequence[str]) -> models.Filter:
+    return scope_field.condition(user_ids)
 
 
 def _text_match_filter(text: str) -> models.Filter:
@@ -2199,7 +2199,7 @@ def _scroll_user(user_id: str) -> list[Any]:
     if QDRANT_CLIENT is None:
         return []
     scroll_filter = models.Filter(
-        must=[models.FieldCondition(key="user_id", match=models.MatchValue(value=user_id))]
+        must=[scope_field.condition(user_id)]
     )
     rows: list[Any] = []
     offset = None
@@ -2335,7 +2335,7 @@ def _reinforce(items: Sequence[dict[str, Any]]) -> None:
         if not user_id:
             point = _load_point(str(point_id))
             if point is not None:
-                user_id = str((point.payload or {}).get("user_id") or "global")
+                user_id = scope_field.payload_scope(point.payload or {})
                 if not text:
                     text = _payload_text(point.payload or {})
         prepared.append((item, str(point_id), count, text, user_id))

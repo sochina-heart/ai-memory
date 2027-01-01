@@ -561,7 +561,7 @@ export function loadReviewQueue(
   const project = filters.project?.trim()
   if (project) params.set('project', project)
   const userId = filters.userId?.trim()
-  if (userId) params.set('user_id', userId)
+  if (userId) params.set('scope_id', userId)
   return expectOk(
     send(`/dashboard/review-queue?${params}`, { token, signal, timeoutMs: 20_000 }),
   )
@@ -622,7 +622,7 @@ export function saveRetentionSettings(
 }
 
 export function saveRetentionRule(
-  rule: { project: string; user_id: string; category: string; ttl_days: number },
+  rule: { project: string; scope_id: string; category: string; ttl_days: number },
   token: string,
 ): Promise<{ rules: RetentionRule[] }> {
   assertBody(rule)
@@ -688,7 +688,7 @@ export function loadReviewArchive(
   const project = filters.project?.trim()
   if (project) params.set('project', project)
   const userId = filters.userId?.trim()
-  if (userId) params.set('user_id', userId)
+  if (userId) params.set('scope_id', userId)
   return expectOk(
     send(`/dashboard/review-archive?${params}`, { token, signal, timeoutMs: 20_000 }),
   )

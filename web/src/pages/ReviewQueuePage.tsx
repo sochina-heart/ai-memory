@@ -391,15 +391,15 @@ export function ReviewQueuePage() {
             />
           </label>
           <label>
-            <span className="sr-only">用户</span>
+            <span className="sr-only">作用域</span>
             <ClearableInput
               value={draft.userId}
-              aria-label="用户"
+              aria-label="作用域"
               maxLength={256}
-              placeholder="完整用户 id"
+              placeholder="完整作用域 id"
               onChange={(value) => updateDraft({ userId: value })}
               onClear={() => updateDraft({ userId: '' })}
-              clearLabel="清除用户筛选"
+              clearLabel="清除作用域筛选"
             />
           </label>
           <div className="review-filter-actions">
@@ -461,7 +461,7 @@ export function ReviewQueuePage() {
                 <th>状态</th>
                 <th>正文</th>
                 <th>项目</th>
-                <th>用户</th>
+                <th>作用域</th>
                 <th style={{ textAlign: 'right' }}>操作</th>
               </tr>
             </thead>
@@ -511,7 +511,7 @@ export function ReviewQueuePage() {
                         </div>
                       </td>
                       <td>{record.project || '—'}</td>
-                      <td className="mono scope">{record.user_id || '—'}</td>
+                      <td className="mono scope">{record.scope_id || '—'}</td>
                       <td style={{ textAlign: 'right' }}>
                         <div className="row-actions">
                           {/* 危险操作放最左，缺按钮的行不会把右边两颗挤歪 */}

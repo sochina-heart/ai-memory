@@ -62,6 +62,7 @@ from app import ai_memory_runtime as rt  # noqa: E402
 from app import (  # noqa: E402
     eval_gold,
     policy,
+    scope_field,
 )
 
 _MIN_CHARS = 30
@@ -168,7 +169,9 @@ def _scroll_all() -> list[dict[str, Any]]:
                     "kind": payload.get("kind"),
                     "category": payload.get("category"),
                     "project": payload.get("project"),
-                    "scope": "global" if payload.get("user_id") == "global" else "project",
+                    "scope": (
+                        "global" if scope_field.payload_scope(payload) == "global" else "project"
+                    ),
                     "payload": payload,
                 }
             )
@@ -270,7 +273,7 @@ def resolve_gold(item: dict[str, Any]) -> dict[str, Any]:
         unresolved["reason"] = "missing"
         return unresolved
     payload = row["payload"]
-    user_id = str(payload.get("user_id") or "")
+    user_id = scope_field.payload_scope(payload, default="")
     if _searchable(row):
         live_project = _live_project(row, frozen_project)
         status = "ok"
@@ -307,7 +310,7 @@ def resolve_gold(item: dict[str, Any]) -> dict[str, Any]:
         "project": _live_project(keep, frozen_project),
         "status": "followed",
         "reason": "superseded",
-        "user_id": str(keep_payload.get("user_id") or ""),
+        "user_id": scope_field.payload_scope(keep_payload, default=""),
         "keep_id": keep["id"],
     }
 

@@ -136,7 +136,7 @@ export type DedupeCandidate = {
   id: number
   created_at: string
   updated_at: string
-  user_id: string
+  scope_id: string
   project: string
   left_id: string
   right_id: string
@@ -217,7 +217,7 @@ export type RetentionRule = {
   created_at: string
   updated_at: string
   project: string
-  user_id: string
+  scope_id: string
   category: string
   ttl_days: number
 }
@@ -226,7 +226,7 @@ export type RetentionCandidate = {
   id: string
   excerpt: string
   project: string
-  user_id: string
+  scope_id: string
   category: string
   reason: 'ttl' | 'orphan' | 'expired' | string
   action: 'invalidate' | 'listed' | string
@@ -512,7 +512,7 @@ export type ReviewRecord = {
   tool: string
   memory_id: string
   status: string
-  user_id: string
+  scope_id: string
   project: string
   enters_search: boolean
 }

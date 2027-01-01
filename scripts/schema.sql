@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS embed_cache (
 -- 蒸馏队列。取走即删除，INSERT ORDER 出队。
 CREATE TABLE IF NOT EXISTS distill_queue (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id    TEXT    NOT NULL,
+    scope_id   TEXT    NOT NULL,
     memory_id  TEXT    NOT NULL
 );
 

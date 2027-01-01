@@ -35,24 +35,24 @@ def test_scope_govern_defaults_to_dry_run_and_rolls_back_from_manifest(
 
     dry = scope_govern.apply(["workdir"], mapping=mapping, confirm=False)
     assert dry["applied"] is False
-    assert world.points["w1"]["user_id"] == _WORKDIR
+    assert world.points["w1"]["scope_id"] == _WORKDIR
     assert world.points["w1"]["project"] == "workdir"
 
     manifest = tmp_path / "manifest.json"
     applied = scope_govern.apply(["workdir"], mapping=mapping, confirm=True, manifest_path=manifest)
     assert applied["applied"] is True
     assert applied["moved"] == 1
-    assert world.points["w1"]["user_id"] == "global"
+    assert world.points["w1"]["scope_id"] == "global"
     assert manifest.is_file()
 
     preview = scope_govern.rollback(manifest, confirm=False)
     assert preview["applied"] is False
-    assert world.points["w1"]["user_id"] == "global"
+    assert world.points["w1"]["scope_id"] == "global"
 
     restored = scope_govern.rollback(manifest, confirm=True)
     assert restored["applied"] is True
     assert restored["restored"] == 1
-    assert world.points["w1"]["user_id"] == before["user_id"]
+    assert world.points["w1"]["scope_id"] == before["scope_id"]
     assert world.points["w1"]["project"] == before["project"]
 
 
@@ -67,7 +67,7 @@ def test_scope_apply_refuses_eval_gold_and_unreadable_gold_file(
     assert blocked["ok"] is False
     assert blocked["applied"] is False
     assert "w1" in blocked["eval_gold_ids"]
-    assert world.points["w1"]["user_id"] == _WORKDIR
+    assert world.points["w1"]["scope_id"] == _WORKDIR
 
     path.write_text("{bad", encoding="utf-8")
     unread = scope_govern.inventory(["workdir"], mapping=mapping)
@@ -75,4 +75,4 @@ def test_scope_apply_refuses_eval_gold_and_unreadable_gold_file(
     assert "无法核对评测 gold" in unread["error"]
     refused = scope_govern.apply(["workdir"], mapping=mapping, confirm=True)
     assert refused["ok"] is False
-    assert world.points["w1"]["user_id"] == _WORKDIR
+    assert world.points["w1"]["scope_id"] == _WORKDIR

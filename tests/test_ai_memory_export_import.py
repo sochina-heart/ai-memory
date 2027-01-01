@@ -81,6 +81,7 @@ def test_import_creates_the_collection_and_reembeds(
     assert result["failed"] == 0
     assert world.qdrant.created == [ai_memory_runtime.COLLECTION]
     assert world.qdrant.payload_indexes == [
+        "scope_id",
         "user_id",
         "hash",
         "norm_hash",

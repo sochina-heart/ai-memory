@@ -244,4 +244,4 @@ def test_migrate_does_not_fold_against_hidden_target(world: World) -> None:
     assert result["folded"] == 0
     assert result["moved"] == 1
     assert "active" in world.points
-    assert world.points["active"]["user_id"] == target
+    assert world.points["active"]["scope_id"] == target

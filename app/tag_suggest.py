@@ -19,7 +19,7 @@ from typing import Any
 
 from app import ai_diagnostics as diag
 from app import ai_memory_runtime as rt
-from app import policy, report_archive, schedule_plan
+from app import policy, report_archive, schedule_plan, scope_field
 
 _LOCK = threading.Lock()
 _BUSY = False
@@ -337,7 +337,7 @@ def _suggestion(
         "suggestion_id": _suggestion_id(memory_id, signature),
         "memory_id": memory_id,
         "text": text[:_TEXT_CAP],
-        "scope": str(payload.get("user_id") or "global"),
+        "scope": scope_field.payload_scope(payload),
         "project": str(payload.get("project") or ""),
         "signature": signature,
         "category_before": category_before,

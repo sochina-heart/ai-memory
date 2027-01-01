@@ -462,7 +462,7 @@ export function DedupePanel() {
                     <span className="dedupe-pair-project">{row.project || '全局'}</span>
                   </div>
                   <div className="dedupe-pair-meta">
-                    <span className="mono scope">{row.user_id || '—'}</span>
+                    <span className="mono scope">{row.scope_id || '—'}</span>
                     <span>{formatStamp(row.updated_at)}</span>
                   </div>
                 </header>

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from app import ai_memory_runtime as rt
-from app import onnx_support, policy, schedule_plan
+from app import onnx_support, policy, schedule_plan, scope_field
 
 logger = logging.getLogger("ai-memory-mcp")
 
@@ -228,7 +228,7 @@ def _project_key(payload: dict[str, Any]) -> str:
     project = str(payload.get("project") or "").strip()
     if project:
         return project
-    return str(payload.get("user_id") or "global")
+    return scope_field.payload_scope(payload)
 
 
 def _vector_of(raw: Any) -> list[float] | None:
