@@ -253,27 +253,36 @@ curl -sk -X POST https://<memory-host>:8765/mcp \
 
 ## 数据与备份
 
-- 向量在 Qdrant 里。`memory_backup` 导出各点的 payload 和图的 `graph.json`，不含向量、`.env` 和 `data/secrets.sqlite`；要连向量一起备，按 Qdrant 自己的方式做。`.env`、`app/` 和 `data/` 按日常部署第 2 步另存。旧版遗留的 `data/history.db` 可以删，服务已不读写。
+- 四类备份默认每天本地时刻 **04:00** 统一执行：记忆正文、Qdrant 集合快照、状态与配置、Graphiti 图库。页面「运行时开关 → 定时任务」可用 `AI_MEMORY_BACKUP_MEMORY` / `AI_MEMORY_BACKUP_QDRANT` / `AI_MEMORY_BACKUP_STATE` / `AI_MEMORY_BACKUP_GRAPHITI` 开关各类型；`AI_MEMORY_BACKUP_AT` 与 `AI_MEMORY_BACKUP_KEEP` 在应用配置里修改，保存后需重启备份线程。默认保留最近 **5** 份。
+- 统一调度把每类结果写进 `data/backup-suite-state.json`。某一类失败时只重试失败类型，同一调度周期内已成功的类型不重复生成；备份历史按 `memory` / `qdrant` / `state` / `graphiti` 分类显示。
+- 所有非正文备份共用 `app/backup_artifacts.py` 的 `ArtifactStore`：按类型命名、原子写本地文件、SHA-256 旁路文件、断点上传、来源状态、远端与本地保留都走同一实现；以后新增备份类型只需注册新的 `ArtifactSpec` 与 runner。
+- 记忆正文归档仍是 `ai-memory-<UTC时间>.tar.gz`，含 `memories.json` 和可选旧 `history.db` / `graph.json`。`memory_restore` 按正文重算向量；正文相同的点不动，缺的和改过的写回。
+- Qdrant 快照经 Qdrant HTTP API 创建（长超时），流式下载后 gzip 压缩，再加密上传；成功后只删除本次创建且已跟踪的服务端快照，手动快照不动。上传失败时保留本地密文与来源状态，下次复用本地产物，不重复创建 1.1 GB 快照。
+- 状态归档对 `data/ai-memory.sqlite` 和 `data/secrets.sqlite` 做 SQLite 在线一致性快照，并包含 `data/secrets.key`、`.env`、`certs/`、`data/eval-questions.json`、`data/embed.json`、`data/reembed.json` 与存在的 Graphiti 队列/死信文件；`data/exports`、活动日志、报告和 `logs/` 不纳入。缺少的可选文件写进 manifest，不让整包失败。
+- Graphiti 上传由 NAS 侧 04:00 任务通过只读 SSH 拉取 VPS 最新 `neo4j.dump` 与 `MANIFEST`，打包后用流式分块 AES-GCM 加密并分片上传。SSH 主机、端口、用户、私钥路径、远端备份目录和恢复目录在 Graphiti 配置档案里：`AI_MEMORY_GRAPHITI_BACKUP_HOST` / `_PORT` / `_USER` / `_KEY` / `_ROOT`，以及 `AI_MEMORY_GRAPHITI_RESTORE_ROOT` / `_HOME`；未填主机时取 `AI_MEMORY_GRAPHITI_URI` 的主机名，默认端口 2222、用户 root、私钥 `~/.ssh/id_ed25519`。
+- 默认对象存储沿用「服务配置 → 对象存储」选中的档案：`AI_MEMORY_BACKUP_TARGET` 可为 FTP、S3 兼容 OSS 或 WebDAV，`oss` 与 `s3` 相同，`webdev` 与 `webdav` 相同；留空只留本地。远端必须设置 `AI_MEMORY_BACKUP_KEY`。每份产物旁路上传 `<name>.sha256`，新机器恢复时先校验再解密。
+- `AI_MEMORY_BACKUP_TLS` 默认 `true`：S3 / WebDAV 用 https，FTP 用显式 TLS。大于 `AI_MEMORY_BACKUP_CHUNK_BYTES`（默认 8 MiB）的产物分片上传：S3 multipart、FTP `REST`、WebDAV `Content-Range`；进度在 `{name}.upload.json` 并带 `sha256`。大文件加密使用 `MEM0ART1` 分块 AEAD 格式，每块绑定序号与结束标记，截断、乱序或换文件都会失败。
+- 手动入口：MCP / 维护页提供 `memory_backup`、`memory_backup_qdrant`、`memory_backup_state`、`memory_backup_graphiti` 与只读 `memory_backup_gate`。维护页「数据维护」可直接触发三类新备份。
+- 恢复入口：`memory_backup_restore(kind, name, confirm)` 支持 `memory` / `qdrant` / `state` / `graphiti` 单一恢复；`memory_backup_restore_all(confirm)` 按「状态与配置 → Qdrant（无快照时回退正文）→ Graphiti」统一恢复。`confirm=false` 只返回影响清单。统一恢复先下载、校验并解密全部产物，再开始写入；任一层失败立即停止并保留已完成层的回滚点。
+- Qdrant、状态与统一恢复要求先停止 `ai-memory-mcp.service`，并在执行进程设置 `AI_MEMORY_BACKUP_RESTORE_SERVICE_STOPPED=1`；状态恢复会先把当前目标文件复制到 `data/backups/restore-rollback/<时间戳>/`，不删除现场。Graphiti 恢复只把 dump 装到隔离的 `/opt/neo4j-graphiti-restore` 并校验，线上 `/opt/neo4j-graphiti` 不被覆盖，切换服务仍由人工确认。
+- 迁移门禁：`scripts/scope-govern.py`（apply / confirm rollback）、`scripts/conflict-batch.py`、`scripts/dedupe_backfill.py`（write / merge / dismiss）、`scripts/triage_review_queue.py --apply`、`scripts/purge_test_data.py --apply` 在写入前调用 `app/backup_gate.py`。门禁要求四类备份都有成功记录、本地产物与匹配的 SHA-256，完成时间不早于最近一次 `memory_audit`，且不超过 24 小时；不满足时拒绝执行。可用 `python -m app.backup_gate --history-db data/ai-memory.sqlite --backup-dir data/backups` 只读检查。
 - 换集合或换模型前用 `memory_export`。文件名只能落在 `data/exports/` 下，绝对路径和 `..` 会被拒绝；gzip 压缩后和展开后都不得超过 32 MiB。`memory_import` 先按 32 条一批重算向量，再在写锁里 upsert；锁忙返回 busy。
-- 每次调用在 `AI_MEMORY_BACKUP_DIR`（默认 `data/backups`）留下 `ai-memory-<时间>.tar.gz`，本地与远端默认保留 `AI_MEMORY_BACKUP_KEEP`（7）份。`AI_MEMORY_BACKUP_TARGET` 可上传到 FTP、S3 兼容的 OSS 或 WebDAV，`oss` 与 `s3` 相同，`webdev` 与 `webdav` 相同；目标留空只留本地。远程目标必须设置 `AI_MEMORY_BACKUP_KEY`，上传的是 AES-GCM 密文，密钥留空只允许本地明文；恢复时密钥不对直接失败。
-- `AI_MEMORY_BACKUP_TLS` 默认 `true`：S3 和 WebDAV 用 `https`，FTP 用显式 TLS。大于 `AI_MEMORY_BACKUP_CHUNK_BYTES`（默认 8 MiB）的归档按片上传：S3 分片上传、FTP `REST` 续传、WebDAV `Content-Range`；进度在 `{name}.upload.json` 并带归档 `sha256`。压缩包上限 32 MiB，每个已知成员解压上限 64 MiB，只读取 `memories.json`、`history.db`、`graph.json`。备份之间用 `BACKUP_LOCK` 串行；滚动 Qdrant 不占写锁。
-- `memory_restore` 按归档回退：记忆按正文重算向量，图节点和关系用 `graph.json` 回放；本地没有归档时从远端分片下载，`.partial` 下次续传；不传名字用最新一份。正文相同的点不动，缺的和改过的写回。
-- S3 用 SigV4，默认 path-style，填 `AI_MEMORY_S3_ENDPOINT`、`AI_MEMORY_S3_BUCKET`、`AI_MEMORY_S3_ACCESS_KEY`、`AI_MEMORY_S3_SECRET_KEY`，区域默认 `us-east-1`。FTP 填 `AI_MEMORY_FTP_HOST`、`AI_MEMORY_FTP_USER`、`AI_MEMORY_FTP_PASSWORD`、`AI_MEMORY_FTP_DIR`，默认被动模式端口 21；FTPS 始终校验服务器证书与主机名，自签证书用 `AI_MEMORY_BACKUP_CA_FILE` 指定 CA。WebDAV 填 `AI_MEMORY_WEBDAV_URL`、`AI_MEMORY_WEBDAV_USER`、`AI_MEMORY_WEBDAV_PASSWORD`，上传前对目录发 MKCOL。
-- `AI_MEMORY_BACKUP_INTERVAL` 大于 0 时按秒数后台重复，0 表示只在调用 `memory_backup` 时跑；`AI_MEMORY_BACKUP_AT=01:00` 按本地时刻每天跑一次，优先于间隔。距上次成功满 24 小时且 CPU / 内存低于 `AI_MEMORY_BACKUP_MAX_CPU` / `AI_MEMORY_BACKUP_MAX_MEM`（默认各 50%）时提前补跑；满 48 小时不再看负载立刻备份。成功才更新 `data/backup-state.json` 的 `last_ok`，上传失败只留本地归档，15 分钟后重试。
-- 只支持 `AI_MEMORY_VECTOR_STORE=qdrant`，核心记忆版本回退也依赖 Qdrant。
+- S3 用 SigV4，默认 path-style；FTP / WebDAV 字段沿用原配置。FTPS 始终校验服务器证书与主机名，自签证书用 `AI_MEMORY_BACKUP_CA_FILE` 指定 CA。
+- 只支持 `AI_MEMORY_VECTOR_STORE=qdrant`，核心记忆版本回退也依赖 Qdrant。旧版遗留的 `data/history.db` 可以删，服务已不读写。
 
-### Graphiti 图库备份
+### Graphiti 图库备份与恢复
 
-Qdrant 正文仍是真相源。`memory_backup` 不替代图库副本。线上 Graphiti 在 VPS `bolt://10.147.17.150:7688`，数据目录 `/opt/neo4j-graphiti/data`。Community 版 `neo4j-admin database dump` 不能对正在挂载的库执行，所以 [`scripts/backup-graphiti.sh`](../../scripts/backup-graphiti.sh) 在 VPS 上把数据目录复制到工作目录。热拷贝会留下活动事务日志，脚本先在工作目录用 Bolt `27688` 拉起副本并干净停掉，再校验和 dump。备份和演练期间不停止 `neo4j-graphiti.service`，线上 `7688` 保持可连。
+Qdrant 正文仍是真相源。线上 Graphiti 在 VPS `bolt://10.147.17.150:7688`，数据目录 `/opt/neo4j-graphiti/data`。Community 版 `neo4j-admin database dump` 不能对正在挂载的库执行，所以 [`scripts/backup-graphiti.sh`](../../scripts/backup-graphiti.sh) 在 VPS 上把数据目录复制到工作目录。热拷贝会留下活动事务日志，脚本先在工作目录用 Bolt `27688` 拉起副本并干净停掉，再校验和 dump。备份和演练期间不停止 `neo4j-graphiti.service`，线上 `7688` 保持可连。
 
 ```bash
 # 在 VPS 上以 root 执行。脚本本身不装 timer，也不删 2026-12-06 / 12-13 的旧包。
 ./scripts/backup-graphiti.sh backup
 ./scripts/backup-graphiti.sh latest
 NEO4J_PASSWORD=... ./scripts/backup-graphiti.sh drill
+GRAPHITI_RESTORE_HOME=/opt/neo4j-graphiti-restore ./scripts/backup-graphiti.sh restore /opt/graphiti-restore/<时间戳>/neo4j.dump
 ```
 
-归档落在 `/opt/graphiti-backups/<时间戳>/neo4j.dump`，默认保留 7 份、目录上限 8 GiB。演练把 dump 装到 `/opt/neo4j-graphiti-drill`，Bolt `17688` / HTTP `17475`，并拷贝线上 `system` 库以便用同一账号核对节点和关系计数，然后停掉演练实例。禁止把任何旧包或新 dump 恢复到正在服务的 `/opt/neo4j-graphiti`。VPS 上脚本在 `/opt/backup-graphiti.sh`。定期备份由 `graphiti-backup.timer` 每天 03:20 跑 `/opt/backup-graphiti.sh backup`，单元文件在仓库 `scripts/graphiti-backup.service` 和 `scripts/graphiti-backup.timer`。2026-12-26 的当前库归档是 `/opt/graphiti-backups/20261226-110443/neo4j.dump`（157149700 字节）；同日演练读到节点 6710、关系 12669，与当时线上计数一致。12-06、12-13 旧包和 12-24 的 dump 仍保留。
+归档落在 `/opt/graphiti-backups/<时间戳>/neo4j.dump`，默认保留 5 份、目录上限 8 GiB。演练把 dump 装到 `/opt/neo4j-graphiti-drill`，Bolt `17688` / HTTP `17475`；恢复把 dump 装到独立的 `/opt/neo4j-graphiti-restore`，Bolt `37688` / HTTP `37475`，校验后停掉。两者都拷贝线上 `system` 库以便用同一账号核对节点和关系计数。禁止把任何旧包或新 dump 直接恢复到正在服务的 `/opt/neo4j-graphiti`。VPS 上脚本在 `/opt/backup-graphiti.sh`，`graphiti-backup.timer` 每天 03:20 生成本地 dump；NAS 侧 04:00 任务负责上传到默认对象存储。
 
 ## 指标与告警
 
