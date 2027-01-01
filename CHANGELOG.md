@@ -2,6 +2,7 @@
 
 ## 未发布 — 2027-01-01
 
+- 对象存储支持独立从副本：对象存储档案增加「从副本」角色，选中档案仍是唯一主目标，从副本数量通过页面档案增减；四类备份同时上传主从目标、双写校验和、列表并集与下载回退，任一目标失败即备份失败并保留本地副本。需求见 [backup-secondary-replica.md](docs/plans/2027-01-01-backup-secondary-replica.md)，提交 `1c8a3bf`。
 - 备份统一归档已实现但尚未部署：四类备份默认每天 04:00、保留最近 5 份；Qdrant 快照压缩加密上传，状态与关键配置做 SQLite 一致性归档，Graphiti dump 经只读 SSH 拉取后流式加密上传；支持单一与统一恢复、迁移前备份门禁。需求见 [backup-default-storage.md](docs/plans/2027-01-01-backup-default-storage.md)，运维说明见 [operations.md](docs/operations/operations.md)，待生成 pytest 见 [2027-01-01-pending-backup-unified.md](docs/testing/2027-01-01-pending-backup-unified.md)。
 - 11:08 后端部署到 NAS 正式环境（主题卡任务 id 不再发给正式 Qdrant retrieve）：备份 `app.bak-20270101-110736` / `data.bak-20270101-110736`，本地与远端 `app/ai_memory_runtime.py` 哈希一致。`ai-memory-mcp.service` active（NRestarts 0），重启后日志无 ERROR / Traceback，未带令牌的 `/dashboard/summary|dicts|backups` 为 401。
 - 文档清理：删除已全部勾选的待生成清单 `docs/testing/2026-12-29-pending-embed-cache-l1.md`、`docs/testing/2026-12-29-pending-skill-draft-access.md`、`docs/testing/2026-12-29-pending-skill-draft-list.md`、`docs/testing/2026-12-29-pending-skill-draft-merge.md`、`docs/testing/2026-12-30-pending-skill-draft-steps.md`、`docs/testing/2026-12-31-pending-memory-governance.md`，以及 R4 一次性现网替换留下的 `docs/testing/2026-12-31-pending-machine-id-env.md`。历史变更记录里的「待生成用例见」改为对应测试文件，治理需求关联文档改指向 [tests.md](docs/testing/tests.md)。R4 硬约束仍写在 [机器 ID 需求](docs/plans/2026-12-31-machine-id-env.md) 和 [operations.md](docs/operations/operations.md)。当前 `docs/testing/` 无待生成清单。
