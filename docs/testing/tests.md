@@ -32,6 +32,9 @@
 - 本地小模型与 ONNX：`tests/test_small_llm.py`、`tests/test_onnx_observability.py`、`tests/test_query_rewrite.py`、`tests/test_brief_compress.py`、`tests/test_skill_drafts_llm.py`。
 - 健康检查与服务诊断：`tests/test_cli.py`、`tests/test_memory_health.py`、`tests/test_health_check.py`、`tests/test_env_map.py`。
 - 客户端 CLI 自更新：服务端 `memory_cli_bootstrap` 默认不回正文、`include_body` 与文件哈希一致、缺失/空文件/非法版本、分权令牌 `forbidden` 在 `tests/test_cli_bootstrap.py`；手动 `self-update`、24 小时自动检查、hook 跳过、git 工作区、Windows 旁路文件、`install-cli` 不覆盖 shim/config/CA 在 `tests/test_cli.py`。
+- 节点管理页（客户端机器只读盘点）：待生成用例见 [2027-01-01-pending-client-node-page.md](2027-01-01-pending-client-node-page.md)。
+- 作用域字段改名为 `scope_id`：待生成用例见 [2027-01-01-pending-scope-id-rename.md](2027-01-01-pending-scope-id-rename.md)。
+- FTP 分块上传 REST 续传：待生成用例见 [2027-01-01-pending-ftp-rest-resume.md](2027-01-01-pending-ftp-rest-resume.md)。
 - Graphiti 图库备份脚本：`tests/test_backup_graphiti_script.py`（临时目录 + 假命令，不连真 Neo4j；覆盖已有 conf 键、不重复写键、副本实例端口、锁文件清理和演练系统库拷贝）。
 - 审核队列 LLM 复核、分类自动应用、AI 决策汇总与冲突低分归档：`tests/test_review_triage_job.py`、`tests/test_auto_apply.py`、`tests/test_ai_decision.py`、`tests/test_conflict_review.py`（含近重 / 跨层分门槛）、`tests/test_schedules_api.py`、`tests/test_runtime_switches.py`。
 - 记忆列表正文关键字过滤：`tests/test_memory_tags.py`（`memory_list(keyword=...)` 在分页前按正文子串过滤，`/dashboard/memories` 透传 `keyword`）。
@@ -52,7 +55,7 @@
 套件写下的数据都带标记。2026-12-13 那次活库里冒出 `srv1` / `srv2` / `sum1`，只能靠 id 不像 UUID 去猜，猜完还得手工删：
 
 - 进程级：`tests/conftest.py` 设 `AI_MEMORY_ORIGIN=test`，`review_queue.enqueue` 把它写进 `origin` 列（`app/data_origin.py`）。一道 `WHERE origin = 'test'` 就能把测试行和真实流量分开。
-- 用户级：新用例用 `tests/marks.py` 的 `test_user("alice")`，得到 `test:alice`。Qdrant payload 里存的也是这个 id，所以散落在向量库里的点同样可查。
+- 用户级：新用例用 `tests/marks.py` 的 `test_user("alice")`，得到 `test:alice`。Qdrant payload 的 `scope_id` 里存的也是这个 id，所以散落在向量库里的点同样可查。
 - 兜底：`live_database_guard` 夹具让任何打开仓库 `data/*.sqlite` 的用例当场失败；会话结束时若 `data/` 里的库被改过，终端会单独列出来。
 
 advisory 类后台任务的报告目录由 `app/ai_diagnostics.py` 的 `directory` 决定，用例必须把它和 `rt.BACKUP_HISTORY_DB` 指到 `tmp_path`，并隔离 `AI_MEMORY_SECRETS_PATH` / `AI_MEMORY_SECRETS_KEY_FILE` / `AI_MEMORY_SECRETS_OVERLAY`，否则报告或配置会写进仓库 `data/`。`AdvisoryTask` 实例的 `run_fn` / `start` 在构造时绑定，替换模块函数对后台线程无效，要 patch `_TASK.run_fn` 或 `_TASK.start`。
