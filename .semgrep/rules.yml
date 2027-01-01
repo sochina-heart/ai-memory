@@ -61,3 +61,74 @@ rules:
           - pattern: hashlib.new("sha1", ...)
       - pattern-not: hashlib.sha1(..., usedforsecurity=False)
       - pattern-not: hashlib.md5(..., usedforsecurity=False)
+
+  - id: ai-memory-ftps-no-context
+    languages: [python]
+    severity: ERROR
+    message: >-
+      ftplib.FTP_TLS() without an explicit SSL context disables certificate and
+      hostname checks, exposing FTP credentials to MITM. Pass
+      `ssl.create_default_context()` (with a controlled CA file when needed).
+      Add `# nosemgrep: ai-memory-ftps-no-context` only where certificate
+      verification is enforced by the caller.
+    paths:
+      include:
+        - app/
+        - cli/
+        - scripts/
+        - guard_service.py
+    pattern: ftplib.FTP_TLS()
+
+  - id: ai-memory-unverified-qdrant-client
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not disable TLS verification with `verify=False` on QdrantClient;
+      pass `ssl.create_default_context(cafile=...)` instead. Add
+      `# nosemgrep: ai-memory-unverified-qdrant-client` only for an isolated
+      local-dev connection with no credentials.
+    paths:
+      include:
+        - app/
+        - cli/
+        - scripts/
+        - guard_service.py
+    pattern: QdrantClient(..., verify=False, ...)
+
+  - id: ai-memory-subprocess-shell
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Avoid shell=True and os.system: pass an argv list to subprocess.run so
+      untrusted values cannot be interpreted by the shell. Add
+      `# nosemgrep: ai-memory-subprocess-shell` only for fixed internal literals.
+    paths:
+      include:
+        - app/
+        - cli/
+        - scripts/
+        - guard_service.py
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.call(..., shell=True, ...)
+      - pattern: subprocess.check_output(..., shell=True, ...)
+      - pattern: os.system(...)
+
+  - id: ai-memory-unsafe-tar-extract
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not call tarfile extract/extractall without validating member names
+      against path traversal; prefer `extractfile` with an explicit allowlist.
+      Add `# nosemgrep: ai-memory-unsafe-tar-extract` only after strict member
+      validation.
+    paths:
+      include:
+        - app/
+        - cli/
+        - scripts/
+        - guard_service.py
+    pattern-either:
+      - pattern: $ARCHIVE.extractall(...)
+      - pattern: $ARCHIVE.extract(...)

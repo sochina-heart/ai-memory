@@ -56,6 +56,26 @@ def test_rules_file_declares_three_rules_and_patterns() -> None:
     assert text.count("nosemgrep") >= 3
 
 
+def test_rules_file_declares_regression_guards() -> None:
+    text = RULES.read_text(encoding="utf-8")
+    assert text.count("\n  - id: ") == 7
+    for rule in (
+        "ai-memory-ftps-no-context",
+        "ai-memory-unverified-qdrant-client",
+        "ai-memory-subprocess-shell",
+        "ai-memory-unsafe-tar-extract",
+    ):
+        assert f"id: {rule}" in text
+    for pattern in (
+        "ftplib.FTP_TLS()",
+        "QdrantClient(..., verify=False, ...)",
+        "subprocess.run(..., shell=True, ...)",
+        "os.system(...)",
+        "$ARCHIVE.extractall(...)",
+    ):
+        assert pattern in text
+
+
 def test_current_repository_scan_has_no_findings() -> None:
     if SEMGREP is None:
         pytest.skip("semgrep is not installed in this environment")
@@ -117,6 +137,65 @@ def test_new_violations_fail_the_gate_and_safe_exceptions_pass(tmp_path: Path) -
         "        hashlib.sha1(text.encode(), usedforsecurity=False).hexdigest(),\n"
         "        hashlib.sha256(text.encode()).hexdigest(),\n"
         "    )\n",
+        encoding="utf-8",
+    )
+    passed = _scan(tmp_path)
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+
+
+@pytest.mark.skipif(SEMGREP is None, reason="semgrep is not installed")
+def test_regression_guards_catch_unsafe_patterns(tmp_path: Path) -> None:
+    (tmp_path / "app").mkdir()
+    bad = tmp_path / "app" / "bad.py"
+    bad.write_text(
+        "import ftplib\n"
+        "import subprocess\n"
+        "import tarfile\n"
+        "\n"
+        "def ftp():\n"
+        "    return ftplib.FTP_TLS()\n"
+        "\n"
+        "def client(QdrantClient):\n"
+        "    return QdrantClient(verify=False)\n"
+        "\n"
+        "def run(command):\n"
+        "    subprocess.run(command, shell=True)\n"
+        "\n"
+        "def extract(archive):\n"
+        "    archive.extractall('/tmp')\n",
+        encoding="utf-8",
+    )
+    failed = _scan(tmp_path)
+    assert failed.returncode != 0
+    output = failed.stdout + failed.stderr
+    for rule in (
+        "ai-memory-ftps-no-context",
+        "ai-memory-unverified-qdrant-client",
+        "ai-memory-subprocess-shell",
+        "ai-memory-unsafe-tar-extract",
+    ):
+        assert rule in output
+
+    bad.unlink()
+    good = tmp_path / "app" / "good.py"
+    good.write_text(
+        "import ftplib\n"
+        "import ssl\n"
+        "import subprocess\n"
+        "\n"
+        "def ftp():\n"
+        "    return ftplib.FTP_TLS(context=ssl.create_default_context())\n"
+        "\n"
+        "def client(QdrantClient):\n"
+        "    return QdrantClient(verify=ssl.create_default_context())\n"
+        "\n"
+        "def run(command):\n"
+        "    subprocess.run(['echo', command], check=False)\n"
+        "\n"
+        "def extract(archive):\n"
+        "    for member in archive.getmembers():\n"
+        "        assert member.name in {'neo4j.dump'}\n"
+        "        archive.extractfile(member)\n",
         encoding="utf-8",
     )
     passed = _scan(tmp_path)
