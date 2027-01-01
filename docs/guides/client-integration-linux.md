@@ -6,7 +6,7 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 
 ## 四条通道
 
-只挂 MCP 时 42 个工具的 schema 约 39 KB（≈10k tokens），且模型未必主动调用工具。读、写分成四条：
+只挂 MCP 时 49 个工具的 schema 约 40 KB（≈10k tokens），且模型未必主动调用工具。读、写分成四条：
 
 | 通道 | 触发时机 | 内容 | 开销 | 依赖 |
 |---|---|---|---|---|
@@ -91,6 +91,8 @@ bash scripts/ensure-host-tag.sh
 脚本会：已有合法 ID 就复用；没有则对已确认机器写入映射表里的 ID，未知机器再生成新 UUID。随后写入 `~/.ai-memory-hook/host-id`、`~/.config/environment.d/ai-memory-host.conf`，并在 `~/.profile` 与 `~/.bashrc` 导出 `AI_MEMORY_HOST_TAG`。客户端优先读环境变量，没有时读 `host-id` 文件，所以 hook 不必等 IDE 重启也能用上新 ID。新开终端后环境变量才会进入 shell。
 
 用 `ai-memory doctor` 看 `host` 行。Windows 宿主见 [Windows 集成方案](client-integration-windows.md)。
+
+CLI 正常调用 MCP 时会随请求头把机器 ID 与 `CLI_VERSION` 上报给服务端，管理员在「运行监控 → 节点管理」（`/nodes`）可核对最近上报、版本是否落后和是否过期；旧版 CLI 不报也能照常工作。详见 [CLI 使用说明](cli.md) 的「节点上报」。
 
 ## 安装
 

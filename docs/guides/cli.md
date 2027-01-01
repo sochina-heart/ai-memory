@@ -9,7 +9,7 @@ site-packages。
 
 ## 为什么有它
 
-- **省上下文**：42 个 MCP 工具的 schema 约 39 KB（≈10k tokens；2026-12-07 量 23 个时是 22.8 KB，会随功能增长），每个会话都要加载；CLI 只在
+- **省上下文**：49 个 MCP 工具的 schema 约 40 KB（≈10k tokens），每个会话都要加载；CLI 只在
   指令文件里写十几行用法（≈200 tokens）。
 - **不依赖客户端挂载 MCP**：WorkBuddy 要点「信任」、Codex 要审阅 hook hash；CLI 是进程，
   `ai-memory health` 能跑就是能跑。hook 由 `ai-memory install-hooks` 统一写进各客户端配置，
@@ -104,10 +104,16 @@ ai-memory self-update [--dry-run] [--force]
 
 服务端 MCP 工具 `memory_cli_bootstrap` 读取已部署的 `cli/ai-memory.py`。默认只返回 `version` 和 `sha256`；`include_body=true` 才返回正文。分权 `read` / `write` 令牌不能调用该工具。
 
+- **版本号递增约定**：任何修改 `cli/ai-memory.py` 内容的改动都必须递增文件内的 `CLI_VERSION`（格式 `YYYY.MM.DD.N` 日期戳，同一天多次改动递增末段，例如 `2027.01.01.1` → `2027.01.01.2`）。`self-update` 和节点管理都按版本号数值比较；内容改了但版本号不变时，客户端会认为已是同一版本而跳过更新，节点页也会把旧内容当成最新版本。
+
 - 手动：`ai-memory self-update` 立即检查，不受 24 小时窗口限制。`--dry-run` 只显示当前版本、远端版本和是否需要更新。远端更高才替换 `~/.ai-memory-hook/ai-memory.py`，并保留一份 `ai-memory.py.bak`。本地文件被改过，或要把版本降回去，需加 `--force`。手动失败返回非零。
 - 自动：非 hook 命令在距上次检查超过 24 小时后检查一次。`hook` 不检查。失败不打断当前命令。当前脚本位于 git 工作区内时跳过自动更新。
 - Windows 自动更新先写 `ai-memory.py.next`，下次启动再替换。手动更新若文件被占用，保留原文件并报错。
 - 关闭自动更新：配置 `auto_update: false`，或环境变量 `AI_MEMORY_AUTO_UPDATE=false`。
+
+## 节点上报
+
+已升级的 CLI 在每次 MCP 请求上附带 `X-AI-Memory-Node`（当前 `local_host()` 解析出的机器 ID）和 `X-AI-Memory-CLI-Version`（本脚本的 `CLI_VERSION`），不单独增加上报请求，hook 触发的调用也复用同一份请求头。机器 ID 或版本缺失、超长、非法时该次上报被服务端丢弃；上报失败、被拒绝或本地解析异常都不改变当前命令的退出码和主要输出，hook 召回也不受本地/服务端上报失败影响。从 git 工作区直接运行仓库脚本时同样会上报，便于本机核对。管理员在「运行监控 → 节点管理」（`/nodes`）看到机器 ID、CLI 版本、可下发版本、是否落后和最近上报时间；旧版 CLI 不带上报头时仍按原方式工作。
 
 ## hook 入口（`ai-memory hook <client>`）
 

@@ -270,6 +270,10 @@ memory_summarize(project="github.com/org/repo", include_global=false)
 
 关掉自动任务：`AI_MEMORY_DAILY_SUMMARY=false`。工具本身仍然可用。日志只记日期、条数和跳过原因，不记总结正文。
 
+## 节点管理（客户端 CLI）
+
+管理界面「运行监控 → 节点管理」（`/nodes`）只读列出已上报的客户端机器，接口是 `GET /dashboard/client-nodes`。CLI 在已有 MCP 请求上附带 `X-AI-Memory-Node` 与 `X-AI-Memory-CLI-Version` 头，服务端按机器 ID 覆盖最近上报；不上报不新增节点，也不从记忆 `source` 反推。列表显示机器 ID、CLI 版本、服务端当前可下发版本、是否落后、最近上报时间和在线/过期状态；默认每页 10 条，可按机器 ID、是否落后、是否过期筛选。超过 7 天未上报标为过期但记录保留；读不到可下发版本时落后状态显示未知。没有节点时页面会提示需要客户端升级到支持上报的 CLI。该页和接口只给管理员令牌，分权限只读/可写令牌即使范围为全部也不能访问；响应不含令牌、证书或客户端配置内容。`data/ai-memory.sqlite` 的 `client_node` 表保存每台机器一条最近记录。服务端可下发版本取自 `cli/ai-memory.py` 的 `CLI_VERSION`；任何 CLI 内容改动都必须递增该版本号（`YYYY.MM.DD.N`，同日多次改动递增末段），否则 `self-update` 会按同版本跳过更新、落后状态也会失准。
+
 ## 配置前缀对照
 
 「服务配置 → 系统设置 → 配置前缀」（接口 `GET /dashboard/config/env-map`）列出所有配置档案字段：配置种类、页面字段名、对应环境变量名（`AI_MEMORY_*`）、当前值来源（配置档案 / 环境变量 / 代码默认）、当前值和兼容别名状态。页面上按种类、页面字段、环境变量、当前来源分别筛选。密钥、密码、令牌字段只显示是否已配置，不返回值。页面上字段名与 `data/secrets.sqlite` 里存的字段名都不带前缀；`AI_MEMORY_*` 只是环境变量命名约定，目前没有集中前缀开关，兼容别名层（`app/env_map.py` 的 `ENV_PREFIX` / `ALIAS_PREFIXES`）为后续换前缀预留，当前 `ALIAS_PREFIXES` 为空、页面显示「预留，未启用」。

@@ -31,8 +31,8 @@
 - 缺口聚类、冲突建议、近重预审、注入评测、安全扫描：`tests/test_gap_clusters.py`、`tests/test_conflict_review.py`、`tests/test_dedupe_review.py`、`tests/test_dedupe_review_schedule.py`、`tests/test_injection_eval.py`、`tests/test_semgrep_rules.py`、`tests/test_security_scan_fixes.py`。
 - 本地小模型与 ONNX：`tests/test_small_llm.py`、`tests/test_onnx_observability.py`、`tests/test_query_rewrite.py`、`tests/test_brief_compress.py`、`tests/test_skill_drafts_llm.py`。
 - 健康检查与服务诊断：`tests/test_cli.py`、`tests/test_memory_health.py`、`tests/test_health_check.py`、`tests/test_env_map.py`。
-- 客户端 CLI 自更新：服务端 `memory_cli_bootstrap` 默认不回正文、`include_body` 与文件哈希一致、缺失/空文件/非法版本、分权令牌 `forbidden` 在 `tests/test_cli_bootstrap.py`；手动 `self-update`、24 小时自动检查、hook 跳过、git 工作区、Windows 旁路文件、`install-cli` 不覆盖 shim/config/CA 在 `tests/test_cli.py`。
-- 节点管理页（客户端机器只读盘点）：待生成用例见 [2027-01-01-pending-client-node-page.md](2027-01-01-pending-client-node-page.md)。
+- 客户端 CLI 自更新：服务端 `memory_cli_bootstrap` 默认不回正文、`include_body` 与文件哈希一致、缺失/空文件/非法版本、分权令牌 `forbidden` 在 `tests/test_cli_bootstrap.py`；手动 `self-update`、24 小时自动检查、hook 跳过、git 工作区、Windows 旁路文件、`install-cli` 不覆盖 shim/config/CA 在 `tests/test_cli.py`。CLI 版本号用 `YYYY.MM.DD.N` 日期戳，任何内容改动必须递增（当前 `2027.01.01.2`），节点上报用例断言请求头携带 `cli.CLI_VERSION`。
+- 节点管理页（客户端机器只读盘点）：服务端上报/过滤/分页/7 天过期/可下发版本对比、管理员权限与不含敏感字段在 `tests/test_client_nodes.py`；CLI 附带请求头、上报失败不影响命令与 hook 召回在 `tests/test_cli.py`；页面路由、空/加载/失败态、筛选回第一页、默认每页 10 条在 `tests/test_client_node_page.py`。
 - 作用域字段改名为 `scope_id`：待生成用例见 [2027-01-01-pending-scope-id-rename.md](2027-01-01-pending-scope-id-rename.md)。
 - FTP 分块上传 REST 续传：待生成用例见 [2027-01-01-pending-ftp-rest-resume.md](2027-01-01-pending-ftp-rest-resume.md)。
 - Graphiti 图库备份脚本：`tests/test_backup_graphiti_script.py`（临时目录 + 假命令，不连真 Neo4j；覆盖已有 conf 键、不重复写键、副本实例端口、锁文件清理和演练系统库拷贝）。
@@ -76,5 +76,3 @@ python scripts/purge_test_data.py --apply    # 定点删除
 - 协程 `close()` 之后 `cr_frame` 是 `None`，读不出协程名，不要拿它做断言。
 - 还原 `ai_memory_runtime._DISTILL_QUEUE` 的用例里，`name` 断言放在 `try` 里。还原后再读，得到的是内存队列。
 - `_call` 的「未连接」只用 `_loop is None` 或未启动的循环覆盖。循环正在跑时抛的是 `TimeoutError`。
-
-备份统一归档用例落点见上方「备份统一归档与主从副本」。

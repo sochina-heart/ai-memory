@@ -131,6 +131,8 @@ Garnet 和 Redis 走同一套命令。缓存不要放进 NATS。连不上所选�
 
 ## 请求记录与审核队列
 
+`GET /dashboard/client-nodes` 只读列出客户端节点，数据来自 CLI 在已有 MCP 请求上附带的 `X-AI-Memory-Node` / `X-AI-Memory-CLI-Version` 头，存入 `data/ai-memory.sqlite` 的 `client_node` 表（每台机器一行，按机器 ID 覆盖最近上报）；非法或缺失的头上报直接丢弃，写库失败不影响 MCP 响应。支持 `node`、`outdated=all|yes|no`、`expired=all|yes|no` 筛选与 `page` / `page_size`（默认 10，最多 200）；`outdated` 依据服务端当前 `cli_bootstrap` 版本判断，读不到时返回 `null`；超过 7 天未上报 `expired=true` 但保留记录。该接口只允许管理员令牌，分权限只读/可写令牌拒绝。前端「运行监控 → 节点管理」（`/nodes`）只读展示，不显示令牌、证书或客户端配置。
+
 前端在 `web/`（Vite + React）。开发时在 `web/` 执行 `npm run dev`，Vite 把 `/activity`、`/dashboard` 代理到后端；构建产物落 `web/dist`，本地 / 容器由后端同端口托管。正式环境不把页面放进 8765：由 `scripts/deploy-frontend.sh` 先构建并备份远端旧版，再只上传静态文件到 8443 nginx 的 `ai-memory-web`；目标主机、端口、目录可用 `DEPLOY_HOST` / `DEPLOY_PORT` / `WEB_ROOT` 覆盖，本机系统 ssh_config 权限异常时设 `SSH_CONFIG=/dev/null` 传给 ssh/scp 的 `-F`。样式集中在 `web/src/styles.css`，默认 7 套主题变量在 `web/themes/<id>.css`、清单在 `web/themes/index.json`，按需加载并通过 `html[data-theme]` 切换，选择保存在浏览器 `localStorage` 的 `ai-memory.theme`（自定义主题见 `web/themes/README.md`，部署脚本会上传 `web/themes` 下的 CSS 与 `index.json` 并备份远端 `themes/`）；按钮、输入框、自绘下拉与筛选条统一尺寸节奏，标签、徽章、禁用态与次要文字也使用主题变量，不在组件里写死浅色。页面文案精简，字段说明放到输入框占位符，合并标签页共用「标签条 + 14px 间距」节奏，部署后按远端 `index.html` 引用的资产哈希核对产物。接口是 `GET /activity/api?day=YYYY-MM-DD`，配置了 `AI_MEMORY_ACCESS_TOKEN` 时需带同一个 Bearer；浏览器从其他来源打开时，该来源必须写在 `AI_MEMORY_ACTIVITY_ORIGINS`。记录从开启之后的新调用开始，不回放旧日志，不保存记忆正文、查询和轨迹。凭证被替换时该行带 `redacted: true`、`redactions` 计数，当天 `summary.redacted` 是次数合计。
 
 `GET /dashboard/feedback` 按 scope 汇总 `memory_feedback` 的 `cite_count`（`useful`）和 `reject_count`（`wrong`），只返回计数，不返回正文和 id；扫描失败返回 503 `feedback scan failed`。
@@ -357,7 +359,7 @@ docker run -d --name ai-memory-prometheus \
 - 更换访问令牌时，旧令牌在「旧令牌宽限小时」（默认 24，1–168）内继续可用。宽限截止时间显示在同一行，由保存时写入。进程里对应 `AI_MEMORY_PREVIOUS_TOKEN` / `AI_MEMORY_PREVIOUS_TOKEN_UNTIL`。
 - MCP Host / Origin 白名单：未设 `AI_MEMORY_ALLOWED_HOSTS` 时默认只有 `HOST`、`HOST:PORT` 与本机 hostname，不含外部映射地址；对外入口须显式配置 `AI_MEMORY_ALLOWED_HOSTS`。未设 `AI_MEMORY_ALLOWED_ORIGINS` 时按 hosts 生成 `http://…` 与 `https://…`。
 - 请求体默认上限 64 KiB，超限 413；伪造 `Content-Length` 也拦得住。
-- 环境变量里的 `AI_MEMORY_ACCESS_TOKEN` 仍是这台实例的管理员令牌，能读、改、删。另外可以签发只读或可写令牌，范围是全部、某一个项目，或仅 global；可设过期时间。轮换会发一把新令牌，旧令牌在宽限期内继续可用，默认 24 小时，`grace_hours` 取 1–168。撤销立即失效。明文只在创建和轮换的响应里出现一次，库里只存哈希。这不是多租户。项目令牌不会读到 global，也不能备份、改配置或签发令牌。`/metrics` 和 `/activity/api` 只给管理员，以及范围为 all 的令牌。
+- 环境变量里的 `AI_MEMORY_ACCESS_TOKEN` 仍是这台实例的管理员令牌，能读、改、删。另外可以签发只读或可写令牌，范围是全部、某一个项目，或仅 global；可设过期时间。轮换会发一把新令牌，旧令牌在宽限期内继续可用，默认 24 小时，`grace_hours` 取 1–168。撤销立即失效。明文只在创建和轮换的响应里出现一次，库里只存哈希。这不是多租户。项目令牌不会读到 global，也不能备份、改配置或签发令牌。`/metrics` 和 `/activity/api` 只给管理员，以及范围为 all 的令牌；节点管理页与 `/dashboard/client-nodes` 只给管理员令牌，范围为 all 的分权限令牌也拒绝。
 - 不把密钥、token、密码、私钥写进记忆：URL 里的 `user:pass@host`、`eyJ` 开头的 JWT，以及「密码 / 口令 / 密钥 / 秘钥 / 私钥」后紧跟分隔符的值会被拒绝。
 - `memory_export` / `memory_import` 只接受 `data/exports/` 下的相对文件名；归档和导出 gzip 有体积上限，避免压缩炸弹。
 - CI 的 Semgrep 步骤读取仓库内 `.semgrep/rules.yml`，静态检查 `file://`/非 http(s) 的 `urlopen`（SSRF）、动态拼接 SQL 和弱哈希；只做门禁，不改运行时行为。已有的合法例外用行前 `# nosemgrep` 注解并写明原因（弱哈希规则使用 `# nosemgrep: ai-memory-weak-hash`），新增调用应显式校验 scheme 或使用参数化查询。

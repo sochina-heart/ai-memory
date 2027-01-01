@@ -1,6 +1,6 @@
 # 待生成：作用域字段改名为 scope_id
 
-只列还没写进本仓库测试目录的行为。对应需求见 [docs/plans/2027-01-01-scope-id-rename.md](../plans/2027-01-01-scope-id-rename.md)。生成用例阶段不改产品代码。解释器用 `.venv/bin/python`。不连生产记忆服务，不改正式集合。已有按 `user_id` 分桶的检索、写入、审核、保留规则用例，改名后要改断言字段，不要另起一套无关覆盖。建议落点：存储与检索 `tests/test_store.py`、`tests/test_ai_memory_reads.py`、`tests/test_ai_memory_writes.py`；审核与缺口 `tests/test_review_queue.py`、`tests/test_search_gap.py`；迁移脚本若新增则单列测试文件。产品代码尚未落地，现在不提前写测试代码。
+只列还没写进本仓库测试目录的行为。生成用例阶段不改产品代码。解释器用 `.venv/bin/python`。不连生产记忆服务，不改正式集合。已有按 `user_id` 分桶的检索、写入、审核、保留规则用例，改名后要改断言字段，不要另起一套无关覆盖。建议落点：存储与检索 `tests/test_store.py`、`tests/test_ai_memory_reads.py`、`tests/test_ai_memory_writes.py`；审核与缺口 `tests/test_review_queue.py`、`tests/test_search_gap.py`；迁移脚本若新增则单列测试文件。产品代码已落地、正式库已迁移，以下用例待补。
 
 - [ ] 新写入的 global / 项目 / 组记忆 payload 主字段是 `scope_id`，值与原来的作用域键相同
 - [ ] 只有旧字段 `user_id` 的点仍能按原作用域检索和列出
