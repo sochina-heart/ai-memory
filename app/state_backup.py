@@ -144,9 +144,14 @@ def _state_member_allowed(name: str) -> bool:
 
 
 def _sqlite_ok(path: Path) -> bool:
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return False
     try:
         return connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    except sqlite3.Error:
+        return False
     finally:
         connection.close()
 

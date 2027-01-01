@@ -3725,7 +3725,9 @@ def _run_backup(reason: str = "manual") -> dict[str, Any]:
             except OSError:
                 rt.logger.warning("backup checksum write failed name=%s", name, exc_info=True)
             entry.update(name=name, local=str(local))
-            rt.backup_lib.prune_local(directory, rt.BACKUP.keep)
+            rt.backup_lib.prune_local(
+                directory, rt.BACKUP.keep, prefix=rt.BACKUP.prefix
+            )
             remote = ""
             if rt.BACKUP.target:
                 try:

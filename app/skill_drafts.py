@@ -218,7 +218,9 @@ def read_draft(draft_id: str) -> tuple[int, dict[str, Any]]:
 def _draft_id(source_ids: list[str]) -> str:
     if len(source_ids) == 1:
         return _filename(source_ids[0]).removesuffix(".md")
-    digest = hashlib.sha1(",".join(source_ids).encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.sha1(
+        ",".join(source_ids).encode("utf-8"), usedforsecurity=False
+    ).hexdigest()[:16]
     return f"g-{digest}"
 
 

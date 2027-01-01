@@ -423,6 +423,7 @@ class ArtifactStore:
         backup_lib.prune_local(
             self.spec.directory,
             self.spec.keep,
+            prefix=self.settings.prefix,
             kind=self.spec.kind,
             suffix=self.spec.suffix,
         )

@@ -484,6 +484,7 @@ def prune_local(
     directory: Path,
     keep: int,
     *,
+    prefix: str = "",
     kind: str = "",
     suffix: str = ".tar.gz",
 ) -> None:
@@ -491,7 +492,8 @@ def prune_local(
         (
             path
             for path in directory.glob(f"*{suffix}")
-            if not kind or owned_archive_name(path.name, kind=kind, suffix=suffix)
+            if not kind
+            or owned_archive_name(path.name, prefix=prefix, kind=kind, suffix=suffix)
         ),
         key=lambda item: item.stat().st_mtime,
         reverse=True,
