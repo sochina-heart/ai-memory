@@ -38,10 +38,12 @@ cli/
 
 ## 安装
 
-- **Windows**：把 `cli/windows/ai-memory.cmd` 复制（或软链）到 PATH 目录，命名为 `ai-memory.cmd`；
-  cmd / PowerShell / hook 都用这个名字，不再写死本机用户目录。
-- **Linux / Git Bash**：`chmod +x cli/linux/ai-memory`，再复制或软链到 `~/bin/ai-memory`。
-  启动器与 hook 模板都从 PATH 里找 `ai-memory` / `ai-memory.cmd`。
+首次仍要有一份能跑的 CLI。之后升级走 `ai-memory self-update`，不必再拉仓库。
+
+- 已有仓库或最小包时，先跑通当前 CLI，再执行 `ai-memory install-cli`。它把脚本装到 `~/.ai-memory-hook/ai-memory.py`；若 `~/bin/ai-memory`（Windows 为 `~/bin/ai-memory.cmd`）还不存在，就写入指向该文件的入口。已有入口、`config.json` 和 CA 不覆盖。
+- 正式客户端的 `~/bin/ai-memory`（Windows 为 `~/bin/ai-memory.cmd`）和 PATH 入口都应执行安装副本。`self-update` 只替换 `~/.ai-memory-hook/ai-memory.py`。已有机器若入口仍指向仓库启动器，`install-cli` 不会改它，hook 会继续跑仓库那份脚本。改入口前先备份；改完用 `ai-memory doctor` 看 `cli` 行是否已是安装副本。
+- **Windows**：正式入口是 `%USERPROFILE%\bin\ai-memory.cmd`，执行 `%USERPROFILE%\.ai-memory-hook\ai-memory.py`。也可把 `cli/windows/ai-memory.cmd` 复制到 PATH 目录，命名为 `ai-memory.cmd`，但这份仓库启动器仍从自身位置找 `cli/ai-memory.py`，只供开发使用。
+- **Linux / Git Bash**：开发机可继续把 `cli/linux/ai-memory` 放到 `~/bin/ai-memory`。这时 hook 跑的是工作区脚本，`self-update` 改不到它；要分别核对仓库脚本和安装副本。正式客户端应让入口执行 `~/.ai-memory-hook/ai-memory.py`。
 
 配置仍只写一份 `~/.ai-memory-hook/config.json`，两个平台共享；CA 默认值按平台区分，
 也不写进启动器。
@@ -59,8 +61,8 @@ cli/
 }
 ```
 
-优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT` / `AI_MEMORY_ABSORB_GLOBAL`
-> 配置文件 > 内置默认。机器 ID 另由 `AI_MEMORY_HOST_TAG` 指定，不进配置文件。`absorb_global` 默认 false；设为 true 且当前目录解析出 project 时，收尾抽取会同时写项目 scope 和 global scope；没有 project 时只写 global，不受该开关影响。配置文件只放 `~/.ai-memory-hook/config.json`，不要复用其他客户端的配置目录。
+优先级：环境变量 `AI_MEMORY_MCP_URL` / `AI_MEMORY_TOKEN` / `AI_MEMORY_CA` / `AI_MEMORY_PIN` / `AI_MEMORY_TIMEOUT` / `AI_MEMORY_ABSORB_GLOBAL` / `AI_MEMORY_AUTO_UPDATE`
+> 配置文件 > 内置默认。机器 ID 另由 `AI_MEMORY_HOST_TAG` 指定，不进配置文件。`auto_update` 默认 true；设为 false 或把 `AI_MEMORY_AUTO_UPDATE` 设为 `0` / `false` 可关闭自动检查，手动 `self-update` 仍可用。`absorb_global` 默认 false；设为 true 且当前目录解析出 project 时，收尾抽取会同时写项目 scope 和 global scope；没有 project 时只写 global，不受该开关影响。配置文件只放 `~/.ai-memory-hook/config.json`，不要复用其他客户端的配置目录。
 
 ## TLS
 
@@ -90,9 +92,22 @@ ai-memory outbox-flush                        # 重放本机 outbox；空队列�
 ai-memory hook    <client> [--event E]        # hook 总入口，读 stdin，按 hook_event_name 分流
 ai-memory install-hooks [clients…] [--dry-run] [--config PATH] [--events A,B]
                                           # 把注册表里的事件装到本机所有客户端，幂等
+ai-memory install-cli [--dry-run] [--force]
+                                          # 安装到 ~/.ai-memory-hook/ai-memory.py
+ai-memory self-update [--dry-run] [--force]
+                                          # 手动检查并更新已安装的 CLI
 ```
 
 任何子命令加 `--json` 出原始结构。退出码：`0` 成功、`1` `doctor` 发现阻塞问题、`2` 服务端拒绝或参数错、`3` 连不上 / TLS 失败 / 鉴权失败。
+
+## CLI 自更新
+
+服务端 MCP 工具 `memory_cli_bootstrap` 读取已部署的 `cli/ai-memory.py`。默认只返回 `version` 和 `sha256`；`include_body=true` 才返回正文。分权 `read` / `write` 令牌不能调用该工具。
+
+- 手动：`ai-memory self-update` 立即检查，不受 24 小时窗口限制。`--dry-run` 只显示当前版本、远端版本和是否需要更新。远端更高才替换 `~/.ai-memory-hook/ai-memory.py`，并保留一份 `ai-memory.py.bak`。本地文件被改过，或要把版本降回去，需加 `--force`。手动失败返回非零。
+- 自动：非 hook 命令在距上次检查超过 24 小时后检查一次。`hook` 不检查。失败不打断当前命令。当前脚本位于 git 工作区内时跳过自动更新。
+- Windows 自动更新先写 `ai-memory.py.next`，下次启动再替换。手动更新若文件被占用，保留原文件并报错。
+- 关闭自动更新：配置 `auto_update: false`，或环境变量 `AI_MEMORY_AUTO_UPDATE=false`。
 
 ## hook 入口（`ai-memory hook <client>`）
 

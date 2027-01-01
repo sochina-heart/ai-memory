@@ -31,6 +31,7 @@
 - 缺口聚类、冲突建议、近重预审、注入评测、安全扫描：`tests/test_gap_clusters.py`、`tests/test_conflict_review.py`、`tests/test_dedupe_review.py`、`tests/test_dedupe_review_schedule.py`、`tests/test_injection_eval.py`、`tests/test_semgrep_rules.py`、`tests/test_security_scan_fixes.py`。
 - 本地小模型与 ONNX：`tests/test_small_llm.py`、`tests/test_onnx_observability.py`、`tests/test_query_rewrite.py`、`tests/test_brief_compress.py`、`tests/test_skill_drafts_llm.py`。
 - 健康检查与服务诊断：`tests/test_cli.py`、`tests/test_memory_health.py`、`tests/test_health_check.py`、`tests/test_env_map.py`。
+- 客户端 CLI 自更新：服务端 `memory_cli_bootstrap` 默认不回正文、`include_body` 与文件哈希一致、缺失/空文件/非法版本、分权令牌 `forbidden` 在 `tests/test_cli_bootstrap.py`；手动 `self-update`、24 小时自动检查、hook 跳过、git 工作区、Windows 旁路文件、`install-cli` 不覆盖 shim/config/CA 在 `tests/test_cli.py`。
 - Graphiti 图库备份脚本：`tests/test_backup_graphiti_script.py`（临时目录 + 假命令，不连真 Neo4j；覆盖已有 conf 键、不重复写键、副本实例端口、锁文件清理和演练系统库拷贝）。
 - 审核队列 LLM 复核、分类自动应用、AI 决策汇总与冲突低分归档：`tests/test_review_triage_job.py`、`tests/test_auto_apply.py`、`tests/test_ai_decision.py`、`tests/test_conflict_review.py`（含近重 / 跨层分门槛）、`tests/test_schedules_api.py`、`tests/test_runtime_switches.py`。
 - 记忆列表正文关键字过滤：`tests/test_memory_tags.py`（`memory_list(keyword=...)` 在分页前按正文子串过滤，`/dashboard/memories` 透传 `keyword`）。

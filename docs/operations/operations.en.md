@@ -216,7 +216,7 @@ The runtime must be 3.14: `pyproject.toml` constrains `>=3.14,<3.15` and the cod
 
 Production `.env` is usually empty (re-embedding may write back `AI_MEMORY_EMBED_MODEL` / `AI_MEMORY_EMBED_DIMS`); other config is exported from selected profiles in `data/secrets.sqlite`. Deployment does not require running tests; rely on service status, health endpoints and logs. `scripts/deploy-backend.sh` skips tests by default and runs local pytest only with explicit `--with-test`. Both backend and frontend deploy scripts accept an optional `SSH_CONFIG` passed as `-F` to ssh/scp; set `SSH_CONFIG=/dev/null` when the local system ssh_config has broken permissions.
 
-Upload only `app/` needed at runtime (and `scripts/` when scripts changed), plus separately stored `.env`, `data/secrets.sqlite` / `data/secrets.key`. **Do not upload `docs/` or `tests/`**, nor development artifacts like `.pytest_cache/`, `.ruff_cache/`, `__pycache__/`, `*.pyc`, `.venv/`. Manual rsync likewise syncs only `app/`, adding `scripts/` when needed — never copy the whole directory.
+Upload `app/` needed at runtime and `cli/ai-memory.py` for client self-update (and `scripts/` when scripts changed), plus separately stored `.env`, `data/secrets.sqlite` / `data/secrets.key`. The NAS does not install or execute that CLI file. **Do not upload `docs/` or `tests/`**, nor development artifacts like `.pytest_cache/`, `.ruff_cache/`, `__pycache__/`, `*.pyc`, `.venv/`. Manual rsync syncs `app/` and `cli/ai-memory.py`, adding `scripts/` when needed — never copy the whole directory.
 
 1. Record current state: `systemctl is-active ai-memory-mcp`; health check's `embed_cache` and `distill_queue` should show the expected implementations.
 2. Back up into a new directory inside the app directory:
@@ -225,13 +225,14 @@ Upload only `app/` needed at runtime (and `scripts/` when scripts changed), plus
    BAK="$APP/.deploy-bak-$(date +%Y%m%d%H%M%S)"
    mkdir -p "$BAK"
    cp -a "$APP/.env" "$APP/app" "$APP/data/secrets.sqlite" "$APP/data/secrets.key" "$BAK/"
+   [ -f "$APP/cli/ai-memory.py" ] && mkdir -p "$BAK/cli" && cp -a "$APP/cli/ai-memory.py" "$BAK/cli/"
    ```
 3. Prepare wheels first if dependencies changed: locally `python -m pip download --no-deps -d <dir> <pkg>==<version>`, copy to production and install with `.runtime/venv/bin/python -m pip install --no-index --find-links <dir> <pkg list>`. Example: document ingestion needs `markdown-it-py`, `mdit-py-plugins`, `mdurl`. Do not run online `uv sync` on an offline production host. The three in-process extensions `ai_memory_retrieval`, `ai_memory_document`, `ai_memory_gm` live inside the venv and do not sync with `app/`; on first deploy or extension changes, rebuild them into `.runtime/venv` on the target host with Python 3.14 using the README's `maturin develop --release` commands.
-4. Sync code: `rsync -av app/ <target>:$APP/app/`, plus `scripts/` if scripts changed; verify each written file with `sha256sum`. `scripts/deploy-backend.sh` backs up, uploads, restarts and verifies, with deployment target provided through env vars.
+4. Sync code: `rsync -av app/ <target>:$APP/app/`, and copy `cli/ai-memory.py` to `$APP/cli/ai-memory.py`; add `scripts/` if scripts changed. Verify each written file with `sha256sum`. `scripts/deploy-backend.sh` backs up, uploads, restarts and verifies, with deployment target provided through env vars.
 5. Dry-run migration then apply: `.runtime/venv/bin/python -m app.migrate_secrets --dry-run` should output "secrets already in database"; drop `--dry-run` when `.env` contains new secrets.
 6. Seed alternative cache / queue profiles if needed with `python scripts/seed_cache_queue_profiles.py` (idempotent, inserts only non-default rows); preset document directory with `python scripts/seed_doc_parser_profile.py <absolute directory>`.
 7. Restart and confirm: `sudo systemctl restart ai-memory-mcp`, `systemctl is-active ai-memory-mcp`, then run `memory_health` and a `/dashboard/` route (401 means auth is active).
-8. Rollback: copy `$BAK/app` back over `$APP/app` and restart; if the config database changed, also restore `secrets.sqlite` / `secrets.key`. Script-based rollback points are `app.bak-<timestamp>` / `data.bak-<timestamp>`.
+8. Rollback: copy `$BAK/app` back over `$APP/app` and restart; if this deploy changed the CLI, also restore the backed-up `cli/ai-memory.py`. If the config database changed, also restore `secrets.sqlite` / `secrets.key`. Script-based rollback points are `app.bak-<timestamp>` / `cli.bak-<timestamp>/ai-memory.py` / `data.bak-<timestamp>`. Clients compare version numbers and do not downgrade automatically after a server rollback.
 
 Health check (add `-k` for self-signed certs; add the Bearer if a token is set):
 

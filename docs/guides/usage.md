@@ -59,6 +59,7 @@ memory_brief（开场）
 | `memory_audit_list` | 按 memory id 看修改记录：时间、机器、客户端（`mcp` 或 `dashboard`）、工具、动作。不存正文 |
 | `memory_import` | 把 `data/exports/` 里的 `memory_export` 文件导回当前集合。先批量重算向量，再在写锁里 upsert；锁忙返回 busy。集合不存在会自动建。gzip 压缩后或展开后超过 32 MiB 会拒绝 |
 | `memory_health` | 健康检查，含混合索引状态、`rrf_k`（权重和拒答门槛没有单独字段）、`neo4j` 是否启用（投影退役后恒为 false，属正常）、`graphiti_queue`、备份目标与上次成功时间。定时任务页的「服务健康检查」按 `AI_MEMORY_HEALTH_CHECK_INTERVAL`（默认 3600 秒，范围 60–31622400）周期执行，也能点「立即运行」；进程启动后首轮先计时；`GET /dashboard/health-check` 读最近一次结果和历史，`POST /dashboard/health-check` 带 `{"action":"run"}` 立即执行并返回结果 |
+| `memory_cli_bootstrap` | 读取已部署的 `cli/ai-memory.py`，返回 `version` 与 `sha256`。默认不返回正文；`include_body=true` 才返回脚本。只给客户端 CLI 自更新用。分权令牌不能调用。文件缺失、空文件或版本号非法时返回 `ok=false` |
 | `memory_import_transcripts` | 把本机上的 Claude Code / Codex transcript（`.jsonl`，也接受 `.json` / `.txt`，或一个目录）读成对话文本，交给 `memory_absorb` 抽 `kind=fact`。原始对话不入库。`provenance_writer` 是 `import`，这一次写入按低信誉进 staging。`dry_run=true` 只返回将要写的条数，不调用 `memory_add`。单文件沿用 absorb 的末尾 20000 字。一个文件失败不影响其余。一次最多 100 个文件 |
 | `memory_import_git` | 接收客户端给的 commit 列表 JSON（对象或数组，每项含 `message`，可选 `diff` / `diff_summary`、`sha`），渲染后交给 `memory_absorb` 抽 `kind=fact`；`provenance_writer=import`，按低信誉进 staging 和审核队列。服务端不拉取仓库。`dry_run=true` 只返回将要写的条数，不落库。单条失败不影响其余，一次最多 50 条。默认关闭，需打开 `AI_MEMORY_GIT_IMPORT`（运行时开关「记忆与检索」） |
 | `memory_absorb` | 从一段刚结束的会话文本里抽 3–6 条可复用事实，直接以 `kind=fact` 写入，原始对话不落库。和后台 distill 的区别是不需要先存 episode。`provenance_writer` 默认 `hook`（内置低信誉，进 staging）；历史导入传 `import`，只在这一次调用里并进低信誉名单。`dry_run=true` 只返回条数。短于 120 字直接跳过 |

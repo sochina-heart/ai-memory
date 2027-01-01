@@ -2,6 +2,7 @@
 
 ## 未发布 — 2027-01-01
 
+- 客户端 CLI 支持一次性安装与自更新：`ai-memory install-cli` 把脚本装到 `~/.ai-memory-hook/ai-memory.py`；`ai-memory self-update` 可手动立即更新，`--dry-run` 只查看，`--force` 用于本地改动或降级。非 hook 命令默认每 24 小时自动检查一次，git 工作区跳过自动更新。服务端新增只读工具 `memory_cli_bootstrap`，默认只返回版本和 SHA-256。后端部署同时上传 `cli/ai-memory.py`，NAS 不执行该文件。`install-cli` 不覆盖已有入口；正式客户端须让 `~/bin/ai-memory`（Windows 为 `~/bin/ai-memory.cmd`）和 PATH 入口执行安装副本，否则 hook 仍跑仓库启动器。说明见 [cli.md](docs/guides/cli.md)、[Linux 集成](docs/guides/client-integration-linux.md) 与 [Windows 集成](docs/guides/client-integration-windows.md)。用例见 `tests/test_cli_bootstrap.py`、`tests/test_cli.py`。2027-01-01 14:14 已部署到 NAS：备份 `app.bak-20270101-141415` / `cli.bak-20270101-141415/ai-memory.py` / `data.bak-20270101-141415`，本地与远端 `app/ai_memory_mcp.py`、`app/cli_bootstrap.py`、`cli/ai-memory.py` 哈希一致；`ai-memory-mcp.service` active（NRestarts 0），`memory_cli_bootstrap` 返回 `2027.01.01.1`，未带令牌的 `/dashboard/summary|dicts|backups` 为 401。
 - 对象存储支持独立从副本：对象存储档案增加「从副本」角色，选中档案仍是唯一主目标，从副本数量通过页面档案增减；四类备份同时上传主从目标、双写校验和、列表并集与下载回退，任一目标失败即备份失败并保留本地副本。提交 `1c8a3bf`。
 - 备份统一归档：四类备份默认每天 04:00、保留最近 5 份；Qdrant 快照压缩加密上传，状态与关键配置做 SQLite 一致性归档，Graphiti dump 经只读 SSH 拉取后流式加密上传；支持单一与统一恢复、迁移前备份门禁。运维说明见 [operations.md](docs/operations/operations.md)。
 - 补齐备份统一归档与主从副本 pytest（共 63 个用例，落点见 [tests.md](docs/testing/tests.md)）。修复本地裁剪对自定义前缀不生效、状态归档遇到损坏 SQLite 抛出原始异常、技能草稿 SHA-1 指纹触发弱哈希扫描失败；测试临时目录 `.pytest-tmp` 已加入 `.gitignore`。提交 `2f29b8f`…`5301eec`。

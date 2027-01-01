@@ -42,7 +42,7 @@
 | Cursor | `~/.cursor/hooks.json` | `sessionStart`、`stop`、`preCompact` | 扁平 `{command}` 条目；`sessionStart` 输出顶层 `additional_context` |
 | Qoder | `~/.qoder/settings.json` | `SessionStart`、`UserPromptSubmit`、`Stop`、`PreCompact` | hooks 结构与 Claude 一致 |
 
-包装脚本统一在 `~/.ai-memory-hook/ai-memory-brief-<client>.cmd`；仓库副本在 `cli/windows/hooks/`（模板）和 `cli/windows/hooks/installed/`（示例）。超时配置：
+包装脚本统一在 `~/.ai-memory-hook/ai-memory-brief-<client>.cmd`；仓库副本在 `cli/windows/hooks/`（模板）和 `cli/windows/hooks/installed/`（示例）。正式客户端的入口是 `%USERPROFILE%\bin\ai-memory.cmd`，执行 `%USERPROFILE%\.ai-memory-hook\ai-memory.py`。PATH 里的 `ai-memory.cmd` 也应执行同一份安装副本。仓库里的 `cli/windows/ai-memory.cmd` 从自身位置找 `cli/ai-memory.py`，只供开发使用。超时配置：
 
 ```python
 EVENT_TIMEOUT = {
@@ -104,7 +104,9 @@ TLS 分两层：
 
 ## 安装
 
-一条命令，幂等：
+首次先让本机有一份能跑的 CLI，配好 `%USERPROFILE%\.ai-memory-hook\config.json` 和 CA，然后执行 `ai-memory install-cli`，把脚本装到 `%USERPROFILE%\.ai-memory-hook\ai-memory.py`。已有入口、配置和 CA 不覆盖。之后用 `ai-memory self-update` 升级。升级只替换安装副本。若 `%USERPROFILE%\bin\ai-memory.cmd` 或 PATH 里的 `ai-memory.cmd` 仍指向仓库的 `cli/windows/ai-memory.cmd`，hook 会继续跑仓库脚本。正式客户端先备份再改入口，改完用 `ai-memory doctor` 确认 `cli` 行已是安装副本。Windows 自动更新先写 `ai-memory.py.next`，下次启动再替换；手动更新若文件被占用，保留原文件并报错。
+
+hook 安装一条命令，幂等：
 
 ```sh
 ai-memory install-hooks             # 装到全部已登记客户端

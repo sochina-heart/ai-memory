@@ -21,7 +21,7 @@ Debian / Ubuntu 工作站上的 AI coding 客户端共用远程记忆服务的�
 
 `Stop` / `SessionEnd` 从 payload 取 transcript 路径（兼容 `transcript_path` 等字段名），读尾部 512 KB，拼成 `role: text`，截到 12000 字符后发给 `memory_absorb`。开启 `absorb_global` 后会再发一次不带 project 的 `memory_absorb`，把同一段对话抽出的稳定事实同时写进 global scope。正文不足 120 字符、没有 transcript，或同一 session 的 transcript 尾部和上次成功入队时相同，就静默跳过；尾部变了再抽。hook 不向 stdout 写内容。成功日志带 `queued=`。连不上、超时或服务端拒绝时，原始参数写入 `~/.ai-memory-hook/outbox.jsonl`（`0600`，最多 20 条，保留 24 小时），下次 hook 连上后原样重放，成功才删除。`UserPromptSubmit` 因重复提问或检索失败早退时也会尝试重放。新电脑要在无人交互时排空本机队列，按下文「本机 outbox 定时重放」挂当前用户 crontab。
 
-包装脚本只转发：`exec ai-memory hook <client>`，事件由 payload 的 `hook_event_name` 决定。入口一般是 `~/bin/ai-memory`，软链到仓库的 `cli/linux/ai-memory`，再执行 `cli/ai-memory.py`；`~/.local/bin/ai-memory` 也可作为 PATH 入口。包装脚本优先用 `~/bin/ai-memory` 的绝对路径，避免客户端 hook 环境 PATH 里找不到命令。
+包装脚本只转发：`exec ai-memory hook <client>`，事件由 payload 的 `hook_event_name` 决定。正式客户端的入口是 `~/bin/ai-memory`，执行 `~/.ai-memory-hook/ai-memory.py`。`~/.local/bin/ai-memory` 作为 PATH 入口时，也应指向同一份安装副本，避免终端和 hook 跑两份脚本。开发机仍可把入口指到仓库的 `cli/linux/ai-memory`；这时 `self-update` 只改安装副本，hook 仍跑工作区脚本。包装脚本优先用 `~/bin/ai-memory` 的绝对路径，避免客户端 hook 环境 PATH 里找不到命令。
 
 ## 客户端与事件
 
@@ -94,11 +94,18 @@ bash scripts/ensure-host-tag.sh
 
 ## 安装
 
+首次先让本机有一份能跑的 CLI，配好 `~/.ai-memory-hook/config.json` 和 CA，然后：
+
 ```sh
+ai-memory install-cli               # 装到 ~/.ai-memory-hook/ai-memory.py，已有入口不覆盖
 ai-memory install-hooks             # claude codebuddy workbuddy codex trae grok
 ai-memory install-hooks --dry-run
 ai-memory install-hooks claude codex
+ai-memory self-update --dry-run     # 查看是否有新版本
+ai-memory self-update               # 手动立即更新
 ```
+
+之后升级只替换 `~/.ai-memory-hook/ai-memory.py`。非 hook 命令默认每 24 小时自动检查一次；`ai-memory hook` 不检查。`install-cli` 不覆盖已有 `~/bin/ai-memory`。正式客户端若该入口仍执行仓库的 `cli/linux/ai-memory`，先备份再改成执行安装副本，并让 PATH 入口指向同一目标。改完后 `ai-memory doctor` 的 `cli` 行应显示 `~/.ai-memory-hook/ai-memory.py`。
 
 `install-hooks` 会：
 
@@ -115,7 +122,7 @@ outbox 按用户、按机器存放在 `~/.ai-memory-hook/outbox.jsonl`。`instal
 
 前提：
 
-1. 仓库放在固定路径，本机已有 `cli/linux/ai-memory`。
+1. 本机已能运行 `ai-memory`，入口指向已安装的 CLI 或开发用的仓库启动器。
 2. `~/.ai-memory-hook/config.json`、CA 已配好，`ai-memory health` 能通。
 3. 当前用户能用 crontab，且 cron 在跑：`systemctl is-active cron`。
 
