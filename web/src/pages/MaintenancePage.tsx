@@ -25,6 +25,7 @@ import type { BackupDetail, BackupHistory } from '../types.ts'
 type CardId =
   | 'memory_backup'
   | 'memory_backup_qdrant'
+  | 'memory_backup_state'
   | 'memory_restore'
   | 'memory_export'
   | 'memory_import'
@@ -40,6 +41,7 @@ type Pending = {
 const SLOW = new Set<WriteTool>([
   'memory_backup',
   'memory_backup_qdrant',
+  'memory_backup_state',
   'memory_restore',
   'memory_export',
   'memory_import',
@@ -254,7 +256,11 @@ export function MaintenancePage() {
     } finally {
       setBusy(false)
       setPending(null)
-      if (current.tool === 'memory_backup' || current.tool === 'memory_backup_qdrant') {
+      if (
+        current.tool === 'memory_backup' ||
+        current.tool === 'memory_backup_qdrant' ||
+        current.tool === 'memory_backup_state'
+      ) {
         setHistoryPage(1)
         setHistoryReload((value) => value + 1)
       }
@@ -323,6 +329,23 @@ export function MaintenancePage() {
             }
           >
             备份向量快照
+          </Button>
+          {results.memory_backup_state ? (
+            <Banner tone={results.memory_backup_state.tone} text={results.memory_backup_state.text} />
+          ) : null}
+          <Button
+            className="maint-action"
+            disabled={busy}
+            onClick={() =>
+              ask({
+                tool: 'memory_backup_state',
+                title: '备份状态与配置',
+                payload: {},
+                body: '会备份 SQLite 状态库、配置库与密钥、环境文件、证书和少量关键配置，并加密上传到默认对象存储。已上传的备份不能在这个页面里撤销。',
+              })
+            }
+          >
+            备份状态与配置
           </Button>
         </article>
         <article className="card maint-card maint-card--restore">

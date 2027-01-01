@@ -112,6 +112,7 @@ export type WriteTool =
   | 'memory_core_restore'
   | 'memory_backup'
   | 'memory_backup_qdrant'
+  | 'memory_backup_state'
   | 'memory_restore'
   | 'memory_export'
   | 'memory_import'
@@ -1964,6 +1965,7 @@ export function postTool(
   const slow =
     tool === 'memory_backup' ||
     tool === 'memory_backup_qdrant' ||
+    tool === 'memory_backup_state' ||
     tool === 'memory_restore' ||
     tool === 'memory_export' ||
     tool === 'memory_import' ||

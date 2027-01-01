@@ -28,6 +28,7 @@ from app import (
     qdrant_backup,
     schedule_plan,
     schedule_state,
+    state_backup,
 )
 from app import consolidate as consolidate_lib
 from app import distill_queue as distill_queue_lib
@@ -3860,6 +3861,41 @@ def _qdrant_backup_store() -> backup_artifacts.ArtifactStore:
     )
 
 
+def _state_backup_paths() -> state_backup.StateBackupPaths:
+    from app import secret_store
+
+    return state_backup.StateBackupPaths(
+        sqlite=Path(rt.BACKUP_HISTORY_DB),
+        secrets=secret_store.secrets_path(),
+        secrets_key=secret_store.key_path(),
+        env=rt.ROOT / ".env",
+        certs=rt.ROOT / "certs",
+        data=rt.ROOT / "data",
+    )
+
+
+def _state_backup_store() -> backup_artifacts.ArtifactStore:
+    return backup_artifacts.ArtifactStore(
+        rt.BACKUP,
+        backup_artifacts.ArtifactSpec(
+            kind="state",
+            suffix=state_backup.ARCHIVE_SUFFIX,
+            directory=Path(rt.BACKUP.directory) / "state",
+            keep=rt.BACKUP.keep,
+        ),
+    )
+
+
+def _run_state_backup(reason: str = "manual") -> dict[str, Any]:
+    return _run_typed_backup(
+        "state",
+        reason,
+        lambda: state_backup.run_state_backup(
+            rt.BACKUP, _state_backup_store(), _state_backup_paths()
+        ),
+    )
+
+
 def _run_qdrant_backup(reason: str = "manual") -> dict[str, Any]:
     return _run_typed_backup(
         "qdrant",
@@ -3870,7 +3906,11 @@ def _run_qdrant_backup(reason: str = "manual") -> dict[str, Any]:
     )
 
 
-_BACKUP_RUNNERS: dict[str, Any] = {"memory": _run_backup, "qdrant": _run_qdrant_backup}
+_BACKUP_RUNNERS: dict[str, Any] = {
+    "memory": _run_backup,
+    "qdrant": _run_qdrant_backup,
+    "state": _run_state_backup,
+}
 
 
 def _backup_kind_enabled(kind: str) -> bool:
@@ -4147,6 +4187,20 @@ def memory_backup_qdrant() -> dict[str, Any]:
         return rt._finish(payload, started, "memory_backup_qdrant")
     except Exception:
         return rt._internal_error(started, "memory_backup_qdrant")
+
+
+def memory_backup_state() -> dict[str, Any]:
+    """Archive SQLite state, secrets, environment, certificates, and key config."""
+    started = time.perf_counter()
+    try:
+        return rt._finish(_run_state_backup("manual"), started, "memory_backup_state")
+    except rt.backup_lib.BackupError as exc:
+        payload: dict[str, Any] = {"ok": False, "error": str(exc)}
+        if exc.local:
+            payload["local"] = exc.local
+        return rt._finish(payload, started, "memory_backup_state")
+    except Exception:
+        return rt._internal_error(started, "memory_backup_state")
 
 
 def _prepare_restore(
