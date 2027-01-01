@@ -44,6 +44,7 @@
 - 显式机器 ID 环境变量、非法值回落、doctor 来源、`ensure-host-tag.sh` 复用/映射、add/hook 补 `host:`、存量 `srv-` 标注：`tests/test_cli.py`。已有 hook 写入用例仍通过 monkeypatch `local_host` 固定标签。R4 现网存量替换没有仓库脚本，不补 pytest。
 - 记忆质量治理：`pointer_missing` 清除在 `tests/test_ai_memory_writes.py`；健康报告 `active_counts` / `history_counts` 在 `tests/test_health_report.py`；冲突批处理与 gold 拦截在 `tests/test_conflict_review.py`；审核 dry-run 在 `tests/test_review_queue.py`；题面 affected/remap/validate/rollback 在 `tests/test_eval_gold.py`；scope dry-run 与 manifest 回滚在 `tests/test_scope_govern.py`。
 - 主题卡任务 id 不向正式 Qdrant retrieve：`tests/test_review_gone_points.py`（跳过 retrieve、合法 UUID 仍取点、真失败仍记日志）、`tests/test_topic_card.py`（正式客户端把 `topic_card:fact` 当主题任务；内存库同名点仍留给原文蒸馏）。
+- 备份统一归档与主从副本：`tests/test_backup_schedule_unified.py`（四类开关、默认 04:00、同周期重试与跨日重置）、`tests/test_backup_artifacts.py`（命名、原子写入、SHA-256 旁路、续传、保留 5 份）、`tests/test_qdrant_backup.py`（长超时、流式 gzip、加密、服务端清理、回滚快照）、`tests/test_state_backup.py`（SQLite 在线快照、清单、停服门禁与逐文件回滚）、`tests/test_graphiti_backup.py`（SSH 来源校验、dump 选择、隔离恢复）、`tests/test_backup_restore.py`（单一与统一恢复顺序、回退与失败即停）、`tests/test_backup_gate.py`（门禁条件与写入脚本拒绝）、`tests/test_backup_replicas.py`（页面角色、导出、双写、回退与各自保留 5 份）。测试与开发环境的备份产物文件名以 `dev` 或 `test` 开头。
 
 ## 测试数据的标记
 
@@ -72,4 +73,4 @@ python scripts/purge_test_data.py --apply    # 定点删除
 - 还原 `ai_memory_runtime._DISTILL_QUEUE` 的用例里，`name` 断言放在 `try` 里。还原后再读，得到的是内存队列。
 - `_call` 的「未连接」只用 `_loop is None` 或未启动的循环覆盖。循环正在跑时抛的是 `TimeoutError`。
 
-待生成备份统一归档用例见 [2027-01-01-pending-backup-unified.md](2027-01-01-pending-backup-unified.md)。
+备份统一归档用例落点见 [2027-01-01-pending-backup-unified.md](2027-01-01-pending-backup-unified.md)。
