@@ -6,6 +6,7 @@ RPC 本身是薄封装，靠 ai-memory health / session-start 的实际运行验
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -1375,6 +1376,7 @@ def test_cmd_doctor_skips_service_when_config_fails(capsys, monkeypatch):
     assert service_called == []
     assert [row["name"] for row in payload["checks"]] == [
         "interpreter",
+        "cli",
         "launcher",
         "host",
         "config",
@@ -1944,3 +1946,324 @@ def test_annotate_keeps_legacy_remote_server_rows(monkeypatch, tmp_path):
     assert "[远程主机:other]" in marks
     assert sum(1 for item in annotated if (item.get("source") or "").startswith("host:srv-")) == 2
     assert any(item.get("memory") == "本机" for item in annotated)
+
+
+# --------------------------------------------------------------------------- CLI 自更新
+
+
+def _cli_text(version: str, marker: str = "ok") -> str:
+    return f'CLI_VERSION = "{version}"\nMARKER = "{marker}"\n'
+
+
+def _cli_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _isolate_cli_home(monkeypatch, tmp_path: Path) -> Path:
+    hook = tmp_path / ".ai-memory-hook"
+    hook.mkdir()
+    monkeypatch.setattr(cli, "HOME", tmp_path)
+    monkeypatch.setattr(cli, "HOOK_BASE", hook)
+    monkeypatch.setattr(cli, "CONFIG_PATH", hook / "config.json")
+    monkeypatch.setattr(cli, "CLI_INSTALL_PATH", hook / "ai-memory.py")
+    monkeypatch.setattr(cli, "CLI_PENDING_PATH", hook / "ai-memory.py.next")
+    monkeypatch.setattr(cli, "CLI_BACKUP_PATH", hook / "ai-memory.py.bak")
+    monkeypatch.setattr(cli, "CLI_STATE_PATH", hook / "cli-update.json")
+    return hook
+
+
+def _install_cli_copy(hook: Path, text: str) -> Path:
+    path = hook / "ai-memory.py"
+    path.write_text(text, encoding="utf-8")
+    (hook / "cli-update.json").write_text(
+        json.dumps({"sha256": _cli_digest(text), "version": cli._cli_version_of(text)}) + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _fake_bootstrap(remote: str, *, body: str | None = None, digest: str | None = None):
+    payload_body = remote if body is None else body
+    payload_digest = _cli_digest(payload_body) if digest is None else digest
+    version = cli._cli_version_of(remote) if "CLI_VERSION" in remote else remote
+
+    def fake_call(cfg, tool, args):
+        assert tool == "memory_cli_bootstrap"
+        data = {"ok": True, "version": version, "sha256": payload_digest}
+        if args.get("include_body"):
+            data["body"] = payload_body
+        return data, 1.0
+
+    return fake_call
+
+
+def _ready_self_update(monkeypatch, tmp_path: Path, local: str, remote: str, **kwargs):
+    hook = _isolate_cli_home(monkeypatch, tmp_path)
+    installed = _install_cli_copy(hook, local)
+    monkeypatch.setattr(cli, "load_config", lambda: {"timeout": 8, "auto_update": True})
+    monkeypatch.setattr(cli, "_call", _fake_bootstrap(remote, **kwargs))
+    return hook, installed
+
+
+def test_self_update_dry_run_prints_versions_and_keeps_file(monkeypatch, tmp_path, capsys):
+    local = _cli_text("2027.01.01.1", "local")
+    remote = _cli_text("2027.01.02.1", "remote")
+    _hook, installed = _ready_self_update(monkeypatch, tmp_path, local, remote)
+
+    assert cli.cmd_self_update(dry_run=True) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "当前版本 2027.01.01.1" in out
+    assert "远端版本 2027.01.02.1" in out
+    assert "dry-run" in out
+    assert installed.read_text(encoding="utf-8") == local
+    assert not (tmp_path / ".ai-memory-hook" / "ai-memory.py.bak").exists()
+
+
+def test_self_update_replaces_install_path_and_keeps_one_backup(monkeypatch, tmp_path):
+    local = _cli_text("2027.01.01.1", "local")
+    remote = _cli_text("2027.01.02.1", "remote")
+    hook, installed = _ready_self_update(monkeypatch, tmp_path, local, remote)
+    repo = ROOT / "cli" / "ai-memory.py"
+    repo_before = repo.read_bytes()
+
+    assert cli.cmd_self_update() == cli.EXIT_OK
+    assert installed.read_text(encoding="utf-8") == remote
+    assert (hook / "ai-memory.py.bak").read_text(encoding="utf-8") == local
+    assert repo.read_bytes() == repo_before
+
+
+def test_self_update_same_version_does_not_rewrite_backup(monkeypatch, tmp_path):
+    local = _cli_text("2027.01.01.1", "same")
+    hook, installed = _ready_self_update(monkeypatch, tmp_path, local, local)
+    backup = hook / "ai-memory.py.bak"
+    backup.write_text("old-backup\n", encoding="utf-8")
+
+    assert cli.cmd_self_update() == cli.EXIT_OK
+    assert installed.read_text(encoding="utf-8") == local
+    assert backup.read_text(encoding="utf-8") == "old-backup\n"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "remote"),
+    [
+        ({"digest": "0" * 64}, _cli_text("2027.01.02.1", "remote")),
+        ({"body": "   "}, _cli_text("2027.01.02.1", "remote")),
+        ({}, "not-a-version"),
+    ],
+)
+def test_self_update_rejects_bad_payload(monkeypatch, tmp_path, kwargs, remote):
+    local = _cli_text("2027.01.01.1", "local")
+    _hook, installed = _ready_self_update(monkeypatch, tmp_path, local, remote, **kwargs)
+    monkeypatch.setattr(cli, "_apply_pending_cli_update", lambda: None)
+    monkeypatch.setattr(cli, "_maybe_auto_update", lambda cmd: None)
+
+    assert cli.main(["self-update"]) != 0
+    assert installed.read_text(encoding="utf-8") == local
+
+
+def test_self_update_refuses_dirty_local_unless_forced(monkeypatch, tmp_path, capsys):
+    local = _cli_text("2027.01.01.1", "local")
+    remote = _cli_text("2027.01.02.1", "remote")
+    hook, installed = _ready_self_update(monkeypatch, tmp_path, local, remote)
+    dirty = _cli_text("2027.01.01.1", "edited")
+    installed.write_text(dirty, encoding="utf-8")
+
+    assert cli.cmd_self_update() == cli.EXIT_USAGE
+    assert "需要 --force" in capsys.readouterr().out
+    assert installed.read_text(encoding="utf-8") == dirty
+
+    assert cli.cmd_self_update(force=True) == cli.EXIT_OK
+    assert installed.read_text(encoding="utf-8") == remote
+    assert (hook / "ai-memory.py.bak").read_text(encoding="utf-8") == dirty
+
+
+def test_self_update_refuses_downgrade_unless_forced(monkeypatch, tmp_path, capsys):
+    local = _cli_text("2027.01.02.1", "local")
+    remote = _cli_text("2027.01.01.1", "remote")
+    hook, installed = _ready_self_update(monkeypatch, tmp_path, local, remote)
+
+    assert cli.cmd_self_update() == cli.EXIT_OK
+    assert "需要 --force 才降级" in capsys.readouterr().out
+    assert installed.read_text(encoding="utf-8") == local
+    assert not (hook / "ai-memory.py.bak").exists()
+
+    assert cli.cmd_self_update(force=True) == cli.EXIT_OK
+    assert installed.read_text(encoding="utf-8") == remote
+    assert (hook / "ai-memory.py.bak").read_text(encoding="utf-8") == local
+
+
+def test_self_update_runs_when_auto_update_is_off(monkeypatch, tmp_path):
+    local = _cli_text("2027.01.01.1", "local")
+    remote = _cli_text("2027.01.02.1", "remote")
+    hook = _isolate_cli_home(monkeypatch, tmp_path)
+    installed = _install_cli_copy(hook, local)
+    monkeypatch.setattr(
+        cli, "load_config", lambda: {"timeout": 8, "auto_update": False, "url": "x", "token": "t"}
+    )
+    monkeypatch.setattr(cli, "_call", _fake_bootstrap(remote))
+
+    assert cli.cmd_self_update() == cli.EXIT_OK
+    assert installed.read_text(encoding="utf-8") == remote
+
+
+def test_auto_update_waits_for_24h_window(monkeypatch, tmp_path):
+    local = _cli_text("2027.01.01.1", "local")
+    remote = _cli_text("2027.01.02.1", "remote")
+    hook = _isolate_cli_home(monkeypatch, tmp_path)
+    _install_cli_copy(hook, local)
+    monkeypatch.setattr(cli, "_cli_in_git_worktree", lambda path=None: False)
+    monkeypatch.setattr(
+        cli, "load_config", lambda: {"timeout": 8, "auto_update": True, "url": "x", "token": "t"}
+    )
+    calls: list[str] = []
+
+    def fake_call(cfg, tool, args):
+        calls.append(tool)
+        return _fake_bootstrap(remote)(cfg, tool, args)
+
+    monkeypatch.setattr(cli, "_call", fake_call)
+    (hook / "cli-update.json").write_text(
+        json.dumps(
+            {
+                "sha256": _cli_digest(local),
+                "version": "2027.01.01.1",
+                "checked_at": time.time(),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    cli._maybe_auto_update("brief")
+    assert calls == []
+
+    state = json.loads((hook / "cli-update.json").read_text(encoding="utf-8"))
+    state["checked_at"] = time.time() - cli.CLI_UPDATE_INTERVAL - 1
+    (hook / "cli-update.json").write_text(json.dumps(state) + "\n", encoding="utf-8")
+    cli._maybe_auto_update("brief")
+    assert calls == ["memory_cli_bootstrap", "memory_cli_bootstrap"]
+    assert (hook / "ai-memory.py").read_text(encoding="utf-8") == remote
+
+
+def test_hook_does_not_auto_update(monkeypatch, tmp_path):
+    hook = _isolate_cli_home(monkeypatch, tmp_path)
+    _install_cli_copy(hook, _cli_text("2027.01.01.1"))
+    monkeypatch.setattr(cli, "_cli_in_git_worktree", lambda path=None: False)
+    monkeypatch.setattr(
+        cli, "load_config", lambda: {"timeout": 8, "auto_update": True, "url": "x", "token": "t"}
+    )
+    monkeypatch.setattr(cli, "_call", lambda *a, **k: pytest.fail("hook 不应检查更新"))
+    monkeypatch.setattr(cli, "cmd_hook", lambda *a, **k: cli.EXIT_OK)
+
+    cli._maybe_auto_update("hook")
+    assert cli.main(["hook", "claude"]) == cli.EXIT_OK
+
+
+def test_auto_update_failure_keeps_command_exit(monkeypatch, tmp_path):
+    local = _cli_text("2027.01.01.1", "local")
+    hook = _isolate_cli_home(monkeypatch, tmp_path)
+    installed = _install_cli_copy(hook, local)
+    monkeypatch.setattr(cli, "_cli_in_git_worktree", lambda path=None: False)
+    monkeypatch.setattr(cli, "_apply_pending_cli_update", lambda: None)
+    monkeypatch.setattr(
+        cli, "load_config", lambda: {"timeout": 8, "auto_update": True, "url": "x", "token": "t"}
+    )
+
+    def fake_call(cfg, tool, args):
+        if tool == "memory_cli_bootstrap":
+            raise cli.TransportError("更新检查失败")
+        assert tool == "memory_health"
+        return {"ok": True, "status": "ok"}, 1.0
+
+    monkeypatch.setattr(cli, "_call", fake_call)
+
+    assert cli.main(["health", "--json"]) == cli.EXIT_OK
+    assert installed.read_text(encoding="utf-8") == local
+
+
+def test_git_worktree_skips_auto_update_and_manual_keeps_repo_cli(monkeypatch, tmp_path):
+    local = _cli_text("2027.01.01.1", "local")
+    remote = _cli_text("2027.01.02.1", "remote")
+    hook = _isolate_cli_home(monkeypatch, tmp_path)
+    installed = _install_cli_copy(hook, local)
+    repo = ROOT / "cli" / "ai-memory.py"
+    repo_before = repo.read_bytes()
+    monkeypatch.setattr(
+        cli, "load_config", lambda: {"timeout": 8, "auto_update": True, "url": "x", "token": "t"}
+    )
+    monkeypatch.setattr(cli, "_call", lambda *a, **k: pytest.fail("git 工作区不应自动检查"))
+
+    assert cli._cli_in_git_worktree() is True
+    cli._maybe_auto_update("brief")
+    assert installed.read_text(encoding="utf-8") == local
+
+    monkeypatch.setattr(cli, "_call", _fake_bootstrap(remote))
+    assert cli.cmd_self_update() == cli.EXIT_OK
+    assert installed.read_text(encoding="utf-8") == remote
+    assert repo.read_bytes() == repo_before
+
+
+def test_windows_auto_update_writes_sidecar_then_applies_on_next_start(monkeypatch, tmp_path):
+    local = _cli_text("2027.01.01.1", "local")
+    remote = _cli_text("2027.01.02.1", "remote")
+    hook = _isolate_cli_home(monkeypatch, tmp_path)
+    installed = _install_cli_copy(hook, local)
+    monkeypatch.setattr(cli.os, "name", "nt")
+    monkeypatch.setattr(cli, "_cli_in_git_worktree", lambda path=None: False)
+    monkeypatch.setattr(
+        cli, "load_config", lambda: {"timeout": 8, "auto_update": True, "url": "x", "token": "t"}
+    )
+    monkeypatch.setattr(cli, "_call", _fake_bootstrap(remote))
+
+    cli._maybe_auto_update("brief")
+    assert installed.read_text(encoding="utf-8") == local
+    assert (hook / "ai-memory.py.next").read_text(encoding="utf-8") == remote
+
+    cli._apply_pending_cli_update()
+    assert installed.read_text(encoding="utf-8") == remote
+    assert not (hook / "ai-memory.py.next").exists()
+    assert (hook / "ai-memory.py.bak").read_text(encoding="utf-8") == local
+
+
+def test_install_cli_keeps_existing_shim_config_and_ca(monkeypatch, tmp_path, capsys):
+    hook = _isolate_cli_home(monkeypatch, tmp_path)
+    shim = tmp_path / "bin" / "ai-memory"
+    shim.parent.mkdir()
+    shim.write_text("existing-shim\n", encoding="utf-8")
+    config = hook / "config.json"
+    config.write_text('{"url":"https://keep.example/mcp"}\n', encoding="utf-8")
+    ca = hook / "ai-memory-ca.crt"
+    ca.write_text("keep-ca\n", encoding="utf-8")
+
+    assert cli.cmd_install_cli() == cli.EXIT_OK
+    assert (hook / "ai-memory.py").is_file()
+    assert shim.read_text(encoding="utf-8") == "existing-shim\n"
+    assert config.read_text(encoding="utf-8") == '{"url":"https://keep.example/mcp"}\n'
+    assert ca.read_text(encoding="utf-8") == "keep-ca\n"
+    assert "未改 config.json 与 CA 证书" in capsys.readouterr().out
+
+
+def test_self_update_missing_config_keeps_existing_error(monkeypatch, tmp_path, capsys):
+    hook = _isolate_cli_home(monkeypatch, tmp_path)
+    monkeypatch.setattr(cli, "DEFAULTS", {**cli.DEFAULTS, "ca": str(hook / "missing-ca.crt")})
+    for key in (
+        "AI_MEMORY_TOKEN",
+        "AI_MEMORY_MCP_URL",
+        "AI_MEMORY_CA",
+        "AI_MEMORY_PIN",
+        "AI_MEMORY_CLI_CONFIG",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(cli, "_apply_pending_cli_update", lambda: None)
+    monkeypatch.setattr(cli, "_maybe_auto_update", lambda cmd: None)
+
+    def _no_connect(*_a, **_k):
+        pytest.fail("配置缺失时不应连接默认地址")
+
+    monkeypatch.setattr(cli.http.client.HTTPSConnection, "connect", _no_connect)
+    monkeypatch.setattr(cli.http.client.HTTPConnection, "connect", _no_connect)
+
+    assert cli.main(["self-update"]) == cli.EXIT_TRANSPORT
+    err = capsys.readouterr().err
+    assert "CA" in err or "pin_sha256" in err
+    assert "memory.example.com" not in err

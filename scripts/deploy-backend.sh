@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # ai-memory 后端部署脚本（部署目标：NAS 正式环境）
-# 远端备份 → 上传 app 代码 → 重启 ai-memory-mcp.service → 验证
+# 远端备份 → 上传 app 代码与 cli/ai-memory.py → 重启 ai-memory-mcp.service → 验证
 # 默认不跑测试，直接部署；需要本地测试时显式加 --with-test。
 # 用法：scripts/deploy-backend.sh [--with-test] [--skip-backup]
 # 环境变量（均有默认值，可覆盖）：DEPLOY_HOST DEPLOY_PORT DEPLOY_USER REMOTE_ROOT SSH_KEY API_BASE API_CA_FILE SERVICE SSH_CONFIG
@@ -86,6 +86,10 @@ if [ "$SKIP_BACKUP" -eq 0 ]; then
 set -e
 cd "$1"
 cp -a app "app.bak-$2"
+if [ -f cli/ai-memory.py ]; then
+    mkdir -p "cli.bak-$2"
+    cp -a cli/ai-memory.py "cli.bak-$2/ai-memory.py"
+fi
 mkdir -p "data.bak-$2"
 for f in data/secrets.sqlite data/secrets.key data/secrets.key.lock \
          data/backup-state.json data/history.db data/ai-memory.sqlite; do
@@ -93,6 +97,7 @@ for f in data/secrets.sqlite data/secrets.key data/secrets.key.lock \
 done
 cp -a .env "data.bak-$2/env" 2>/dev/null || true
 echo "  代码备份: $1/app.bak-$2"
+echo "  CLI 备份: $1/cli.bak-$2/ai-memory.py"
 echo "  数据备份: $1/data.bak-$2"
 REMOTE
 else
@@ -102,11 +107,14 @@ fi
 
 # --- 3. 上传代码 ---
 echo
-echo "[3/5] 上传 app 代码..."
+echo "[3/5] 上传 app 代码与 cli/ai-memory.py..."
 tar czf - -C "$ROOT" --exclude='__pycache__' app \
     | ssh "${SSH_OPTS[@]}" "$TARGET" "cd $(shquote "$REMOTE_ROOT") && tar xzf -"
 ssh "${SSH_OPTS[@]}" "$TARGET" \
     "find $(shquote "$REMOTE_ROOT/app") -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true"
+ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p $(shquote "$REMOTE_ROOT/cli")"
+tar czf - -C "$ROOT" cli/ai-memory.py \
+    | ssh "${SSH_OPTS[@]}" "$TARGET" "cd $(shquote "$REMOTE_ROOT") && tar xzf -"
 echo "  上传完成"
 
 # --- 4. 重启服务 ---
@@ -166,6 +174,7 @@ if [ "$fail" -ne 0 ]; then
     echo " 部署有问题：接口未返回预期状态 ❌"
     echo " 回滚：scripts/deploy-rollback 或手动"
     echo "   cp -a $REMOTE_ROOT/app.bak-$TIMESTAMP $REMOTE_ROOT/app 后重启服务"
+    echo "   如有 $REMOTE_ROOT/cli.bak-$TIMESTAMP/ai-memory.py，再覆盖回 $REMOTE_ROOT/cli/ai-memory.py"
     echo "=========================================="
     exit 1
 fi
@@ -174,6 +183,7 @@ echo "=========================================="
 echo " 后端部署完成 ✅"
 if [ "$SKIP_BACKUP" -eq 0 ]; then
     echo " 代码备份: app.bak-$TIMESTAMP"
+    echo " CLI 备份: cli.bak-$TIMESTAMP/ai-memory.py"
     echo " 数据备份: data.bak-$TIMESTAMP"
 fi
 echo "=========================================="

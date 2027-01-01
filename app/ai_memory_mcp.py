@@ -167,6 +167,7 @@ from app.ai_memory_write import memory_delete as _memory_delete  # noqa: E402
 from app.ai_memory_write import memory_delete_scope as _memory_delete_scope  # noqa: E402
 from app.ai_memory_write import memory_migrate_project as _memory_migrate_project  # noqa: E402
 from app.ai_memory_write import memory_update as _memory_update  # noqa: E402
+from app.cli_bootstrap import memory_cli_bootstrap as _memory_cli_bootstrap  # noqa: E402
 from app.document_ingest import memory_ingest_documents as _memory_ingest_documents  # noqa: E402
 from app.git_import import memory_import_git as _memory_import_git  # noqa: E402
 from app.health_report import memory_health_report as _memory_health_report  # noqa: E402
@@ -259,6 +260,7 @@ memory_absorb = mcp.tool()(_guard(_memory_absorb))
 memory_import_transcripts = mcp.tool()(_guard(_memory_import_transcripts))
 memory_import_git = mcp.tool()(_guard(_memory_import_git))
 memory_skill_drafts = mcp.tool()(_guard(_memory_skill_drafts))
+memory_cli_bootstrap = mcp.tool()(_guard(_memory_cli_bootstrap))
 memory_health = mcp.tool()(_memory_health)
 memory_token_list = mcp.tool()(_memory_token_list)
 memory_token_create = mcp.tool()(_memory_token_create)

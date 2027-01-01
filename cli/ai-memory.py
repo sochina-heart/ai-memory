@@ -12,8 +12,10 @@
         pin_sha256   叶证书 SHA-256（无冒号、大写），固定值，防止中间人
         timeout      秒，默认 8
         absorb_global  收尾抽取时是否再写一份到 global，默认 false
+        auto_update    非 hook 命令是否按 24 小时窗口检查 CLI 更新，默认 true
     环境变量：AI_MEMORY_MCP_URL / AI_MEMORY_TOKEN / AI_MEMORY_CA / AI_MEMORY_PIN /
-    AI_MEMORY_TIMEOUT / AI_MEMORY_ABSORB_GLOBAL / AI_MEMORY_HOST_TAG
+    AI_MEMORY_TIMEOUT / AI_MEMORY_ABSORB_GLOBAL / AI_MEMORY_AUTO_UPDATE /
+    AI_MEMORY_HOST_TAG
     注意：配置文件只放 ~/.ai-memory-hook/config.json，不要复用旧客户端目录。
 
 退出码：0 成功；2 服务端拒绝或参数错误；3 连不上、TLS 失败或鉴权失败。
@@ -34,6 +36,8 @@
     ai-memory hook claude                     # hook 总入口：stdin payload 的 hook_event_name
                                                   # SessionStart / Stop / PreCompact
     ai-memory install-hooks               # 把 hook 装到本机所有 AI coding 客户端（幂等）
+    ai-memory install-cli                 # 把当前 CLI 装到 ~/.ai-memory-hook/ai-memory.py
+    ai-memory self-update [--dry-run] [--force]  # 手动检查并更新已安装的 CLI
 """
 
 from __future__ import annotations
@@ -57,6 +61,10 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+CLI_VERSION = "2027.01.01.1"
+CLI_VERSION_RE = re.compile(r"^\d{4}\.\d{2}\.\d{2}\.\d+$")
+CLI_VERSION_LINE = re.compile(r'^CLI_VERSION\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
+
 HOME = Path(os.environ.get("USERPROFILE") or os.environ.get("HOME") or "~").expanduser()
 # 与 hook 同目录，独立于其他客户端配置
 CONFIG_PATH = Path(
@@ -67,6 +75,12 @@ CONFIG_PATH = Path(
 HOOK_BASE = HOME / ".ai-memory-hook"
 HOOK_STATE = HOOK_BASE / "state"
 HOOK_LOG = HOOK_BASE / "hook.log"
+CLI_INSTALL_PATH = HOOK_BASE / "ai-memory.py"
+CLI_PENDING_PATH = HOOK_BASE / "ai-memory.py.next"
+CLI_BACKUP_PATH = HOOK_BASE / "ai-memory.py.bak"
+CLI_STATE_PATH = HOOK_BASE / "cli-update.json"
+CLI_UPDATE_INTERVAL = 24 * 3600
+CLI_UPDATE_TIMEOUT = 3.0
 
 _PLATFORM_CA = str(HOOK_BASE / "ai-memory-ca.crt")
 
@@ -77,6 +91,7 @@ DEFAULTS = {
     "timeout": 8.0,
     "ca": _PLATFORM_CA,
     "absorb_global": False,
+    "auto_update": True,
 }
 
 EXIT_OK, EXIT_USAGE, EXIT_TRANSPORT = 0, 2, 3
@@ -152,12 +167,14 @@ def load_config() -> dict:
         ("pin_sha256", "AI_MEMORY_PIN"),
         ("timeout", "AI_MEMORY_TIMEOUT"),
         ("absorb_global", "AI_MEMORY_ABSORB_GLOBAL"),
+        ("auto_update", "AI_MEMORY_AUTO_UPDATE"),
     ):
         val = os.environ.get(env)
         if val:
             cfg[key] = val
     cfg["pin_sha256"] = str(cfg.get("pin_sha256") or "").replace(":", "").upper()
     cfg["absorb_global"] = _as_bool(cfg.get("absorb_global"))
+    cfg["auto_update"] = _as_bool(cfg.get("auto_update"))
     return cfg
 
 
@@ -2125,6 +2142,16 @@ def _doctor_host() -> dict:
     return _doctor_row("host", "ok", f"{tag} · {origin}")
 
 
+def _doctor_cli() -> dict:
+    path = Path(__file__).resolve()
+    detail = f"{CLI_VERSION} · {path}"
+    if CLI_INSTALL_PATH.is_file() and path != CLI_INSTALL_PATH.resolve():
+        detail += f" · 安装副本 {CLI_INSTALL_PATH}"
+    if _cli_in_git_worktree(path):
+        return _doctor_row("cli", "ok", detail + " · git 工作区，跳过自动更新")
+    return _doctor_row("cli", "ok", detail)
+
+
 def _doctor_launcher() -> dict:
     launcher = _ai_memory_launcher()
     path = Path(launcher)
@@ -2287,7 +2314,7 @@ def render_doctor(data: dict, elapsed: float = 0.0) -> str:
 
 def cmd_doctor(as_json: bool = False) -> int:
     started = time.perf_counter()
-    checks = [_doctor_interpreter(), _doctor_launcher(), _doctor_host()]
+    checks = [_doctor_interpreter(), _doctor_cli(), _doctor_launcher(), _doctor_host()]
     try:
         cfg = load_config()
     except TransportError as exc:
@@ -2448,6 +2475,273 @@ def _review_tui(cfg: dict) -> int:
         _print_decide(_require_ok(decided))
 
 
+def _cli_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _cli_version_of(text: str) -> str:
+    match = CLI_VERSION_LINE.search(text)
+    version = match.group(1).strip() if match else ""
+    if not CLI_VERSION_RE.fullmatch(version):
+        raise ServerError(f"非法 CLI 版本：{version or '（空）'}")
+    return version
+
+
+def _cli_version_tuple(version: str) -> tuple[int, ...]:
+    if not CLI_VERSION_RE.fullmatch(version):
+        raise ServerError(f"非法 CLI 版本：{version or '（空）'}")
+    return tuple(int(part) for part in version.split("."))
+
+
+def _cli_in_git_worktree(path: Path | None = None) -> bool:
+    current = (path or Path(__file__)).resolve()
+    for parent in (current, *current.parents):
+        if (parent / ".git").exists():
+            return True
+    return False
+
+
+def _cli_state() -> dict:
+    try:
+        data = json.loads(CLI_STATE_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_cli_state(**fields: object) -> None:
+    state = _cli_state()
+    state.update(fields)
+    CLI_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CLI_STATE_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, CLI_STATE_PATH)
+
+
+def _local_cli_dirty() -> bool:
+    if not CLI_INSTALL_PATH.is_file():
+        return False
+    recorded = str(_cli_state().get("sha256") or "")
+    if not recorded:
+        return False
+    return _cli_sha256(CLI_INSTALL_PATH) != recorded
+
+
+def _replace_cli_file(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_bytes(source.read_bytes())
+    try:
+        os.replace(tmp, target)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _backup_installed_cli() -> None:
+    if not CLI_INSTALL_PATH.is_file():
+        return
+    CLI_BACKUP_PATH.write_bytes(CLI_INSTALL_PATH.read_bytes())
+
+
+def _apply_pending_cli_update() -> None:
+    if not CLI_PENDING_PATH.is_file():
+        return
+    try:
+        text = CLI_PENDING_PATH.read_text(encoding="utf-8")
+        version = _cli_version_of(text)
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        expected = str(_cli_state().get("pending_sha256") or "")
+        if expected and digest != expected:
+            CLI_PENDING_PATH.unlink()
+            return
+        _backup_installed_cli()
+        os.replace(CLI_PENDING_PATH, CLI_INSTALL_PATH)
+        _write_cli_state(sha256=digest, version=version, pending_sha256="")
+    except (OSError, ServerError, UnicodeError):
+        return
+
+
+def _install_cli_shim(dry_run: bool = False) -> str:
+    name = "ai-memory.cmd" if os.name == "nt" else "ai-memory"
+    shim = HOME / "bin" / name
+    if shim.exists():
+        return f"保留已有入口 {shim}"
+    if dry_run:
+        return f"将写入入口 {shim}"
+    shim.parent.mkdir(parents=True, exist_ok=True)
+    target = str(CLI_INSTALL_PATH)
+    if os.name == "nt":
+        body = (
+            "@echo off\r\n"
+            "setlocal\r\n"
+            'if defined AI_MEMORY_PY (set "PY=%AI_MEMORY_PY%") else (set "PY=python")\r\n'
+            f'"%PY%" -S -X utf8 "{target}" %*\r\n'
+        )
+        shim.write_text(body, encoding="utf-8", newline="")
+    else:
+        body = (
+            "#!/bin/sh\n"
+            'if [ -n "${AI_MEMORY_PY:-}" ]; then PY=$AI_MEMORY_PY\n'
+            "elif command -v python3 >/dev/null 2>&1; then PY=python3\n"
+            "else PY=python\n"
+            "fi\n"
+            f'exec "$PY" -S -X utf8 "{target}" "$@"\n'
+        )
+        shim.write_text(body, encoding="utf-8")
+        shim.chmod(0o755)
+    return f"已写入入口 {shim}"
+
+
+def cmd_install_cli(dry_run: bool = False, force: bool = False) -> int:
+    source = Path(__file__).resolve()
+    if not source.is_file():
+        raise ServerError(f"找不到当前 CLI：{source}")
+    if CLI_INSTALL_PATH.exists() and not force and source != CLI_INSTALL_PATH.resolve():
+        action = f"保留已安装 {CLI_INSTALL_PATH}"
+    elif dry_run:
+        action = f"将安装 {source} -> {CLI_INSTALL_PATH}"
+    else:
+        CLI_INSTALL_PATH.parent.mkdir(parents=True, exist_ok=True)
+        if source != CLI_INSTALL_PATH.resolve():
+            if CLI_INSTALL_PATH.exists():
+                _backup_installed_cli()
+            _replace_cli_file(source, CLI_INSTALL_PATH)
+        digest = _cli_sha256(CLI_INSTALL_PATH)
+        version = _cli_version_of(CLI_INSTALL_PATH.read_text(encoding="utf-8"))
+        _write_cli_state(sha256=digest, version=version)
+        action = f"已安装 {CLI_INSTALL_PATH}"
+    shim_note = _install_cli_shim(dry_run=dry_run)
+    print(action)
+    print(shim_note)
+    print("未改 config.json 与 CA 证书")
+    return EXIT_OK
+
+
+def _bootstrap_meta(cfg: dict, include_body: bool = False) -> dict:
+    update_cfg = dict(cfg)
+    update_cfg["timeout"] = min(float(cfg.get("timeout") or CLI_UPDATE_TIMEOUT), CLI_UPDATE_TIMEOUT)
+    data, _elapsed = _call(update_cfg, "memory_cli_bootstrap", {"include_body": include_body})
+    payload = _require_ok(data)
+    version = str(payload.get("version") or "")
+    digest = str(payload.get("sha256") or "").lower()
+    _cli_version_tuple(version)
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ServerError("服务端返回的 SHA-256 无效")
+    if include_body:
+        body = payload.get("body")
+        if not isinstance(body, str) or not body.strip():
+            raise ServerError("服务端返回的 CLI 正文为空")
+        if hashlib.sha256(body.encode("utf-8")).hexdigest() != digest:
+            raise ServerError("服务端 CLI 正文与 SHA-256 不匹配")
+        if _cli_version_of(body) != version:
+            raise ServerError("服务端 CLI 正文与版本号不匹配")
+    return payload
+
+
+def _write_updated_cli(body: str, digest: str, version: str, *, pending: bool) -> None:
+    CLI_INSTALL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CLI_PENDING_PATH if pending else CLI_INSTALL_PATH.with_name("ai-memory.py.tmp")
+    tmp.write_text(body, encoding="utf-8", newline="\n")
+    written = hashlib.sha256(tmp.read_bytes()).hexdigest()
+    if written != digest:
+        tmp.unlink(missing_ok=True)
+        raise ServerError("写入后的 CLI 与 SHA-256 不匹配")
+    if pending:
+        _write_cli_state(pending_sha256=digest, pending_version=version)
+        return
+    _backup_installed_cli()
+    try:
+        os.replace(tmp, CLI_INSTALL_PATH)
+    except OSError as exc:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise ServerError(f"无法替换 CLI：{exc}。请关闭占用进程后重试，或以管理员身份运行") from exc
+    _write_cli_state(sha256=digest, version=version, pending_sha256="")
+
+
+def cmd_self_update(dry_run: bool = False, force: bool = False) -> int:
+    cfg = load_config()
+    local_version = CLI_VERSION
+    if CLI_INSTALL_PATH.is_file():
+        local_version = _cli_version_of(CLI_INSTALL_PATH.read_text(encoding="utf-8"))
+    meta = _bootstrap_meta(cfg, include_body=False)
+    remote_version = str(meta["version"])
+    remote_cmp = (_cli_version_tuple(remote_version) > _cli_version_tuple(local_version)) - (
+        _cli_version_tuple(remote_version) < _cli_version_tuple(local_version)
+    )
+    dirty = _local_cli_dirty()
+    need = remote_cmp > 0 or (force and (dirty or remote_cmp < 0))
+    print(f"当前版本 {local_version}")
+    print(f"远端版本 {remote_version}")
+    if dirty and not force:
+        print("本地 CLI 已被修改，需要 --force 才覆盖")
+        return EXIT_USAGE
+    if remote_cmp < 0 and not force:
+        print("远端版本更低，需要 --force 才降级")
+        return EXIT_OK
+    if not need:
+        print("无需更新")
+        return EXIT_OK
+    if dry_run:
+        print("需要更新（dry-run，未写盘）")
+        return EXIT_OK
+    payload = _bootstrap_meta(cfg, include_body=True)
+    _write_updated_cli(
+        str(payload["body"]),
+        str(payload["sha256"]).lower(),
+        remote_version,
+        pending=False,
+    )
+    print(f"已更新到 {remote_version}")
+    return EXIT_OK
+
+
+def _maybe_auto_update(cmd: str) -> None:
+    if cmd in {"hook", "session-start", "self-update", "install-cli"}:
+        return
+    if _cli_in_git_worktree():
+        return
+    try:
+        cfg = load_config()
+    except TransportError:
+        return
+    if not cfg.get("auto_update"):
+        return
+    if not cfg.get("url") or not cfg.get("token"):
+        return
+    if not CLI_INSTALL_PATH.is_file():
+        return
+    last = float(_cli_state().get("checked_at") or 0)
+    if last and (time.time() - last) < CLI_UPDATE_INTERVAL:
+        return
+    try:
+        _write_cli_state(checked_at=time.time())
+        local_version = CLI_VERSION
+        if CLI_INSTALL_PATH.is_file():
+            local_version = _cli_version_of(CLI_INSTALL_PATH.read_text(encoding="utf-8"))
+        meta = _bootstrap_meta(cfg, include_body=False)
+        remote_version = str(meta["version"])
+        if _cli_version_tuple(remote_version) <= _cli_version_tuple(local_version):
+            return
+        if _local_cli_dirty():
+            return
+        payload = _bootstrap_meta(cfg, include_body=True)
+        _write_updated_cli(
+            str(payload["body"]),
+            str(payload["sha256"]).lower(),
+            remote_version,
+            pending=os.name == "nt",
+        )
+    except (TransportError, ServerError, OSError, ValueError):
+        return
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="ai-memory",
@@ -2553,6 +2847,14 @@ def build_parser() -> argparse.ArgumentParser:
     ih.add_argument("--events", help="只装这些事件，逗号分隔，默认 SessionStart,Stop")
     ih.add_argument("--dry-run", action="store_true", help="只看会改什么，不写盘")
 
+    ic = sub.add_parser("install-cli", help="把当前 CLI 装到 ~/.ai-memory-hook/ai-memory.py")
+    ic.add_argument("--dry-run", action="store_true", help="只看会改什么，不写盘")
+    ic.add_argument("--force", action="store_true", help="覆盖已安装的 CLI，并先备份")
+
+    su = sub.add_parser("self-update", help="手动检查并更新已安装的 CLI")
+    su.add_argument("--dry-run", action="store_true", help="只显示版本，不改本地文件")
+    su.add_argument("--force", action="store_true", help="覆盖本地改动，或降到更低版本")
+
     d = sub.add_parser("doctor", help="本机自检：解释器、配置、服务连通与各客户端 hook")
     d.add_argument("--json", action="store_true")
     return p
@@ -2565,6 +2867,7 @@ def main(argv: list[str] | None = None) -> int:
         except (AttributeError, ValueError):
             pass
     args = build_parser().parse_args(argv)
+    _apply_pending_cli_update()
 
     if args.cmd in {"hook", "session-start"}:
         try:
@@ -2574,9 +2877,18 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_OK
 
     if args.cmd == "doctor":
+        _maybe_auto_update(args.cmd)
         return cmd_doctor(args.json)
 
+    if args.cmd == "install-cli":
+        try:
+            return cmd_install_cli(args.dry_run, args.force)
+        except (ServerError, OSError) as exc:
+            print(f"ai-memory: install-cli 失败 {exc}", file=sys.stderr)
+            return EXIT_USAGE
+
     if args.cmd == "install-hooks":
+        _maybe_auto_update(args.cmd)
         events = None
         if args.events:
             events = tuple(e.strip() for e in args.events.split(",") if e.strip())
@@ -2591,10 +2903,14 @@ def main(argv: list[str] | None = None) -> int:
             _flush_outbox_standalone("cli", time.perf_counter() + 30.0)
         except Exception as exc:  # noqa: BLE001 —— 定时任务失败也保持 0，避免 cron 重试风暴
             _log("cli", f"outbox hold ({exc})")
+        _maybe_auto_update(args.cmd)
         return EXIT_OK
 
     try:
         cfg = load_config()
+        _maybe_auto_update(args.cmd)
+        if args.cmd == "self-update":
+            return cmd_self_update(args.dry_run, args.force)
         if args.cmd == "health":
             data, el = _call(cfg, "memory_health", {})
             _emit(data, args.json, render_health, el)
