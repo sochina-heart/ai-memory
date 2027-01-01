@@ -257,6 +257,11 @@ def _aes_key(secret: str) -> bytes:
     return hashlib.sha256(secret.encode("utf-8")).digest()
 
 
+def encryption_key(secret: str) -> bytes:
+    """Derive the AES-256 key shared by in-memory and streaming backup formats."""
+    return _aes_key(secret)
+
+
 def seal_archive(blob: bytes, secret: str) -> bytes:
     """Encrypt a finished tarball. An empty secret leaves the bytes unchanged."""
     if not secret:
@@ -678,9 +683,70 @@ def _enter_ftp_dir(ftp: Any, directory: str) -> str:
     return folder
 
 
+class _BodySource:
+    """Size, digest, and random-access reads for one upload body."""
+
+    def __init__(
+        self,
+        size: int,
+        digest: str,
+        reader: Callable[[int, int], bytes],
+    ) -> None:
+        self.size = size
+        self.digest = digest
+        self._reader = reader
+
+    def read(self, start: int, end: int) -> bytes:
+        return self._reader(start, end)
+
+
+def _bytes_source(body: bytes) -> _BodySource:
+    return _BodySource(len(body), _sha256_hex(body), lambda start, end: body[start:end])
+
+
+def _file_source(path: Path) -> _BodySource:
+    digest = hashlib.sha256()
+    with path.open("rb") as reader:
+        while chunk := reader.read(1024 * 1024):
+            digest.update(chunk)
+
+    def read(start: int, end: int) -> bytes:
+        with path.open("rb") as reader:
+            reader.seek(start)
+            return reader.read(max(0, end - start))
+
+    return _BodySource(path.stat().st_size, digest.hexdigest(), read)
+
+
 def store_ftp(ftp: Any, directory: str, name: str, body: bytes) -> str:
     folder = _enter_ftp_dir(ftp, directory)
     ftp.storbinary(f"STOR {name}", io.BytesIO(body))
+    if folder == "/":
+        return "/" + name
+    return folder + "/" + name
+
+
+def _store_ftp_source(
+    ftp: Any,
+    directory: str,
+    name: str,
+    source: _BodySource,
+    chunk: int,
+    offset: int = 0,
+    on_progress: Callable[[int], None] | None = None,
+) -> str:
+    """Upload in chunks. REST resumes a later chunk after a dropped connection."""
+    folder = _enter_ftp_dir(ftp, directory)
+    position = max(0, offset)
+    step = max(1, chunk)
+    while position < source.size:
+        end = min(source.size, position + step)
+        if position:
+            ftp.voidcmd(f"REST {position}")
+        ftp.storbinary(f"STOR {name}", io.BytesIO(source.read(position, end)))
+        position = end
+        if on_progress is not None:
+            on_progress(position)
     if folder == "/":
         return "/" + name
     return folder + "/" + name
@@ -695,31 +761,20 @@ def store_ftp_chunks(
     offset: int = 0,
     on_progress: Callable[[int], None] | None = None,
 ) -> str:
-    """Upload in chunks. REST resumes a later chunk after a dropped connection."""
-    folder = _enter_ftp_dir(ftp, directory)
-    position = max(0, offset)
-    step = max(1, chunk)
-    while position < len(body):
-        end = min(len(body), position + step)
-        if position:
-            ftp.voidcmd(f"REST {position}")
-        ftp.storbinary(f"STOR {name}", io.BytesIO(body[position:end]))
-        position = end
-        if on_progress is not None:
-            on_progress(position)
-    if folder == "/":
-        return "/" + name
-    return folder + "/" + name
+    """Byte-compatible wrapper kept for existing callers."""
+    return _store_ftp_source(
+        ftp, directory, name, _bytes_source(body), chunk, offset, on_progress
+    )
 
 
 Opener = Callable[[urllib.request.Request], Any]
 FtpFactory = Callable[[], Any]
 
 
-def upload(
+def _upload_source(
     settings: BackupSettings,
     name: str,
-    body: bytes,
+    source: _BodySource,
     *,
     opener: Opener | None = None,
     ftp_factory: FtpFactory | None = None,
@@ -732,43 +787,42 @@ def upload(
     moment = now or datetime.now(UTC)
     sender = opener or _urlopen
     if settings.target == "s3":
-        if len(body) > settings.chunk_bytes:
-            return _upload_s3_multipart(settings, name, body, sender, moment, state_path)
+        if source.size > settings.chunk_bytes:
+            return _upload_s3_multipart(settings, name, source, sender, moment, state_path)
         # Single PUT must not resume multipart parts / stale state from a prior attempt.
         if state_path is not None and state_path.is_file():
             abandon_upload_state(settings, name, state_path, opener=sender, now=moment)
-        request = s3_object_request(settings, name, body, now=moment)
+        request = s3_object_request(settings, name, source.read(0, source.size), now=moment)
         _send(sender, request, "s3")
         return public_url(request.full_url)
     if settings.target == "webdav":
         _send(sender, webdav_mkcol(settings), "webdav", ignore={301, 405})
-        if len(body) > settings.chunk_bytes:
-            return _upload_webdav_chunks(settings, name, body, sender, state_path)
+        if source.size > settings.chunk_bytes:
+            return _upload_webdav_chunks(settings, name, source, sender, state_path)
         if state_path is not None and state_path.is_file():
             abandon_upload_state(settings, name, state_path, opener=sender, now=moment)
-        request = webdav_request(settings, name, body)
+        request = webdav_request(settings, name, source.read(0, source.size))
         _send(sender, request, "webdav")
         return public_url(request.full_url)
     if settings.target == "ftp":
         factory = ftp_factory or (lambda: _connect_ftp(settings))
         ftp = factory()
         try:
-            if len(body) > settings.chunk_bytes:
-                digest = _sha256_hex(body)
+            if source.size > settings.chunk_bytes:
                 if state_path is not None and state_path.is_file():
                     prior = _load_json(state_path)
-                    if prior and prior.get("sha256") != digest:
+                    if prior and prior.get("sha256") != source.digest:
                         _clear_state(state_path)
                 offset = _state_offset(state_path)
 
                 def _remember(position: int) -> None:
-                    _save_json(state_path, {"offset": position, "sha256": digest})
+                    _save_json(state_path, {"offset": position, "sha256": source.digest})
 
-                remote = store_ftp_chunks(
+                remote = _store_ftp_source(
                     ftp,
                     settings.ftp_dir,
                     name,
-                    body,
+                    source,
                     settings.chunk_bytes,
                     offset,
                     _remember,
@@ -777,7 +831,7 @@ def upload(
                 return remote
             if state_path is not None and state_path.is_file():
                 _clear_state(state_path)
-            return store_ftp(ftp, settings.ftp_dir, name, body)
+            return store_ftp(ftp, settings.ftp_dir, name, source.read(0, source.size))
         except BackupError:
             raise
         except Exception as exc:
@@ -790,6 +844,50 @@ def upload(
                 except Exception:
                     logger.debug("ftp quit failed", exc_info=True)
     raise BackupError("backup target is not configured")
+
+
+def upload(
+    settings: BackupSettings,
+    name: str,
+    body: bytes,
+    *,
+    opener: Opener | None = None,
+    ftp_factory: FtpFactory | None = None,
+    now: datetime | None = None,
+    state_path: Path | None = None,
+) -> str:
+    """Upload one in-memory artifact."""
+    return _upload_source(
+        settings,
+        name,
+        _bytes_source(body),
+        opener=opener,
+        ftp_factory=ftp_factory,
+        now=now,
+        state_path=state_path,
+    )
+
+
+def upload_file(
+    settings: BackupSettings,
+    name: str,
+    path: Path,
+    *,
+    opener: Opener | None = None,
+    ftp_factory: FtpFactory | None = None,
+    now: datetime | None = None,
+    state_path: Path | None = None,
+) -> str:
+    """Upload one file without reading the whole artifact into memory."""
+    return _upload_source(
+        settings,
+        name,
+        _file_source(path),
+        opener=opener,
+        ftp_factory=ftp_factory,
+        now=now,
+        state_path=state_path,
+    )
 
 
 def _connect_ftp(settings: BackupSettings) -> ftplib.FTP:
@@ -974,12 +1072,12 @@ def _abort_s3_multipart(
 def _upload_s3_multipart(
     settings: BackupSettings,
     name: str,
-    body: bytes,
+    source: _BodySource,
     opener: Opener,
     now: datetime,
     state_path: Path | None,
 ) -> str:
-    digest = _sha256_hex(body)
+    digest = source.digest
     state = _load_json(state_path)
     upload_id = str(state.get("upload_id") or "")
     saved = state.get("parts") if isinstance(state.get("parts"), dict) else {}
@@ -1025,14 +1123,14 @@ def _upload_s3_multipart(
             parts.update(_xml_parts(payload))
         except BackupError:
             pass
-    for index, (start, end) in enumerate(chunk_spans(len(body), settings.chunk_bytes), start=1):
+    for index, (start, end) in enumerate(chunk_spans(source.size, settings.chunk_bytes), start=1):
         if index in parts:
             continue
         request = s3_signed_request(
             settings,
             method="PUT",
             name=name,
-            body=body[start:end],
+            body=source.read(start, end),
             now=now,
             content_type="application/octet-stream",
             query={"partNumber": str(index), "uploadId": upload_id},
@@ -1068,11 +1166,11 @@ def _upload_s3_multipart(
 def _upload_webdav_chunks(
     settings: BackupSettings,
     name: str,
-    body: bytes,
+    source: _BodySource,
     opener: Opener,
     state_path: Path | None,
 ) -> str:
-    digest = _sha256_hex(body)
+    digest = source.digest
     url = _webdav_url(settings, name)
     if state_path is not None and state_path.is_file():
         state = _load_json(state_path)
@@ -1081,13 +1179,15 @@ def _upload_webdav_chunks(
             delete_remote_archive(settings, name, opener=opener)
             _clear_state(state_path)
     offset = _state_offset(state_path)
-    total = len(body)
+    total = source.size
     while offset < total:
         end = min(total, offset + settings.chunk_bytes)
         headers = _webdav_headers(settings)
         headers["Content-Type"] = "application/gzip"
         headers["Content-Range"] = f"bytes {offset}-{end - 1}/{total}"
-        request = urllib.request.Request(url, data=body[offset:end], headers=headers, method="PUT")
+        request = urllib.request.Request(
+            url, data=source.read(offset, end), headers=headers, method="PUT"
+        )
         _exchange(opener, request, "webdav")
         offset = end
         _save_json(state_path, {"offset": offset, "sha256": digest})

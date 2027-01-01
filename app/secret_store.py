@@ -209,6 +209,28 @@ KINDS: dict[str, KindSpec] = {
             FieldSpec("uri", "连接串", "AI_MEMORY_GRAPHITI_URI", optional=True),
             FieldSpec("user", "用户", "AI_MEMORY_GRAPHITI_USER", optional=True),
             FieldSpec("database", "数据库", "AI_MEMORY_GRAPHITI_DATABASE", optional=True),
+            FieldSpec("backup_host", "备份主机", "AI_MEMORY_GRAPHITI_BACKUP_HOST", optional=True),
+            FieldSpec(
+                "backup_port",
+                "备份 SSH 端口",
+                "AI_MEMORY_GRAPHITI_BACKUP_PORT",
+                input="int",
+                low=1,
+                high=65535,
+                optional=True,
+            ),
+            FieldSpec(
+                "backup_user", "备份 SSH 用户", "AI_MEMORY_GRAPHITI_BACKUP_USER", optional=True
+            ),
+            FieldSpec(
+                "backup_key",
+                "备份 SSH 私钥路径",
+                "AI_MEMORY_GRAPHITI_BACKUP_KEY",
+                optional=True,
+            ),
+            FieldSpec(
+                "backup_root", "远端备份目录", "AI_MEMORY_GRAPHITI_BACKUP_ROOT", optional=True
+            ),
         ),
         (FieldSpec("password", "密码", "AI_MEMORY_GRAPHITI_PASSWORD", optional=True),),
     ),

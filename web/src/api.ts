@@ -111,6 +111,7 @@ export type WriteTool =
   | 'memory_core_set'
   | 'memory_core_restore'
   | 'memory_backup'
+  | 'memory_backup_graphiti'
   | 'memory_backup_qdrant'
   | 'memory_backup_state'
   | 'memory_restore'
@@ -1964,6 +1965,7 @@ export function postTool(
   assertBody(body)
   const slow =
     tool === 'memory_backup' ||
+    tool === 'memory_backup_graphiti' ||
     tool === 'memory_backup_qdrant' ||
     tool === 'memory_backup_state' ||
     tool === 'memory_restore' ||

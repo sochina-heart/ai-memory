@@ -13,6 +13,8 @@ import hashlib
 import json
 import logging
 import os
+import shutil
+import struct
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -22,6 +24,11 @@ from typing import Any
 from app import backup as backup_lib
 
 logger = logging.getLogger("ai-memory-mcp")
+
+_STREAM_MAGIC = b"MEM0ART1"
+_STREAM_HEADER = struct.Struct(">I")
+_STREAM_FRAME = struct.Struct(">12sBI")
+_STREAM_CHUNK_BYTES = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -57,6 +64,113 @@ def write_text_atomic(path: Path, text: str) -> None:
     temporary = path.with_name(f".{path.name}.tmp")
     temporary.write_text(text, encoding="utf-8")
     os.replace(temporary, path)
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as reader:
+        while chunk := reader.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _frame_aad(index: int, final: bool) -> bytes:
+    return _STREAM_MAGIC + index.to_bytes(8, "big") + bytes((1 if final else 0,))
+
+
+def seal_file(
+    source: Path,
+    destination: Path,
+    secret: str,
+    *,
+    chunk_bytes: int = _STREAM_CHUNK_BYTES,
+) -> int:
+    """Encrypt one large file as independently authenticated chunks.
+
+    Every frame binds its chunk index and a final marker through AEAD additional
+    data, so reordering, truncation, and cross-file substitution fail closed.
+    An empty secret copies the file unchanged for local-only backups.
+    """
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(f".{destination.name}.tmp")
+    if not secret:
+        with source.open("rb") as reader, temporary.open("wb") as writer:
+            shutil.copyfileobj(reader, writer, 1024 * 1024)
+        os.replace(temporary, destination)
+        return destination.stat().st_size
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    cipher = AESGCM(backup_lib.encryption_key(secret))
+    step = max(1, chunk_bytes)
+    index = 0
+    with source.open("rb") as reader, temporary.open("wb") as writer:
+        writer.write(_STREAM_MAGIC + _STREAM_HEADER.pack(step))
+        while chunk := reader.read(step):
+            nonce = os.urandom(12)
+            sealed = cipher.encrypt(nonce, chunk, _frame_aad(index, False))
+            writer.write(_STREAM_FRAME.pack(nonce, 0, len(sealed)) + sealed)
+            index += 1
+        nonce = os.urandom(12)
+        sealed = cipher.encrypt(nonce, b"", _frame_aad(index, True))
+        writer.write(_STREAM_FRAME.pack(nonce, 1, len(sealed)) + sealed)
+    os.replace(temporary, destination)
+    return destination.stat().st_size
+
+
+def open_sealed_file(source: Path, destination: Path, secret: str) -> int:
+    """Decrypt one streaming backup file and return the plaintext byte count."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(f".{destination.name}.tmp")
+    with source.open("rb") as reader:
+        if reader.read(len(_STREAM_MAGIC)) != _STREAM_MAGIC:
+            if not secret:
+                reader.seek(0)
+                with temporary.open("wb") as writer:
+                    shutil.copyfileobj(reader, writer, 1024 * 1024)
+                os.replace(temporary, destination)
+                return destination.stat().st_size
+            raise backup_lib.BackupError("backup file is not a streaming backup")
+        if not secret:
+            raise backup_lib.BackupError("backup is encrypted; set AI_MEMORY_BACKUP_KEY")
+        header = reader.read(_STREAM_HEADER.size)
+        if len(header) != _STREAM_HEADER.size:
+            raise backup_lib.BackupError("backup file is truncated")
+        (step,) = _STREAM_HEADER.unpack(header)
+        if step <= 0:
+            raise backup_lib.BackupError("backup file has an invalid chunk size")
+
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        cipher = AESGCM(backup_lib.encryption_key(secret))
+        index = 0
+        written = 0
+        with temporary.open("wb") as writer:
+            while True:
+                frame = reader.read(_STREAM_FRAME.size)
+                if len(frame) != _STREAM_FRAME.size:
+                    raise backup_lib.BackupError("backup file is truncated")
+                nonce, final, length = _STREAM_FRAME.unpack(frame)
+                if length > step + 16:
+                    raise backup_lib.BackupError("backup frame is too large")
+                sealed = reader.read(length)
+                if len(sealed) != length:
+                    raise backup_lib.BackupError("backup file is truncated")
+                try:
+                    plain = cipher.decrypt(nonce, sealed, _frame_aad(index, bool(final)))
+                except Exception as exc:
+                    raise backup_lib.BackupError(
+                        "backup key is wrong or the archive is damaged"
+                    ) from exc
+                if final:
+                    if plain or reader.read(1):
+                        raise backup_lib.BackupError("backup file has trailing data")
+                    break
+                writer.write(plain)
+                written += len(plain)
+                index += 1
+    os.replace(temporary, destination)
+    return written
 
 
 def gzip_file(source: Path, destination: Path, *, level: int = 3) -> int:
@@ -138,8 +252,8 @@ class ArtifactStore:
         )
         self.save_source(name, document)
 
-    def pending(self) -> PendingArtifact | None:
-        """Newest unfinished artifact, including its local bytes when present."""
+    def pending(self, *, load_body: bool = True) -> PendingArtifact | None:
+        """Newest unfinished artifact; large kinds can validate without loading bytes."""
         states = sorted(
             (
                 path
@@ -155,27 +269,35 @@ class ArtifactStore:
             if source.get("uploaded") is True:
                 continue
             local = self.local_path(name)
-            body = None
-            if local.is_file():
-                candidate = local.read_bytes()
-                recorded = backup_lib.read_checksum(self.spec.directory, name)
-                if recorded == hashlib.sha256(candidate).hexdigest():
-                    body = candidate
+            valid = local.is_file() and (
+                backup_lib.read_checksum(self.spec.directory, name) == file_sha256(local)
+            )
+            body = local.read_bytes() if valid and load_body else None
             return PendingArtifact(
                 name=name,
                 source=source,
-                local=local if body is not None else None,
+                local=local if valid else None,
                 body=body,
             )
         return None
 
-    def write_local(self, name: str, body: bytes) -> Path:
-        local = self.local_path(name)
-        write_bytes_atomic(local, body)
-        digest = hashlib.sha256(body).hexdigest()
+    def _write_checksum(self, name: str, digest: str) -> None:
         checksum = self.checksum_path(name)
         write_text_atomic(checksum, f"{digest}  {name}\n")
         os.chmod(checksum, 0o600)
+
+    def write_local(self, name: str, body: bytes) -> Path:
+        local = self.local_path(name)
+        write_bytes_atomic(local, body)
+        self._write_checksum(name, hashlib.sha256(body).hexdigest())
+        return local
+
+    def write_local_file(self, name: str, source: Path) -> Path:
+        """Seal one source file into this kind's local artifact path."""
+        local = self.local_path(name)
+        if source.resolve() != local.resolve():
+            seal_file(source, local, self.settings.key)
+        self._write_checksum(name, file_sha256(local))
         return local
 
     def publish(
@@ -210,6 +332,43 @@ class ArtifactStore:
             "target": self.settings.target or "local",
             "name": name,
             "bytes": len(body),
+            "local": str(local),
+            "remote": remote,
+        }
+
+    def publish_file(
+        self,
+        name: str,
+        source_path: Path,
+        *,
+        source: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Seal, store, and upload one large artifact without loading it in memory."""
+        self.preflight()
+        if not self.owns(name):
+            raise backup_lib.BackupError("backup artifact name is not owned by this kind")
+        local = self.write_local_file(name, source_path)
+        size = local.stat().st_size
+        document = dict(source) if source is not None else self.load_source(name)
+        document.update({"uploaded": False, "bytes": size, "name": name})
+        self.save_source(name, document)
+        remote = ""
+        if self.settings.target:
+            try:
+                remote = backup_lib.upload_file(
+                    self.settings,
+                    name,
+                    local,
+                    state_path=self.upload_state_path(name),
+                )
+            except backup_lib.BackupError as exc:
+                raise backup_lib.BackupError(str(exc), local=str(local)) from exc
+        self.mark_uploaded(name, remote)
+        self.prune()
+        return {
+            "target": self.settings.target or "local",
+            "name": name,
+            "bytes": size,
             "local": str(local),
             "remote": remote,
         }

@@ -24,6 +24,7 @@ import type { BackupDetail, BackupHistory } from '../types.ts'
 
 type CardId =
   | 'memory_backup'
+  | 'memory_backup_graphiti'
   | 'memory_backup_qdrant'
   | 'memory_backup_state'
   | 'memory_restore'
@@ -40,6 +41,7 @@ type Pending = {
 
 const SLOW = new Set<WriteTool>([
   'memory_backup',
+  'memory_backup_graphiti',
   'memory_backup_qdrant',
   'memory_backup_state',
   'memory_restore',
@@ -258,6 +260,7 @@ export function MaintenancePage() {
       setPending(null)
       if (
         current.tool === 'memory_backup' ||
+        current.tool === 'memory_backup_graphiti' ||
         current.tool === 'memory_backup_qdrant' ||
         current.tool === 'memory_backup_state'
       ) {
@@ -346,6 +349,23 @@ export function MaintenancePage() {
             }
           >
             备份状态与配置
+          </Button>
+          {results.memory_backup_graphiti ? (
+            <Banner tone={results.memory_backup_graphiti.tone} text={results.memory_backup_graphiti.text} />
+          ) : null}
+          <Button
+            className="maint-action"
+            disabled={busy}
+            onClick={() =>
+              ask({
+                tool: 'memory_backup_graphiti',
+                title: '备份 Graphiti 图库',
+                payload: {},
+                body: '会从 Graphiti 主机读取最新 neo4j.dump 与 MANIFEST，打包并加密后上传到默认对象存储。不会删除或恢复远端图库。',
+              })
+            }
+          >
+            备份 Graphiti 图库
           </Button>
         </article>
         <article className="card maint-card maint-card--restore">

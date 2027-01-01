@@ -22,6 +22,7 @@ from app import (
     backup_artifacts,
     backup_history,
     embed_lane,
+    graphiti_backup,
     http_limits,
     onnx_status,
     policy,
@@ -3896,6 +3897,32 @@ def _run_state_backup(reason: str = "manual") -> dict[str, Any]:
     )
 
 
+def _graphiti_backup_store() -> backup_artifacts.ArtifactStore:
+    return backup_artifacts.ArtifactStore(
+        rt.BACKUP,
+        backup_artifacts.ArtifactSpec(
+            kind="graphiti",
+            suffix=graphiti_backup.ARTIFACT_SUFFIX,
+            directory=Path(rt.BACKUP.directory) / "graphiti",
+            keep=rt.BACKUP.keep,
+        ),
+    )
+
+
+def _run_graphiti_backup(reason: str = "manual") -> dict[str, Any]:
+    return _run_typed_backup(
+        "graphiti",
+        reason,
+        lambda: graphiti_backup.run_graphiti_backup(
+            rt.BACKUP,
+            _graphiti_backup_store(),
+            graphiti_backup.config_from_env(
+                os.environ, graphiti_uri=os.getenv("AI_MEMORY_GRAPHITI_URI", "")
+            ),
+        ),
+    )
+
+
 def _run_qdrant_backup(reason: str = "manual") -> dict[str, Any]:
     return _run_typed_backup(
         "qdrant",
@@ -3910,6 +3937,7 @@ _BACKUP_RUNNERS: dict[str, Any] = {
     "memory": _run_backup,
     "qdrant": _run_qdrant_backup,
     "state": _run_state_backup,
+    "graphiti": _run_graphiti_backup,
 }
 
 
@@ -4201,6 +4229,20 @@ def memory_backup_state() -> dict[str, Any]:
         return rt._finish(payload, started, "memory_backup_state")
     except Exception:
         return rt._internal_error(started, "memory_backup_state")
+
+
+def memory_backup_graphiti() -> dict[str, Any]:
+    """Pull the newest Graphiti dump and upload it to the default object storage."""
+    started = time.perf_counter()
+    try:
+        return rt._finish(_run_graphiti_backup("manual"), started, "memory_backup_graphiti")
+    except rt.backup_lib.BackupError as exc:
+        payload: dict[str, Any] = {"ok": False, "error": str(exc)}
+        if exc.local:
+            payload["local"] = exc.local
+        return rt._finish(payload, started, "memory_backup_graphiti")
+    except Exception:
+        return rt._internal_error(started, "memory_backup_graphiti")
 
 
 def _prepare_restore(
