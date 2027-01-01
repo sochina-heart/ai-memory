@@ -1,9 +1,9 @@
 """Pull the latest Graphiti Neo4j dump into a default-storage backup artifact.
 
-Graphiti runs on a separate host, so the NAS-side scheduler reads the newest
-local dump over SSH, packages it with its MANIFEST, seals it as a streaming
-artifact, and uploads it through the shared ArtifactStore. The VPS keeps its
-own local dump retention; this module never restores or deletes remote dumps.
+Graphiti runs on a separate host, so the scheduler reads the newest local
+dump over SSH, packages it with its MANIFEST, seals it as a streaming artifact,
+and uploads it through the shared ArtifactStore. The source host keeps its own
+local dump retention; this module never restores or deletes remote dumps.
 """
 
 from __future__ import annotations
@@ -86,7 +86,7 @@ def config_from_env(
 
 
 class GraphitiSource:
-    """Read-only SSH access to the VPS backup directory."""
+    """Read-only SSH access to the source host backup directory."""
 
     def __init__(self, config: GraphitiBackupConfig) -> None:
         if not _HOST.fullmatch(config.host) or config.host.startswith("-"):
@@ -292,7 +292,7 @@ def run_graphiti_backup(
     store: ArtifactStore,
     config: GraphitiBackupConfig,
 ) -> dict[str, Any]:
-    """Package and publish the newest VPS dump, or resume a pending artifact."""
+    """Package and publish the newest source-host dump, or resume a pending artifact."""
     store.preflight()
     pending = store.pending(load_body=False)
     if pending is not None and pending.local is not None:
