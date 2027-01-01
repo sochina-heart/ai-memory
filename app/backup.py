@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -58,6 +58,30 @@ _ARCHIVE_NAMES = frozenset({"memories.json", "history.db", "graph.json"})
 
 
 @dataclass(frozen=True)
+class BackupTarget:
+    """One independent upload destination."""
+
+    target: str
+    s3_endpoint: str = ""
+    s3_bucket: str = ""
+    s3_region: str = "us-east-1"
+    s3_access_key: str = ""
+    s3_secret_key: str = ""
+    s3_prefix: str = "ai-memory"
+    s3_path_style: bool = True
+    ftp_host: str = ""
+    ftp_port: int = 21
+    ftp_user: str = ""
+    ftp_password: str = ""
+    ftp_dir: str = "/"
+    ftp_passive: bool = True
+    webdav_url: str = ""
+    webdav_user: str = ""
+    webdav_password: str = ""
+    tls: bool = True
+
+
+@dataclass(frozen=True)
 class BackupSettings:
     target: str
     interval: int
@@ -84,6 +108,7 @@ class BackupSettings:
     chunk_bytes: int
     key: str
     tls_ca_file: str = ""
+    replicas: tuple[BackupTarget, ...] = ()
 
 
 def normalize_target(value: str) -> str:
@@ -121,7 +146,67 @@ def _int(env: Mapping[str, str], name: str, default: int) -> int:
         raise BackupError(f"{name} must be an integer") from exc
 
 
+def _flag(value: Any, default: bool) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _port(value: Any, default: int) -> int:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise BackupError("AI_MEMORY_BACKUP_REPLICAS_JSON has an invalid port") from exc
+
+
+def _load_replicas(env: Mapping[str, str]) -> tuple[BackupTarget, ...]:
+    raw = _text(env, "AI_MEMORY_BACKUP_REPLICAS_JSON")
+    if not raw:
+        return ()
+    try:
+        items = json.loads(raw)
+    except ValueError as exc:
+        raise BackupError("AI_MEMORY_BACKUP_REPLICAS_JSON must be a JSON list") from exc
+    if not isinstance(items, list):
+        raise BackupError("AI_MEMORY_BACKUP_REPLICAS_JSON must be a JSON list")
+    replicas: list[BackupTarget] = []
+    for item in items:
+        if not isinstance(item, Mapping):
+            raise BackupError("AI_MEMORY_BACKUP_REPLICAS_JSON contains an invalid item")
+        target = normalize_target(str(item.get("target") or ""))
+        if not target:
+            continue
+        replicas.append(
+            BackupTarget(
+                target=target,
+                s3_endpoint=str(item.get("s3_endpoint") or ""),
+                s3_bucket=str(item.get("s3_bucket") or ""),
+                s3_region=str(item.get("s3_region") or "us-east-1"),
+                s3_access_key=str(item.get("s3_access_key") or ""),
+                s3_secret_key=str(item.get("s3_secret_key") or ""),
+                s3_prefix=str(item.get("s3_prefix") or "ai-memory"),
+                s3_path_style=_flag(item.get("s3_path_style"), True),
+                ftp_host=str(item.get("ftp_host") or ""),
+                ftp_port=_port(item.get("ftp_port"), 21),
+                ftp_user=str(item.get("ftp_user") or ""),
+                ftp_password=str(item.get("ftp_password") or ""),
+                ftp_dir=str(item.get("ftp_dir") or "/"),
+                ftp_passive=_flag(item.get("ftp_passive"), True),
+                webdav_url=str(item.get("webdav_url") or ""),
+                webdav_user=str(item.get("webdav_user") or ""),
+                webdav_password=str(item.get("webdav_password") or ""),
+                tls=_flag(item.get("tls"), True),
+            )
+        )
+    return tuple(replicas)
+
+
 def load_settings(env: Mapping[str, str], *, directory: str) -> BackupSettings:
+    replicas = _load_replicas(env)
     return BackupSettings(
         target=normalize_target(_text(env, "AI_MEMORY_BACKUP_TARGET")),
         interval=max(0, _int(env, "AI_MEMORY_BACKUP_INTERVAL", 0)),
@@ -148,17 +233,54 @@ def load_settings(env: Mapping[str, str], *, directory: str) -> BackupSettings:
         chunk_bytes=max(1, _int(env, "AI_MEMORY_BACKUP_CHUNK_BYTES", 8 * 1024 * 1024)),
         key=_text(env, "AI_MEMORY_BACKUP_KEY"),
         tls_ca_file=_text(env, "AI_MEMORY_BACKUP_CA_FILE"),
+        replicas=replicas,
     )
+
+
+def _target_settings(settings: BackupSettings, replica: BackupTarget) -> BackupSettings:
+    """View the same backup policy through one independent destination."""
+    return replace(
+        settings,
+        target=replica.target,
+        s3_endpoint=replica.s3_endpoint,
+        s3_bucket=replica.s3_bucket,
+        s3_region=replica.s3_region,
+        s3_access_key=replica.s3_access_key,
+        s3_secret_key=replica.s3_secret_key,
+        s3_prefix=replica.s3_prefix,
+        s3_path_style=replica.s3_path_style,
+        ftp_host=replica.ftp_host,
+        ftp_port=replica.ftp_port,
+        ftp_user=replica.ftp_user,
+        ftp_password=replica.ftp_password,
+        ftp_dir=replica.ftp_dir,
+        ftp_passive=replica.ftp_passive,
+        webdav_url=replica.webdav_url,
+        webdav_user=replica.webdav_user,
+        webdav_password=replica.webdav_password,
+        tls=replica.tls,
+        replicas=(),
+    )
+
+
+def _all_targets(settings: BackupSettings) -> list[BackupSettings]:
+    targets: list[BackupSettings] = []
+    if settings.target:
+        targets.append(replace(settings, replicas=()))
+    for replica in settings.replicas:
+        if replica.target:
+            targets.append(_target_settings(settings, replica))
+    return targets
 
 
 def remote_key_error(settings: BackupSettings) -> str | None:
     """Refuse a remote upload of plaintext. Download and listing stay allowed."""
-    if settings.target == "" or settings.key:
+    if not _all_targets(settings) or settings.key:
         return None
     return "remote backup requires AI_MEMORY_BACKUP_KEY"
 
 
-def requirement_error(settings: BackupSettings) -> str | None:
+def _requirement_error_one(settings: BackupSettings) -> str | None:
     if settings.target == "":
         return None
     if settings.target == "s3":
@@ -181,6 +303,14 @@ def requirement_error(settings: BackupSettings) -> str | None:
         return None
     if not settings.webdav_url:
         return "WebDAV backup is missing AI_MEMORY_WEBDAV_URL"
+    return None
+
+
+def requirement_error(settings: BackupSettings) -> str | None:
+    for index, target in enumerate(_all_targets(settings)):
+        problem = _requirement_error_one(target)
+        if problem:
+            return problem if index == 0 else f"backup replica {index}: {problem}"
     return None
 
 
@@ -369,9 +499,9 @@ def prune_local(
     kept = {path.name for path in files[: max(1, keep)]}
     for old in files[max(1, keep) :]:
         old.unlink(missing_ok=True)
-        for sidecar in (".upload.json", ".sha256", ".source.json"):
-            state = directory / f"{old.name}{sidecar}"
-            state.unlink(missing_ok=True)
+        for state in directory.glob(f"{old.name}.*"):
+            if state.is_file():
+                state.unlink(missing_ok=True)
     # Drop orphan upload state whose archive is already gone and not kept.
     for state in directory.glob(f"*{suffix}.upload.json"):
         name = state.name[: -len(".upload.json")]
@@ -772,7 +902,7 @@ Opener = Callable[[urllib.request.Request], Any]
 FtpFactory = Callable[[], Any]
 
 
-def _upload_source(
+def _upload_source_single(
     settings: BackupSettings,
     name: str,
     source: _BodySource,
@@ -845,6 +975,48 @@ def _upload_source(
                 except Exception:
                     logger.debug("ftp quit failed", exc_info=True)
     raise BackupError("backup target is not configured")
+
+
+def _upload_source(
+    settings: BackupSettings,
+    name: str,
+    source: _BodySource,
+    *,
+    opener: Opener | None = None,
+    ftp_factory: FtpFactory | None = None,
+    now: datetime | None = None,
+    state_path: Path | None = None,
+) -> str:
+    problem = requirement_error(settings)
+    if problem:
+        raise BackupError(problem)
+    targets = _all_targets(settings)
+    if not targets:
+        raise BackupError("backup target is not configured")
+    primary_remote = ""
+    errors: list[str] = []
+    for index, target in enumerate(targets):
+        target_state = state_path
+        if target_state is not None and index:
+            target_state = target_state.with_name(f"{target_state.name}.replica{index}")
+        try:
+            remote = _upload_source_single(
+                target,
+                name,
+                source,
+                opener=opener,
+                ftp_factory=ftp_factory,
+                now=now,
+                state_path=target_state,
+            )
+        except BackupError as exc:
+            errors.append(str(exc) if index == 0 else f"backup replica {index}: {exc}")
+            continue
+        if index == 0:
+            primary_remote = remote
+    if errors:
+        raise BackupError("; ".join(errors))
+    return primary_remote
 
 
 def upload(
@@ -1201,7 +1373,7 @@ def _content_length(headers: Any) -> int:
     return int(raw) if raw.isdigit() else -1
 
 
-def download(
+def _download_target(
     settings: BackupSettings,
     name: str,
     dest: Path,
@@ -1235,6 +1407,41 @@ def download(
         return dest
     _download_http(settings, name, dest, opener or _urlopen, now or datetime.now(UTC))
     return dest
+
+
+def download(
+    settings: BackupSettings,
+    name: str,
+    dest: Path,
+    *,
+    opener: Opener | None = None,
+    ftp_factory: FtpFactory | None = None,
+    now: datetime | None = None,
+) -> Path:
+    """Download from the first reachable target; partial files resume per target."""
+    if dest.is_file():
+        return dest
+    problem = requirement_error(settings)
+    if problem:
+        raise BackupError(problem)
+    targets = _all_targets(settings)
+    if not targets:
+        raise BackupError("backup target is not configured")
+    errors: list[str] = []
+    for index, target in enumerate(targets):
+        try:
+            return _download_target(
+                target,
+                name,
+                dest,
+                opener=opener,
+                ftp_factory=ftp_factory,
+                now=now,
+            )
+        except BackupError as exc:
+            dest.with_name(dest.name + ".partial").unlink(missing_ok=True)
+            errors.append(str(exc) if index == 0 else f"backup replica {index}: {exc}")
+    raise BackupError("; ".join(errors) or "download failed")
 
 
 def _download_http(
@@ -1338,7 +1545,7 @@ def _download_ftp(ftp: Any, settings: BackupSettings, name: str, dest: Path) -> 
     partial.replace(dest)
 
 
-def delete_remote_archive(
+def _delete_remote_target(
     settings: BackupSettings,
     name: str,
     *,
@@ -1394,7 +1601,7 @@ def delete_remote_archive(
     _exchange(sender, request, "webdav", ignore={404})
 
 
-def prune_remote(
+def _prune_remote_target(
     settings: BackupSettings,
     keep: int,
     *,
@@ -1444,7 +1651,7 @@ def prune_remote(
     return deleted
 
 
-def list_remote_archives(
+def _list_remote_target(
     settings: BackupSettings,
     *,
     opener: Opener | None = None,
@@ -1528,6 +1735,115 @@ def list_remote_archives(
         for name in names
         if owned_archive_name(name, settings.prefix, kind=kind, suffix=suffix)
     ]
+
+
+def delete_remote_archive(
+    settings: BackupSettings,
+    name: str,
+    *,
+    opener: Opener | None = None,
+    ftp_factory: FtpFactory | None = None,
+    now: datetime | None = None,
+) -> None:
+    """Remove one object from every configured target; missing objects are success."""
+    problem = requirement_error(settings)
+    if problem:
+        raise BackupError(problem)
+    targets = _all_targets(settings)
+    if not targets:
+        raise BackupError("backup target is not configured")
+    errors: list[str] = []
+    for index, target in enumerate(targets):
+        try:
+            _delete_remote_target(
+                target, name, opener=opener, ftp_factory=ftp_factory, now=now
+            )
+        except BackupError as exc:
+            errors.append(str(exc) if index == 0 else f"backup replica {index}: {exc}")
+    if errors:
+        raise BackupError("; ".join(errors))
+
+
+def prune_remote(
+    settings: BackupSettings,
+    keep: int,
+    *,
+    opener: Opener | None = None,
+    ftp_factory: FtpFactory | None = None,
+    now: datetime | None = None,
+    kind: str = "",
+    suffix: str = ".tar.gz",
+    companions: tuple[str, ...] = (),
+) -> list[str]:
+    """Delete remote archives beyond keep on every configured target."""
+    deleted: list[str] = []
+    errors: list[str] = []
+    succeeded = 0
+    for index, target in enumerate(_all_targets(settings)):
+        try:
+            names = _prune_remote_target(
+                target,
+                keep,
+                opener=opener,
+                ftp_factory=ftp_factory,
+                now=now,
+                kind=kind,
+                suffix=suffix,
+                companions=companions,
+            )
+        except BackupError as exc:
+            errors.append(str(exc) if index == 0 else f"backup replica {index}: {exc}")
+            continue
+        succeeded += 1
+        for name in names:
+            if name not in deleted:
+                deleted.append(name)
+    if errors and not succeeded:
+        raise BackupError("; ".join(errors))
+    if errors:
+        logger.warning("remote backup prune partially failed: %s", "; ".join(errors))
+    return deleted
+
+
+def list_remote_archives(
+    settings: BackupSettings,
+    *,
+    opener: Opener | None = None,
+    ftp_factory: FtpFactory | None = None,
+    now: datetime | None = None,
+    kind: str = "",
+    suffix: str = ".tar.gz",
+) -> list[str]:
+    """Union names visible in any configured target."""
+    problem = requirement_error(settings)
+    if problem:
+        raise BackupError(problem)
+    targets = _all_targets(settings)
+    if not targets:
+        return []
+    names: set[str] = set()
+    errors: list[str] = []
+    succeeded = 0
+    for index, target in enumerate(targets):
+        try:
+            found = _list_remote_target(
+                target,
+                opener=opener,
+                ftp_factory=ftp_factory,
+                now=now,
+                kind=kind,
+                suffix=suffix,
+            )
+        except BackupError as exc:
+            errors.append(str(exc) if index == 0 else f"backup replica {index}: {exc}")
+            continue
+        succeeded += 1
+        names.update(found)
+    if errors and not succeeded:
+        raise BackupError("; ".join(errors))
+    if errors:
+        logger.warning("remote backup list partially failed: %s", "; ".join(errors))
+    return sorted(names)
 
 
 def newest_archive(names: Sequence[str]) -> str:

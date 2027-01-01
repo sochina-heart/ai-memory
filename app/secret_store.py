@@ -318,6 +318,7 @@ KINDS: dict[str, KindSpec] = {
         False,
         (
             FieldSpec("provider", "实现"),
+            FieldSpec("secondary", "从副本", input="bool", optional=True),
             FieldSpec("https", "HTTPS", input="bool", optional=True),
             FieldSpec("endpoint", "端点", providers=("s3", "oss", "minio")),
             FieldSpec("bucket", "桶", providers=("s3", "oss", "minio")),
@@ -3001,6 +3002,24 @@ class SecretStore:
                     values[field.env] = secret[field.name]
         if storage is not None:
             _export_storage(storage[0], storage[1], values)
+        if storage is not None and "AI_MEMORY_BACKUP_TARGET" in values:
+            replicas: list[dict[str, Any]] = []
+            for profile in self.list_public("storage"):
+                if profile.get("selected"):
+                    continue
+                public = profile.get("public") or {}
+                if public.get("secondary") is not True:
+                    continue
+                opened = self.get_profile("storage", str(profile["name"]))
+                if opened is None:
+                    continue
+                item = _storage_replica(opened[0], opened[1])
+                if item is not None:
+                    replicas.append(item)
+            if replicas:
+                values["AI_MEMORY_BACKUP_REPLICAS_JSON"] = json.dumps(
+                    replicas, ensure_ascii=False, separators=(",", ":")
+                )
         _export_endpoint(self, "cache", "AI_MEMORY_EMBED_CACHE_BACKEND", values)
         _export_endpoint(self, "queue", "AI_MEMORY_DISTILL_BACKEND", values)
         _export_queue_names(self, values)
@@ -3122,42 +3141,91 @@ def _row_selected(connection: sqlite3.Connection, kind: str, name: str) -> bool:
     return row is not None and bool(row["selected"])
 
 
-def _export_storage(
-    public: Mapping[str, Any], secret: Mapping[str, str], values: dict[str, str]
-) -> None:
-    """One default storage profile becomes the backup target. MinIO speaks S3."""
+def _storage_replica(
+    public: Mapping[str, Any], secret: Mapping[str, str]
+) -> dict[str, Any] | None:
+    """One storage profile as a serializable backup target."""
     provider = str(public.get("provider") or "")
     target = _STORAGE_TARGET.get(provider)
     if target is None:
-        return
-    values["AI_MEMORY_BACKUP_TARGET"] = target
-    values["AI_MEMORY_BACKUP_TLS"] = "true" if public.get("https", True) else "false"
+        return None
+    item: dict[str, Any] = {
+        "target": target,
+        "tls": bool(public.get("https", True)),
+    }
     if provider in {"s3", "oss", "minio"}:
-        values["AI_MEMORY_S3_ENDPOINT"] = str(public.get("endpoint") or "")
-        values["AI_MEMORY_S3_BUCKET"] = str(public.get("bucket") or "")
-        values["AI_MEMORY_S3_REGION"] = str(public.get("region") or "us-east-1")
-        values["AI_MEMORY_S3_PREFIX"] = str(public.get("prefix") or "ai-memory")
-        values["AI_MEMORY_S3_PATH_STYLE"] = "true" if public.get("path_style") else "false"
-        if secret.get("access_key"):
-            values["AI_MEMORY_S3_ACCESS_KEY"] = secret["access_key"]
-        if secret.get("secret_key"):
-            values["AI_MEMORY_S3_SECRET_KEY"] = secret["secret_key"]
-        return
+        item.update(
+            {
+                "s3_endpoint": str(public.get("endpoint") or ""),
+                "s3_bucket": str(public.get("bucket") or ""),
+                "s3_region": str(public.get("region") or "us-east-1"),
+                "s3_prefix": str(public.get("prefix") or "ai-memory"),
+                "s3_path_style": bool(public.get("path_style")),
+                "s3_access_key": str(secret.get("access_key") or ""),
+                "s3_secret_key": str(secret.get("secret_key") or ""),
+            }
+        )
+        return item
     if provider == "ftp":
-        values["AI_MEMORY_FTP_HOST"] = str(public.get("host") or "")
-        values["AI_MEMORY_FTP_PORT"] = str(public.get("port") or 21)
-        values["AI_MEMORY_FTP_DIR"] = str(public.get("directory") or "/")
-        values["AI_MEMORY_FTP_PASSIVE"] = "true" if public.get("passive", True) else "false"
-        if secret.get("user"):
-            values["AI_MEMORY_FTP_USER"] = secret["user"]
-        if secret.get("password"):
-            values["AI_MEMORY_FTP_PASSWORD"] = secret["password"]
+        item.update(
+            {
+                "ftp_host": str(public.get("host") or ""),
+                "ftp_port": int(public.get("port") or 21),
+                "ftp_dir": str(public.get("directory") or "/"),
+                "ftp_passive": bool(public.get("passive", True)),
+                "ftp_user": str(secret.get("user") or ""),
+                "ftp_password": str(secret.get("password") or ""),
+            }
+        )
+        return item
+    item.update(
+        {
+            "webdav_url": str(public.get("url") or ""),
+            "webdav_user": str(secret.get("user") or ""),
+            "webdav_password": str(secret.get("password") or ""),
+        }
+    )
+    return item
+
+
+def _export_storage(
+    public: Mapping[str, Any],
+    secret: Mapping[str, str],
+    values: dict[str, str],
+) -> None:
+    """Export the primary storage profile, plus optional independent replicas."""
+    item = _storage_replica(public, secret)
+    if item is None:
         return
-    values["AI_MEMORY_WEBDAV_URL"] = str(public.get("url") or "")
-    if secret.get("user"):
-        values["AI_MEMORY_WEBDAV_USER"] = secret["user"]
-    if secret.get("password"):
-        values["AI_MEMORY_WEBDAV_PASSWORD"] = secret["password"]
+    provider = str(public.get("provider") or "")
+    target = item["target"]
+    values["AI_MEMORY_BACKUP_TARGET"] = target
+    values["AI_MEMORY_BACKUP_TLS"] = "true" if item["tls"] else "false"
+    if provider in {"s3", "oss", "minio"}:
+        values["AI_MEMORY_S3_ENDPOINT"] = item["s3_endpoint"]
+        values["AI_MEMORY_S3_BUCKET"] = item["s3_bucket"]
+        values["AI_MEMORY_S3_REGION"] = item["s3_region"]
+        values["AI_MEMORY_S3_PREFIX"] = item["s3_prefix"]
+        values["AI_MEMORY_S3_PATH_STYLE"] = "true" if item["s3_path_style"] else "false"
+        if item["s3_access_key"]:
+            values["AI_MEMORY_S3_ACCESS_KEY"] = item["s3_access_key"]
+        if item["s3_secret_key"]:
+            values["AI_MEMORY_S3_SECRET_KEY"] = item["s3_secret_key"]
+    elif provider == "ftp":
+        values["AI_MEMORY_FTP_HOST"] = item["ftp_host"]
+        values["AI_MEMORY_FTP_PORT"] = str(item["ftp_port"])
+        values["AI_MEMORY_FTP_DIR"] = item["ftp_dir"]
+        values["AI_MEMORY_FTP_PASSIVE"] = "true" if item["ftp_passive"] else "false"
+        if item["ftp_user"]:
+            values["AI_MEMORY_FTP_USER"] = item["ftp_user"]
+        if item["ftp_password"]:
+            values["AI_MEMORY_FTP_PASSWORD"] = item["ftp_password"]
+    else:
+        values["AI_MEMORY_WEBDAV_URL"] = item["webdav_url"]
+        if item["webdav_user"]:
+            values["AI_MEMORY_WEBDAV_USER"] = item["webdav_user"]
+        if item["webdav_password"]:
+            values["AI_MEMORY_WEBDAV_PASSWORD"] = item["webdav_password"]
 
 
 def _export_connection_backend(
@@ -3281,6 +3349,8 @@ def _mask_url(value: str) -> str:
 
 
 def _storage_default(provider: str, field: FieldSpec) -> Any:
+    if field.name == "secondary":
+        return False
     if field.name == "https":
         return True
     if field.name == "region":

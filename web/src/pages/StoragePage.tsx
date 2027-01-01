@@ -19,6 +19,7 @@ function applies(field: ConfigField, provider: string): boolean {
 }
 
 function defaultValue(field: ConfigField, provider: string): string {
+  if (field.name === 'secondary') return 'false'
   if (field.input === 'bool') {
     if (field.name === 'path_style') return provider === 's3' ? 'false' : 'true'
     return 'true'
@@ -45,7 +46,10 @@ function profileToDraft(profile: ConfigProfile, kind: ConfigKind): Draft {
   for (const field of kind.public_fields) {
     if (field.name === 'provider') continue
     const raw = profile.public[field.name]
-    if (field.input === 'bool') draft[field.name] = raw === false ? 'false' : 'true'
+    if (field.input === 'bool') {
+      if (field.name === 'secondary') draft[field.name] = raw === true ? 'true' : 'false'
+      else draft[field.name] = raw === false ? 'false' : 'true'
+    }
     else draft[field.name] = raw === undefined || raw === null ? '' : String(raw)
   }
   for (const field of kind.secret_fields) draft[field.name] = '' // 密钥不回显
@@ -229,9 +233,15 @@ function StorageFormModal({
         <SwitchField
           key={field.name}
           label={field.label}
-          checked={draft[field.name] !== 'false'}
-          disabled={locked}
-          onChange={(checked) => patch(field.name, checked ? 'true' : 'false')}
+          checked={
+            field.name === 'secondary'
+              ? !asDefault && draft[field.name] === 'true'
+              : draft[field.name] !== 'false'
+          }
+          disabled={locked || (field.name === 'secondary' && asDefault)}
+          onChange={(checked) =>
+            patch(field.name, checked ? 'true' : 'false')
+          }
         />
       ))}
 
@@ -289,9 +299,10 @@ export function StoragePage() {
       return false
     }
 
-    const built = buildPayload(kind, draft, {
+    const effectiveDraft = asDefault ? { ...draft, secondary: 'false' } : draft
+    const built = buildPayload(kind, effectiveDraft, {
       editing: !!editing,
-      applies: (field) => applies(field, draft.provider),
+      applies: (field) => applies(field, effectiveDraft.provider),
     })
     if (!built.ok) {
       setError(built.error)
@@ -346,6 +357,7 @@ export function StoragePage() {
               { key: 'name', label: '名字' },
               { key: 'provider', label: '实现' },
               { key: 'address', label: '地址' },
+              { key: 'role', label: '角色' },
               { key: 'default', label: '默认' },
               { key: 'actions', label: '操作', align: 'right' },
             ]}
@@ -356,6 +368,13 @@ export function StoragePage() {
                 <span className="mono">{profile.name}</span>,
                 <Tag>{providerLabel(kind, String(profile.public.provider ?? ''))}</Tag>,
                 address(profile) || '—',
+                <Tag>
+                  {profile.selected
+                    ? '主'
+                    : profile.public.secondary === true
+                      ? '从'
+                      : '—'}
+                </Tag>,
                 <DefaultCell
                   selected={profile.selected}
                   locked={locked}
