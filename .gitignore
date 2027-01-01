@@ -36,6 +36,7 @@ app.bak-*/
 *.rej
 
 .pytest_cache/
+.pytest-tmp/
 .mypy_cache/
 .ruff_cache/
 .coverage
