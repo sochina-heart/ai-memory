@@ -1,6 +1,7 @@
 import hashlib
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +23,12 @@ class _Redis:
     def __init__(self) -> None:
         self.values: dict[str, str] = {}
         self.lists: dict[str, list[str]] = {}
+
+    def ping(self) -> bool:
+        return True
+
+    def close(self) -> None:
+        return None
 
     def get(self, key: str) -> str | None:
         return self.values.get(key)
@@ -212,7 +219,7 @@ def test_configure_embed_cache_installs_redis(monkeypatch: pytest.MonkeyPatch) -
     try:
         ai_memory_background._configure_embed_cache()
         assert ai_memory_runtime.EMBED_CACHE.name == "redis"
-        assert recorded["socket_timeout"] == ai_memory_background._REDIS_SOCKET_TIMEOUT
+        assert recorded["socket_timeout"] == ai_memory_background._EMBED_CACHE_SOCKET_TIMEOUT
     finally:
         ai_memory_runtime.EMBED_CACHE = previous
 
@@ -294,7 +301,7 @@ def test_open_embed_cache_uses_garnet_when_the_url_has_a_password(
     )
 
     assert opened.name == "garnet"
-    assert isinstance(opened, GarnetEmbedCache)
+    assert not isinstance(opened, GarnetEmbedCache)
     assert recorded["url"] == url
     assert recorded["decode_responses"] is True
     assert recorded["socket_connect_timeout"] == 2
@@ -322,7 +329,7 @@ def test_configure_embed_cache_installs_garnet(monkeypatch: pytest.MonkeyPatch) 
         ai_memory_background._configure_embed_cache()
         assert ai_memory_runtime.EMBED_CACHE.name == "garnet"
         assert recorded["url"] == "redis://:secret@127.0.0.1:3278/0"
-        assert recorded["socket_timeout"] == ai_memory_background._REDIS_SOCKET_TIMEOUT
+        assert recorded["socket_timeout"] == ai_memory_background._EMBED_CACHE_SOCKET_TIMEOUT
     finally:
         ai_memory_runtime.EMBED_CACHE = previous
 
@@ -426,8 +433,9 @@ def test_open_embed_cache_uses_sqlite_when_the_file_opens(tmp_path: Path) -> Non
     opened = open_embed_cache("sqlite", maxsize=2, ttl=lambda: 1.0, sqlite_path=str(path))
 
     assert opened.name == "sqlite"
-    assert isinstance(opened, sqlite_store.SqliteEmbedCache)
+    assert not isinstance(opened, sqlite_store.SqliteEmbedCache)
     assert path.exists()
+    opened.close()
 
 
 def test_configure_embed_cache_installs_sqlite(
@@ -441,3 +449,294 @@ def test_configure_embed_cache_installs_sqlite(
         assert ai_memory_runtime.EMBED_CACHE.name == "sqlite"
     finally:
         ai_memory_runtime.EMBED_CACHE = previous
+
+
+def _install_redis(monkeypatch: pytest.MonkeyPatch, client: _Redis) -> dict[str, Any]:
+    recorded: dict[str, Any] = {}
+
+    class FakeRedis:
+        @staticmethod
+        def from_url(url: str, **kwargs: Any) -> _Redis:
+            recorded["url"] = url
+            recorded.update(kwargs)
+            return client
+
+    monkeypatch.setitem(sys.modules, "redis", SimpleNamespace(Redis=FakeRedis))
+    return recorded
+
+
+class _BlockingRedis(_Redis):
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def set(self, key: str, value: str, ex: int | None = None) -> None:
+        self.started.set()
+        assert self.release.wait(2.0)
+        super().set(key, value, ex)
+
+
+class _BoomRedis(_Redis):
+    def get(self, key: str) -> str | None:
+        del key
+        raise TimeoutError("cache get timed out")
+
+    def set(self, key: str, value: str, ex: int | None = None) -> None:
+        del key, value, ex
+        raise TimeoutError("cache put timed out")
+
+
+def test_open_embed_cache_wraps_redis_and_keeps_the_backend_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_redis(monkeypatch, _Redis())
+    opened = open_embed_cache(
+        "redis", maxsize=4, ttl=lambda: 60.0, redis_url="redis://127.0.0.1:6379/0"
+    )
+    try:
+        assert opened.name == "redis"
+        assert not isinstance(opened, RedisEmbedCache)
+        assert not isinstance(opened, MemoryEmbedCache)
+    finally:
+        opened.close()
+
+
+def test_open_embed_cache_wraps_garnet_and_keeps_the_backend_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_redis(monkeypatch, _Redis())
+    opened = open_embed_cache(
+        "garnet",
+        maxsize=4,
+        ttl=lambda: 60.0,
+        garnet_url="redis://:secret@127.0.0.1:3278/0",
+    )
+    try:
+        assert opened.name == "garnet"
+        assert not isinstance(opened, GarnetEmbedCache)
+    finally:
+        opened.close()
+
+
+def test_tiered_cache_hits_local_lru_after_the_store_is_cleared(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    redis_client = _Redis()
+    _install_redis(monkeypatch, redis_client)
+    redis_cache = open_embed_cache(
+        "redis", maxsize=4, ttl=lambda: 60.0, redis_url="redis://127.0.0.1:6379/0"
+    )
+    garnet_client = _Redis()
+    _install_redis(monkeypatch, garnet_client)
+    garnet_cache = open_embed_cache(
+        "garnet",
+        maxsize=4,
+        ttl=lambda: 60.0,
+        garnet_url="redis://:secret@127.0.0.1:3278/0",
+    )
+    sqlite_path = tmp_path / "ai-memory.sqlite"
+    sqlite_cache = open_embed_cache(
+        "sqlite", maxsize=4, ttl=lambda: 60.0, sqlite_path=str(sqlite_path)
+    )
+    try:
+        for cache in (redis_cache, garnet_cache, sqlite_cache):
+            cache.put("port", [0.2, 0.3])
+            cache.close()
+        _install_redis(monkeypatch, redis_client)
+        redis_cache = open_embed_cache(
+            "redis", maxsize=4, ttl=lambda: 60.0, redis_url="redis://127.0.0.1:6379/0"
+        )
+        _install_redis(monkeypatch, garnet_client)
+        garnet_cache = open_embed_cache(
+            "garnet",
+            maxsize=4,
+            ttl=lambda: 60.0,
+            garnet_url="redis://:secret@127.0.0.1:3278/0",
+        )
+        sqlite_cache = open_embed_cache(
+            "sqlite", maxsize=4, ttl=lambda: 60.0, sqlite_path=str(sqlite_path)
+        )
+        assert redis_cache.get("port") == [0.2, 0.3]
+        assert garnet_cache.get("port") == [0.2, 0.3]
+        assert sqlite_cache.get("port") == [0.2, 0.3]
+        redis_client.values.clear()
+        redis_client.lists.clear()
+        garnet_client.values.clear()
+        garnet_client.lists.clear()
+        connection = sqlite3.connect(sqlite_path)
+        connection.execute("DELETE FROM embed_cache")
+        connection.commit()
+        connection.close()
+        assert redis_cache.get("port") == [0.2, 0.3]
+        assert garnet_cache.get("port") == [0.2, 0.3]
+        assert sqlite_cache.get("port") == [0.2, 0.3]
+    finally:
+        redis_cache.close()
+        garnet_cache.close()
+        sqlite_cache.close()
+
+
+def test_tiered_cache_refills_from_the_persistent_store(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    redis_client = _Redis()
+    _install_redis(monkeypatch, redis_client)
+    first = open_embed_cache(
+        "redis", maxsize=4, ttl=lambda: 60.0, redis_url="redis://127.0.0.1:6379/0"
+    )
+    first.put("redis port", [0.4, 0.5])
+    first.close()
+    second = open_embed_cache(
+        "redis", maxsize=4, ttl=lambda: 60.0, redis_url="redis://127.0.0.1:6379/0"
+    )
+    sqlite_path = tmp_path / "ai-memory.sqlite"
+    sqlite_first = open_embed_cache(
+        "sqlite", maxsize=4, ttl=lambda: 60.0, sqlite_path=str(sqlite_path)
+    )
+    sqlite_first.put("sqlite port", [0.6, 0.7])
+    sqlite_first.close()
+    sqlite_second = open_embed_cache(
+        "sqlite", maxsize=4, ttl=lambda: 60.0, sqlite_path=str(sqlite_path)
+    )
+    try:
+        assert second.get("redis port") == [0.4, 0.5]
+        redis_client.values.clear()
+        redis_client.lists.clear()
+        assert second.get("redis port") == [0.4, 0.5]
+        assert sqlite_second.get("sqlite port") == [0.6, 0.7]
+        connection = sqlite3.connect(sqlite_path)
+        connection.execute("DELETE FROM embed_cache")
+        connection.commit()
+        connection.close()
+        assert sqlite_second.get("sqlite port") == [0.6, 0.7]
+    finally:
+        second.close()
+        sqlite_second.close()
+
+
+def test_redis_put_hits_locally_before_the_remote_write_finishes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _BlockingRedis()
+    _install_redis(monkeypatch, client)
+    cache = open_embed_cache(
+        "redis", maxsize=4, ttl=lambda: 60.0, redis_url="redis://127.0.0.1:6379/0"
+    )
+    try:
+        cache.put("slow", [1.0, 2.0])
+        assert client.started.wait(2.0)
+        assert cache.get("slow") == [1.0, 2.0]
+        assert client.values == {}
+    finally:
+        client.release.set()
+        cache.close()
+
+
+def test_sqlite_put_is_visible_to_a_reopened_wrapper(tmp_path: Path) -> None:
+    path = tmp_path / "ai-memory.sqlite"
+    first = open_embed_cache("sqlite", maxsize=4, ttl=lambda: 60.0, sqlite_path=str(path))
+    first.put("redis port", [0.2, 0.3])
+    first.close()
+    second = open_embed_cache("sqlite", maxsize=4, ttl=lambda: 60.0, sqlite_path=str(path))
+    try:
+        assert second.get("redis port") == [0.2, 0.3]
+    finally:
+        second.close()
+
+
+def test_clear_drops_local_and_remote_and_ignores_an_inflight_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _BlockingRedis()
+    _install_redis(monkeypatch, client)
+    cache = open_embed_cache(
+        "redis", maxsize=4, ttl=lambda: 60.0, redis_url="redis://127.0.0.1:6379/0"
+    )
+    finished = threading.Event()
+
+    def _clear() -> None:
+        cache.clear()
+        finished.set()
+
+    try:
+        cache.put("stale", [9.0])
+        assert client.started.wait(2.0)
+        worker = threading.Thread(target=_clear)
+        worker.start()
+        client.release.set()
+        worker.join(2.0)
+        assert finished.is_set()
+        assert cache.get("stale") is None
+        assert client.values == {}
+    finally:
+        client.release.set()
+        cache.close()
+
+
+def test_close_waits_for_the_async_remote_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _BlockingRedis()
+    _install_redis(monkeypatch, client)
+    cache = open_embed_cache(
+        "redis", maxsize=4, ttl=lambda: 60.0, redis_url="redis://127.0.0.1:6379/0"
+    )
+    closed = threading.Event()
+
+    def _close() -> None:
+        cache.close()
+        closed.set()
+
+    cache.put("slow", [1.0])
+    assert client.started.wait(2.0)
+    worker = threading.Thread(target=_close)
+    worker.start()
+    assert not closed.wait(0.1)
+    client.release.set()
+    worker.join(2.0)
+    assert closed.is_set()
+    assert client.values
+
+
+def test_open_embed_cache_defaults_to_a_one_second_socket_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded = _install_redis(monkeypatch, _Redis())
+    opened = open_embed_cache(
+        "redis", maxsize=2, ttl=lambda: 1.0, redis_url="redis://127.0.0.1:6379/0"
+    )
+    try:
+        assert recorded["socket_timeout"] == 1.0
+        assert recorded["socket_connect_timeout"] == 2
+    finally:
+        opened.close()
+
+
+def test_queue_socket_timeout_stays_thirty() -> None:
+    assert ai_memory_background._REDIS_SOCKET_TIMEOUT == 30.0
+    assert ai_memory_background._EMBED_CACHE_SOCKET_TIMEOUT == 1.0
+    assert (
+        ai_memory_background._EMBED_CACHE_SOCKET_TIMEOUT
+        != ai_memory_background._REDIS_SOCKET_TIMEOUT
+    )
+
+
+def test_cache_timeouts_miss_and_do_not_raise(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_redis(monkeypatch, _BoomRedis())
+    cache = open_embed_cache(
+        "redis", maxsize=4, ttl=lambda: 60.0, redis_url="redis://127.0.0.1:6379/0"
+    )
+    try:
+        cache.put("q", [1.0])
+        cache.close()
+        cache = open_embed_cache(
+            "redis", maxsize=4, ttl=lambda: 60.0, redis_url="redis://127.0.0.1:6379/0"
+        )
+        assert cache.get("q") is None
+    finally:
+        cache.close()
+
+
+def test_memory_fallback_stays_an_unwrapped_memory_cache() -> None:
+    opened = open_embed_cache("memory", maxsize=2, ttl=lambda: 1.0)
+    assert isinstance(opened, MemoryEmbedCache)
+    assert opened.name == "memory"

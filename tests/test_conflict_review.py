@@ -1706,3 +1706,70 @@ def test_diagnostics_page_conflict_panel_reports_archive_count_and_thresholds() 
         "archive_low_layer_score?: number",
     ):
         assert line in api
+
+
+def _write_golds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ids: list[str]) -> Path:
+    folder = tmp_path / "eval"
+    folder.mkdir()
+    monkeypatch.setenv("AI_MEMORY_EVAL_DIR", str(folder))
+    path = folder / "eval-questions.json"
+    path.write_text(
+        json.dumps(
+            {
+                "items": [{"id": memory_id, "question": f"q-{memory_id}"} for memory_id in ids],
+                "abstain": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_decide_many_previews_without_confirm_and_can_dismiss(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_golds(tmp_path, monkeypatch, [])
+    sid = _setup_supersede(world)
+    before = json.dumps(world.points, sort_keys=True)
+
+    preview = conflict_review.decide_many([sid], "accepted")
+    dismissed = conflict_review.decide_many([sid], "dismissed", confirm=True)
+
+    assert preview["ok"] is True
+    assert preview["dry_run"] is True
+    assert preview["items"][0]["suggestion_id"] == sid
+    assert json.dumps(world.points, sort_keys=True) == before
+    assert "superseded_by" not in world.points["a2"]
+    assert dismissed["ok"] is True
+    assert dismissed["dry_run"] is False
+    assert world.points["a2"].get("superseded_by") is None
+
+
+def test_gold_drop_side_refuses_supersede_and_stale(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_golds(tmp_path, monkeypatch, ["a2"])
+    sid = _setup_supersede(world)
+
+    refused = conflict_review.decide(sid, "accepted")
+    preview = conflict_review.decide_many([sid], "accepted")
+
+    assert refused["ok"] is False
+    assert "评测 gold" in refused["error"]
+    assert "superseded_by" not in world.points["a2"]
+    assert preview["items"][0]["ok"] is False
+    assert preview["items"][0]["eval_gold"] is True
+
+
+def test_unreadable_gold_file_refuses_supersede(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write_golds(tmp_path, monkeypatch, ["a2"])
+    path.write_text("{not-json", encoding="utf-8")
+    sid = _setup_supersede(world)
+
+    refused = conflict_review.decide(sid, "accepted")
+
+    assert refused["ok"] is False
+    assert "无法核对评测 gold" in refused["error"]
+    assert "superseded_by" not in world.points["a2"]

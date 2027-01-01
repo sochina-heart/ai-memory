@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import socket
 import ssl
 import stat
+import subprocess
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1370,7 +1373,12 @@ def test_cmd_doctor_skips_service_when_config_fails(capsys, monkeypatch):
     assert cli.cmd_doctor(as_json=True) == 1
     payload = json.loads(capsys.readouterr().out)
     assert service_called == []
-    assert [row["name"] for row in payload["checks"]] == ["interpreter", "launcher", "host", "config"]
+    assert [row["name"] for row in payload["checks"]] == [
+        "interpreter",
+        "launcher",
+        "host",
+        "config",
+    ]
 
 
 def test_doctor_render_counts_warnings_without_blocking():
@@ -1734,3 +1742,205 @@ def test_hook_wrapper_templates_cover_registry():
             path = ROOT / rel
             assert path.is_file(), rel
             assert f"hook {name}" in path.read_text(encoding="utf-8"), rel
+
+
+_HOST_UUID = "f1c8217e-22db-43f1-ac36-1b6e80ceed73"
+_MAPPED_HOST_IDS = {
+    "ws-debian13-sochina": "linux-f1c8217e-22db-43f1-ac36-1b6e80ceed73",
+    "ws-sochina": "linux-f1c8217e-22db-43f1-ac36-1b6e80ceed73",
+    "ws-debian13": "linux-f1c8217e-22db-43f1-ac36-1b6e80ceed73",
+    "ws-ubuntu24-wrathfist": "wsl-09fb6ea9-b9d7-4e28-ac32-4d27e87ad36a",
+}
+
+
+def _reset_host(monkeypatch, tmp_path):
+    hook = tmp_path / "hookbase"
+    hook.mkdir()
+    monkeypatch.setattr(cli, "HOOK_BASE", hook)
+    monkeypatch.setattr(cli, "HOOK_LOG", hook / "hook.log")
+    monkeypatch.delenv("AI_MEMORY_HOST_TAG", raising=False)
+    cli._HOST_CACHE = None
+    cli._HOST_SOURCE = "auto"
+    cli._HOST_WARN = None
+    return hook
+
+
+def _legacy_host_tag() -> str:
+    dist, ver = "", ""
+    try:
+        with open("/etc/os-release") as handle:
+            for line in handle:
+                key, _, val = line.strip().partition("=")
+                if key == "ID":
+                    dist = val.strip('"').lower()
+                elif key == "VERSION_ID":
+                    ver = val.strip('"').split(".")[0]
+    except OSError:
+        dist = ""
+    host = (socket.gethostname() or "host").split(".")[0][:12]
+    if dist:
+        return f"ws-{dist}{ver}-{host}".lower()
+    return f"ws-{host}".lower()
+
+
+def _run_ensure_host_tag(tmp_path: Path, extra_env: dict[str, str] | None = None) -> str:
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    stub = bindir / "systemctl"
+    stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    stub.chmod(0o755)
+    env = os.environ.copy()
+    env["HOME"] = str(tmp_path)
+    env["PATH"] = f"{bindir}{os.pathsep}{env.get('PATH', '')}"
+    env.pop("AI_MEMORY_HOST_TAG", None)
+    if extra_env:
+        env.update(extra_env)
+    completed = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "ensure-host-tag.sh")],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    return completed.stdout
+
+
+def test_local_host_still_infers_ws_tag_without_env(monkeypatch, tmp_path):
+    _reset_host(monkeypatch, tmp_path)
+
+    tag = cli.local_host()
+
+    assert tag == cli._infer_host()
+    assert tag.startswith("ws-")
+    assert cli._HOST_SOURCE == "auto"
+
+
+def test_local_host_accepts_five_prefixes_and_lowercases_uuid(monkeypatch, tmp_path):
+    _reset_host(monkeypatch, tmp_path)
+    for prefix in ("win", "linux", "wsl", "vm-win", "vm-linux"):
+        cli._HOST_CACHE = None
+        monkeypatch.setenv("AI_MEMORY_HOST_TAG", f"{prefix}-{_HOST_UUID}")
+        assert cli.local_host() == f"{prefix}-{_HOST_UUID}"
+        assert cli._HOST_SOURCE == "env"
+
+    cli._HOST_CACHE = None
+    monkeypatch.setenv("AI_MEMORY_HOST_TAG", f"LINUX-{_HOST_UUID.upper()}")
+    assert cli.local_host() == f"linux-{_HOST_UUID}"
+
+
+def test_local_host_falls_back_when_the_env_tag_is_illegal(monkeypatch, tmp_path, capsys):
+    hook = _reset_host(monkeypatch, tmp_path)
+    inferred = cli._infer_host()
+    for raw in (
+        "linux-not-a-uuid",
+        "srv-" + _HOST_UUID,
+        "linux-" + _HOST_UUID + " extra",
+        "linux@id",
+    ):
+        cli._HOST_CACHE = None
+        cli._HOST_WARN = None
+        monkeypatch.setenv("AI_MEMORY_HOST_TAG", raw)
+        assert cli.local_host() == inferred
+        assert cli._HOST_SOURCE == "auto"
+        err = capsys.readouterr().err
+        assert "AI_MEMORY_HOST_TAG 非法" in err
+        row = cli._doctor_host()
+        assert row["status"] == "warn"
+        assert inferred in row["detail"]
+        assert "非法" in row["detail"]
+    assert "AI_MEMORY_HOST_TAG 非法" in hook.joinpath("hook.log").read_text(encoding="utf-8")
+
+
+def test_doctor_host_reports_env_file_and_inferred_sources(monkeypatch, tmp_path):
+    hook = _reset_host(monkeypatch, tmp_path)
+    inferred = cli.local_host()
+    auto = cli._doctor_host()
+    assert auto["status"] == "ok"
+    assert inferred in auto["detail"]
+    assert "自动推断" in auto["detail"]
+
+    cli._HOST_CACHE = None
+    monkeypatch.setenv("AI_MEMORY_HOST_TAG", f"linux-{_HOST_UUID}")
+    env_row = cli._doctor_host()
+    assert env_row["status"] == "ok"
+    assert f"linux-{_HOST_UUID}" in env_row["detail"]
+    assert "环境变量" in env_row["detail"]
+
+    cli._HOST_CACHE = None
+    monkeypatch.delenv("AI_MEMORY_HOST_TAG", raising=False)
+    (hook / "host-id").write_text(f"wsl-{_HOST_UUID}\n", encoding="utf-8")
+    assert cli.local_host() == f"wsl-{_HOST_UUID}"
+    file_row = cli._doctor_host()
+    assert file_row["status"] == "ok"
+    assert "本机文件" in file_row["detail"]
+
+
+def test_ensure_host_tag_reuses_a_valid_id_and_maps_confirmed_machines(tmp_path):
+    first = tmp_path / "reuse"
+    first.mkdir()
+    hook = first / ".ai-memory-hook"
+    hook.mkdir()
+    kept = f"linux-{_HOST_UUID}"
+    (hook / "host-id").write_text(kept + "\n", encoding="utf-8")
+    reused = _run_ensure_host_tag(first)
+    assert f"AI_MEMORY_HOST_TAG={kept}" in reused
+    assert "action=reuse" in reused
+    assert (hook / "host-id").read_text(encoding="utf-8").strip() == kept
+
+    mapped_home = tmp_path / "mapped"
+    mapped_home.mkdir()
+    output = _run_ensure_host_tag(mapped_home)
+    written = (mapped_home / ".ai-memory-hook" / "host-id").read_text(encoding="utf-8").strip()
+    expected = _MAPPED_HOST_IDS.get(_legacy_host_tag())
+    if expected:
+        assert written == expected
+        assert "action=mapped" in output
+    else:
+        assert cli.HOST_ID_RE.fullmatch(written)
+        assert "action=generated" in output
+
+
+def test_hook_and_add_write_the_current_host_id(monkeypatch, tmp_path):
+    _reset_host(monkeypatch, tmp_path)
+    host_id = f"linux-{_HOST_UUID}"
+    monkeypatch.setenv("AI_MEMORY_HOST_TAG", host_id)
+    client = _FakeClient()
+    monkeypatch.setattr(cli, "_project_slug", lambda cwd: "gitee.com/sochina/ai-memory")
+    monkeypatch.setattr(cli, "_log", lambda *a, **k: None)
+
+    cli.maybe_remember(
+        _decision_payload(), {}, client=client, project="gitee.com/sochina/ai-memory"
+    )
+
+    assert client.calls[0][1]["source"] == f"host:{host_id};hook:auto"
+
+    calls = []
+
+    def fake_call(cfg, tool, args):
+        calls.append((tool, args))
+        return {"ok": True, "ids": ["id-1"]}, 1.0
+
+    monkeypatch.setattr(cli, "load_config", lambda: {"timeout": 8})
+    monkeypatch.setattr(cli, "_call", fake_call)
+    assert cli.main(["add", "一条记忆", "--json"]) == 0
+    assert calls[0][0] == "memory_add"
+    assert calls[0][1]["source"] == f"host:{host_id};cli"
+
+
+def test_annotate_keeps_legacy_remote_server_rows(monkeypatch, tmp_path):
+    _reset_host(monkeypatch, tmp_path)
+    monkeypatch.setattr(cli, "local_host", lambda: "linux-local")
+    items = [
+        {"source": "host:linux-local", "memory": "本机"},
+        {"source": "host:srv-nas-zos", "memory": "NAS 路径 /opt/ai-memory"},
+        {"source": "host:srv-other", "memory": "另一台远程"},
+        {"source": "host:linux-peer", "memory": "对等机"},
+    ]
+
+    annotated = cli._annotate(items, 1)
+    marks = [item.get("_mark") for item in annotated]
+
+    assert "[远程主机:nas-zos]" in marks
+    assert "[远程主机:other]" in marks
+    assert sum(1 for item in annotated if (item.get("source") or "").startswith("host:srv-")) == 2
+    assert any(item.get("memory") == "本机" for item in annotated)

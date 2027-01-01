@@ -847,3 +847,21 @@ def test_expire_counts_from_the_last_time_the_row_entered_pending(review_db: Pat
 
     assert moved == 0
     assert [row["memory_id"] for row in _rows(review_db)] == ["refreshed"]
+
+
+def test_review_dry_run_lists_rows_without_changing_status(review_db: Path) -> None:
+    _enqueue(review_db, "m1")
+    before = [dict(row) for row in _rows(review_db)]
+
+    preview = review_api.memory_review_decide("accept", memory_id="m1", dry_run=True)
+    batch = review_api.decide_batch({"memory_ids": ["m1"], "decision": "reject", "dry_run": True})
+
+    assert preview["ok"] is True
+    assert preview["dry_run"] is True
+    assert preview["items"][0]["memory_id"] == "m1"
+    assert preview["items"][0]["status"] == "pending"
+    assert preview["items"][0]["target"] == "accepted"
+    assert batch[0] == 200
+    assert batch[1]["dry_run"] is True
+    assert [dict(row) for row in _rows(review_db)] == before
+    assert review_queue.get(review_db, "m1")["status"] == "pending"

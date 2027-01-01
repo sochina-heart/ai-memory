@@ -1330,3 +1330,68 @@ def test_regression_cases_cap_at_two_hundred_and_drop_the_oldest() -> None:
     assert len(rows) == 200
     assert rows[0]["query"] == "query number 1"
     assert rows[-1]["query"] == "query number 200"
+
+
+def test_update_clears_pointer_missing_when_the_new_body_has_no_redaction(world: World) -> None:
+    world.add("p1", "prod db 密码是 [REDACTED:assignment]", pointer_missing=True)
+
+    result = ai_memory_mcp.memory_update("p1", text="prod db 密码改放到保险库条目")
+
+    assert result["ok"] is True
+    assert "pointer_missing" not in world.points["p1"]
+    fetched = ai_memory_mcp.memory_get("p1")
+    assert fetched["ok"] is True
+    assert "pointer_missing" not in fetched["memory"]
+
+
+def test_update_keeps_pointer_missing_when_redaction_still_has_no_ref(world: World) -> None:
+    world.add("p1", "prod db 密码是 [REDACTED:assignment]", pointer_missing=True)
+
+    result = ai_memory_mcp.memory_update(
+        "p1", text="note the password: hunter2hunter2 in the runbook"
+    )
+
+    assert result["ok"] is True
+    assert result["pointer_required"] is True
+    assert world.points["p1"]["pointer_missing"] is True
+    fetched = ai_memory_mcp.memory_get("p1")
+    assert fetched["memory"]["pointer_missing"] is True
+
+
+def test_update_secret_ref_appends_pointer_and_clears_pointer_missing(world: World) -> None:
+    world.add("p1", "prod db 密码是 [REDACTED:assignment]", pointer_missing=True)
+
+    result = ai_memory_mcp.memory_update(
+        "p1",
+        text="prod db 密码是 [REDACTED:assignment]",
+        secret_ref="1Password: prod-db",
+    )
+
+    assert result["ok"] is True
+    assert result["pointer"] == "1Password: prod-db"
+    assert world.points["p1"]["data"].endswith("→ 真实值：1Password: prod-db")
+    assert "pointer_missing" not in world.points["p1"]
+    fetched = ai_memory_mcp.memory_get("p1")
+    assert "pointer_missing" not in fetched["memory"]
+
+
+def test_update_metadata_only_leaves_pointer_missing_alone(world: World) -> None:
+    world.add(
+        "p1",
+        "prod db 密码是 [REDACTED:assignment]",
+        pointer_missing=True,
+        category="fact",
+        tags=["old"],
+    )
+
+    category = ai_memory_mcp.memory_update("p1", category="gotcha")
+    tags = ai_memory_mcp.memory_update("p1", tags=["kept"])
+    protected = ai_memory_mcp.memory_update("p1", protected=True)
+
+    assert category["ok"] is True
+    assert tags["ok"] is True
+    assert protected["ok"] is True
+    assert world.points["p1"]["pointer_missing"] is True
+    assert world.points["p1"]["category"] == "gotcha"
+    assert world.points["p1"]["tags"] == ["kept"]
+    assert world.points["p1"]["protected"] is True

@@ -306,3 +306,34 @@ def test_mcp_tool_and_run_schedule_now_record_counts(world: World) -> None:
     ran = ai_memory_background.run_schedule_now("health_report")
     assert ran["ok"] is True
     assert ran["text"].startswith("巡检 ")
+
+
+def test_health_report_splits_active_and_history_counts(world: World) -> None:
+    from app.ai_memory_search import memory_list
+
+    world.add("active-global", "UNIQUE_BODY active global")
+    world.add("cold-global", "UNIQUE_BODY cold global", storage_tier="cold")
+    world.add("expired-global", "UNIQUE_BODY expired global", expiration_date="2000-01-01")
+    world.add("hidden-global", "UNIQUE_BODY hidden global", superseded_by="active-global")
+    world.add("private-global", "UNIQUE_BODY private global", sensitivity="private")
+    world.add("staged-global", "UNIQUE_BODY staged global", staging=True)
+    world.add("project-row", "UNIQUE_BODY project", user_id=_PROJECT, project="proj")
+
+    report = health_report.build()
+    listed = memory_list()
+
+    assert report["ok"] is True
+    assert "counts" in report and "items" in report and "eval_guard" in report
+    assert set(report["active_counts"]) == set(report["counts"])
+    assert set(report["history_counts"]) == set(report["counts"])
+    assert report["counts"]["cold"] == 1
+    assert report["counts"]["expired"] == 1
+    assert report["counts"]["global_without_project"] >= 1
+    assert report["active_counts"]["cold"] == 0
+    assert report["active_counts"]["expired"] == 0
+    listed_ids = {item["id"] for item in listed["results"]}
+    assert listed["total"] == report["active_counts"]["global_without_project"]
+    assert "active-global" in listed_ids
+    assert "cold-global" not in listed_ids
+    assert report["history_counts"]["global_without_project"] >= 4
+    assert report["active_counts"]["global_without_project"] == 1
