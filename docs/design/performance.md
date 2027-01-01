@@ -2,7 +2,7 @@
 
 以下数字来自 NAS 正式环境实测与日志采样，只用于判断瓶颈和容量，不是基准承诺。工具语义见 [usage.md](../guides/usage.md)，部署方式见 [operations.md](../operations/operations.md)。
 
-当前口径（2026-12-29 18:48）：集合 `ai-memory-v5`，4257 个点，`indexed_vectors_count=0`；本机嵌入 `qwen3-embedding-0.6b` 1024 维，对话模型 `deepseek-v4.1-flash-1214`。DashScope 重排已开。采样窗口是 2026-12-27 19:40 到 12-29 12:21 的 `logs/service.out.log`，当时集合 4166 点。这一窗的 NAS 进程仍直连 Garnet 取查询向量。2026-12-29 14:10 已把本机 LRU 和 1 秒缓存超时部署到 NAS；上表数字仍是部署前窗口。
+当前口径（2027-01-01 10:49）：集合 `ai-memory-v5`，5407 个点，`indexed_vectors_count=0`；本机嵌入 `qwen3-embedding-0.6b` 1024 维，对话模型 `deepseek-v4.1-flash-1214`。DashScope 重排已开。采样窗口是 2026-12-27 19:40 到 12-29 12:21 的 `logs/service.out.log`，当时集合 4166 点。这一窗的 NAS 进程仍直连 Garnet 取查询向量。2026-12-29 14:10 已把本机 LRU 和 1 秒缓存超时部署到 NAS；上表数字仍是部署前窗口。
 
 ## 延迟概览
 
@@ -22,7 +22,7 @@
 ## 并发与上限
 
 - 单进程（Granian 单 worker）不要随意放大 `workers`：BM25 索引、嵌入缓存和写锁各存一份。
-- 现网集合 4257 点，`indexed_vectors_count=0`，Qdrant 走全量扫描是正常现象，不要为「提前建 HNSW」调低 `full_scan_threshold`。
+- 现网集合 5407 点，`indexed_vectors_count=0`，Qdrant 走全量扫描是正常现象，不要为「提前建 HNSW」调低 `full_scan_threshold`。
 - 混合索引 TTL 过期后的首次查询会重建 BM25 索引，不是主要大头。
 - 复测仍看同一条搜索后面的 `timing` 行：`embed_ms`、`query_ms`、`payload_ms`、`stamp_ms`、`rerank_ms`、`inject_ms`、`rewrite_ms`。`memory_add` 看 `exact_ms`、`embed_ms`、`lock_ms`、`near_ms`、`upsert_ms`。
 
@@ -43,3 +43,4 @@
 - 2026-12-29：窗口内集合 4166 点。`memory_search` p50 752 ms，其中 `embed_ms` p50 237 ms、重排 p50 344 ms、Qdrant 查询 p50 10 ms；缓存命中率约 68.6%。`memory_add` p50 1546 ms，其中嵌入 p50 107 ms、`wait=true` upsert p50 757 ms。不为这组数字加 worker、拆进程、换嵌入或强制 HNSW。
 - 单次异常长尾优先查写锁超时（`AI_MEMORY_WRITE_LOCK_TIMEOUT`）、远程重排超时、缓存超时和 MCP 会话初始化，而不是先怀疑 Qdrant。
 - 2026-12-31 23:09：本机经现网 MCP 测集合 `ai-memory-v5`，当时 `memory_health` 为 4966 点，`indexed_vectors_count=0`，DashScope 重排开启，`rrf_k=10`，嵌入缓存 `garnet`。同一问句 warmup 后连续 3 次 `memory_search`（`limit=5`，project=`ai-memory`）的客户端 `elapsed_ms` 为 435.5、1129.2、374.7，p50 435.5 ms。这组数字含客户端往返，MCP 响应没有 `timing` 分段，不能和上表日志窗口的 p50 直接比。写入测量会写入共用库，本轮没有测 `memory_add`。未改现网默认检索或写入行为，也不把 p50 降幅写成验收门槛。
+- 2027-01-01 10:49：当次 `memory_health` 为 5407 点，`indexed_vectors_count=0`。点数只作容量参考，延迟仍以上面的日志窗口和 12-31 客户端测量为准。

@@ -2,7 +2,7 @@
 
 数据来源：NAS `ai-memory-v5`，`memory_health_report`（2026-12-31 19:18 +08）、`memory_list` 全量 4527 条、`eval-recall-report.json`（12-31 15:13）、`fact-audit/latest.json`（12-31 15:44）。
 
-> 本清单只列出建议动作，**尚未执行任何删除、合并或改写**。合并、冲突决定、`secret_ref` 补充均需逐项确认。
+> P0 脱敏失效 9 条已在 2026-12-31 处理完。`memory_update` 现在会在改正文后清除陈旧的 `pointer_missing`。其余合并、冲突决定、跨项目去重、过时记忆和 scope 迁移仍需逐项确认后才执行。
 
 ## 一、P0 脱敏失效（9 条）
 
@@ -36,7 +36,7 @@ P0 脱敏失效 9 条已处理完（旧 id 全部删除，无残留 `[REDACTED:*
 | 删除 | `53b13974-0513-45cf-a610-38047626dd1b`（远程 SSH） | 关键值已丢失，无残余信息 |
 | 删除 | `f8dfa5ab-dacf-4b8e-9e37-497a6344a05e`（测试环境口令） | 全为凭据占位，无残余信息 |
 
-说明：重建是因为 `memory_update` 不会清除旧的 `pointer_missing` 元数据。刷新后另有 3 条新写入/误报（正文含 `[REDACTED:` 字样或占位凭据写法）被计数，已同样改写重建。2026-12-31 13:43 UTC 强制刷新 `memory_health_report`：`secret_without_ref` = 0。
+说明：当时重建是因为 `memory_update` 还不会清除旧的 `pointer_missing` 元数据。该缺陷已在 2026-12-31 修复并部署：重写正文且不再需要指针时会删掉该标记。刷新后另有 3 条新写入/误报（正文含 `[REDACTED:` 字样或占位凭据写法）被计数，已同样改写重建。2026-12-31 13:43 UTC 强制刷新 `memory_health_report`：`secret_without_ref` = 0。
 
 ## 二、P0 完全重复（2 组）
 

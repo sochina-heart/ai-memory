@@ -161,13 +161,13 @@
 - 2026-12-31：整理本轮清理与代码评估结论，状态为**需求（未实现）**。
 - 2026-12-31 深夜：P0 / P1 代码与脚本已在本地落地，当时状态为**已实现（未部署）**。P2 只做了客户端检索测量，未改现网默认行为。
 - 2026-12-31 23:33：前后端已部署到 NAS。健康报告刷新后出现 `active_counts` / `history_counts`。当时机器 ID 存量迁移尚未执行。
-- 2027-01-01：机器 ID 存量替换已单独执行，不在本治理需求的代码范围内。集合快照后只改 `source`，映射内旧标签清零。治理脚本仍默认 dry-run，确认后才写库。
+- 2027-01-01：机器 ID 存量替换已单独执行，不在本治理需求的代码范围内。集合快照后只改 `source`，映射内旧标签清零。治理脚本仍默认 dry-run，确认后才写库。P0 / P1 已部署；P2 仍只测量、不改现网默认。对应测试已写入 `tests/test_ai_memory_writes.py`、`tests/test_health_report.py`、`tests/test_conflict_review.py`、`tests/test_review_queue.py`、`tests/test_eval_gold.py`、`tests/test_scope_govern.py`。
 - 完成背景验证：`secret_without_ref=0`、`orphan_fact=0`、`global_without_project=501`（active global 453）、`conflicts duplicate=2`、`review pending=59`；召回评测 recall@5 0.9598、top1 0.7889、gold_invalid=1；答案评测 96.67% / 引用准确率 100%。
 - 2026-12-31 22:21：只读复核存量健康报告仍为 `global_without_project=501`、其余建议项 0、冲突 duplicate=2；审核队列 pending 已增至 87。数字只作参考。
 - 2026-12-31：按可行性评估确认口径：健康报告分列、`pointer_missing` 只修更新路径、伪项目写入本期不动、审核批量复用现有入口、性能先测量、机器 ID 存量迁移不在本需求执行且不得清盘。
 - 相关代码：`app/ai_memory_write.py`（memory_update / 脱敏标记）、`app/health_report.py`（建议计数）、`app/eval_gold.py`、`scripts/eval-recall.py`（题面与评测）、`app/scope_govern.py`、`scripts/scope-govern.py`、`app/conflict_review.py`、`scripts/conflict-batch.py`、`app/review_api.py`、`app/dashboard.py`、`cli/ai-memory.py`、`docs/plans/remaining.md`（不做什么约束）。
 - 2026-12-31 23:09 测量：现网 `ai-memory-v5` 4966 点；warmup 后 3 次 `memory_search` 客户端 `elapsed_ms` 为 435.5 / 1129.2 / 374.7。无 `timing` 分段，未测写入，未改默认开关。
-- 关联文档：`docs/plans/2026-12-31-memory-quality-fix-list.md`（本轮清理记录与清单）、`docs/testing/eval-history.md`（评测基线与协议）、`docs/guides/usage.md`、`docs/operations/operations.md`、`docs/testing/2026-12-31-pending-memory-governance.md`。
+- 关联文档：`docs/plans/2026-12-31-memory-quality-fix-list.md`（本轮清理记录与清单）、`docs/testing/eval-history.md`（评测基线与协议）、`docs/guides/usage.md`、`docs/operations/operations.md`、`docs/testing/tests.md`（用例落点）。
 
 ## 技术实现要点（附）
 

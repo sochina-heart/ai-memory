@@ -38,7 +38,7 @@
 - `remote backup prune failed`（2026-12-31 01:00:04，带 Traceback）。
 - `qdrant snapshot failed: Server disconnected without sending a response`（1 次）。
 - `rerank timed out after 3000ms`（12-30 共 8 次左右）。
-- `point retrieve failed for topic_card:*`（12-30 共 7 次 ERROR）。
+- `point retrieve failed for topic_card:*`（12-30 共 7 次 ERROR）。正式 Qdrant 客户端不再拿 `topic_card:*` 去 `retrieve`。用例见 `tests/test_review_gone_points.py`、`tests/test_topic_card.py`。2027-01-01 11:08 已部署到 NAS。
 - 配置告警：`Qdrant TLS hostname verification is disabled`（已知取舍，需确认是否接受）。
 - 审核队列：4 条 2026-12-31 00:35 的 absorb 审核项仍为 `pending`。
 

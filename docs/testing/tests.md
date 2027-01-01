@@ -31,15 +31,13 @@
 - `memory_get` 短 ID 前缀解析：`tests/test_memory_get_prefix.py`（UUID 短前缀唯一命中解析、歧义附 `candidates`、无命中 not found、完整 UUID / 整数 / 旧式假 id 不受影响，非法 id 不发给 Qdrant）。
 - 应用配置页的分权限令牌：`tests/test_scoped_token_page.py`（窗口/表单/明文/操作按钮契约与管理接口权限）。已有后端覆盖在 `tests/test_scoped_tokens.py`。
 - 配置前缀页的四项筛选：`tests/test_env_map_filters.py`（页面契约与本地筛选）。已有后端覆盖在 `tests/test_env_map.py`。
-- 查询向量缓存本机 LRU 与 1 秒超时：待生成，见 [2026-12-29-pending-embed-cache-l1.md](2026-12-29-pending-embed-cache-l1.md)。已有后端覆盖在 `tests/test_embed_cache.py`。
-- 技能草稿按成功次数或检索次数入选：待生成，见 [2026-12-29-pending-skill-draft-access.md](2026-12-29-pending-skill-draft-access.md)。已有后端覆盖在 `tests/test_skill_drafts.py`。
-- 技能草稿列表与详情：待生成，见 [2026-12-29-pending-skill-draft-list.md](2026-12-29-pending-skill-draft-list.md)。
-- 技能草稿按项目汇总相近 workflow：待生成，见 [2026-12-29-pending-skill-draft-merge.md](2026-12-29-pending-skill-draft-merge.md)。
-- 技能草稿只收有步骤的流程：待生成，见 [2026-12-30-pending-skill-draft-steps.md](2026-12-30-pending-skill-draft-steps.md)。
+- 查询向量缓存本机 LRU 与 1 秒超时：`tests/test_embed_cache.py`（包装后仍报 redis/garnet/sqlite、本机 LRU 命中与回填、异步写穿、clear/close、默认 1 秒超时；整理队列仍 30 秒）。
+- 技能草稿按成功次数或检索次数入选、列表与详情、按项目合并相近 workflow、只收有步骤的流程：`tests/test_skill_drafts.py`。审核页仍直接调用 `memory_skill_drafts` 的断言在 `tests/test_skill_draft_schedule.py`。
 - Stop 按 transcript 尾部再吸收：`tests/test_cli.py`；`ai-memory archive` 输出 `queued=` 与 CodeBuddy / Codex 默认事件：`tests/test_precompact.py`。
 - outbox 定时重试与 hook 早退分支补发：`tests/test_cli.py`。
-- 显式机器 ID 环境变量、非法值回落与 doctor 来源显示：待生成，见 [2026-12-31-pending-machine-id-env.md](2026-12-31-pending-machine-id-env.md)。已有 hook 写入用例在 `tests/test_cli.py`，通过 monkeypatch `local_host` 固定标签。
-- 记忆质量治理、健康报告分列、eval 题面同步、scope dry-run 与冲突批处理：待生成，见 [2026-12-31-pending-memory-governance.md](2026-12-31-pending-memory-governance.md)。已有覆盖在 `tests/test_health_report.py`、`tests/test_ai_memory_writes.py`、`tests/test_conflict_review.py`、`tests/test_review_queue.py`、`tests/test_eval_ablate.py`。
+- 显式机器 ID 环境变量、非法值回落、doctor 来源、`ensure-host-tag.sh` 复用/映射、add/hook 补 `host:`、存量 `srv-` 标注：`tests/test_cli.py`。已有 hook 写入用例仍通过 monkeypatch `local_host` 固定标签。R4 现网存量替换没有仓库脚本，不补 pytest。
+- 记忆质量治理：`pointer_missing` 清除在 `tests/test_ai_memory_writes.py`；健康报告 `active_counts` / `history_counts` 在 `tests/test_health_report.py`；冲突批处理与 gold 拦截在 `tests/test_conflict_review.py`；审核 dry-run 在 `tests/test_review_queue.py`；题面 affected/remap/validate/rollback 在 `tests/test_eval_gold.py`；scope dry-run 与 manifest 回滚在 `tests/test_scope_govern.py`。
+- 主题卡任务 id 不向正式 Qdrant retrieve：`tests/test_review_gone_points.py`（跳过 retrieve、合法 UUID 仍取点、真失败仍记日志）、`tests/test_topic_card.py`（正式客户端把 `topic_card:fact` 当主题任务；内存库同名点仍留给原文蒸馏）。
 
 ## 测试数据的标记
 
