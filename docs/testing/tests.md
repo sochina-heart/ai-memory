@@ -14,6 +14,12 @@
 
 只验证单个功能时直接指定对应测试文件，例如 `.venv/bin/python -m pytest tests/test_fact_audit.py -q`。
 
+## 测试环境隔离
+
+本机是专用开发/测试机。执行测试用例、pytest、本地前端/后端预览、迁移或清理脚本时，只能使用当前机器的本机依赖（Qdrant、Graphiti、Garnet、Redis、NATS、SQLite 等）；当前机器身份以 `AI_MEMORY_HOST_TAG` 为准，未设置时读取 `~/.ai-memory-hook/host-id`，不得用其他机器的 host tag 代替。
+
+禁止连接共享生产记忆服务及其 Qdrant、Graphiti、Garnet、Redis、NATS、SQLite 等依赖；禁止把 `VITE_API_PROXY`、本地后端或脚本配置指向生产/远程地址。无法确认本机身份、连接目标不是本机或身份不符时立即停止并报告，不自动回退到其他环境。测试使用本机测试集合、fixture 或 mock，不修改生产数据。
+
 ## 主要用例落点
 
 - 事实一致性校验与定时诊断公共层：`tests/test_fact_audit.py`；检索参数调优：`tests/test_tuning_suggest.py`；缺口主动提问：`tests/test_gap_questions.py`。
