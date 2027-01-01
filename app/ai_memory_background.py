@@ -7,6 +7,7 @@ import io
 import json
 import os
 import socket
+import ssl
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
@@ -18,11 +19,13 @@ from app import activity as activity_lib
 from app import ai_memory_runtime as rt
 from app import ai_memory_write as write
 from app import (
+    backup_artifacts,
     backup_history,
     embed_lane,
     http_limits,
     onnx_status,
     policy,
+    qdrant_backup,
     schedule_plan,
     schedule_state,
 )
@@ -3780,7 +3783,94 @@ def _run_backup(reason: str = "manual") -> dict[str, Any]:
         )
 
 
-_BACKUP_RUNNERS: dict[str, Any] = {"memory": _run_backup}
+def _run_typed_backup(kind: str, reason: str, runner: Any) -> dict[str, Any]:
+    """Run one non-memory backup kind with the shared history and failure metric."""
+    started_at = datetime.now(UTC)
+    entry: dict[str, Any] = {
+        "reason": f"{reason}:{kind}",
+        "ok": False,
+        "target": rt.BACKUP.target or "local",
+        "name": "",
+        "bytes": 0,
+        "count": 0,
+        "local": "",
+        "remote": "",
+        "error": "",
+    }
+    try:
+        result = runner()
+        if not isinstance(result, Mapping):
+            raise rt.backup_lib.BackupError("backup runner returned no result")
+        entry.update(
+            name=str(result.get("name") or ""),
+            bytes=int(result.get("bytes") or 0),
+            local=str(result.get("local") or ""),
+            remote=str(result.get("remote") or ""),
+        )
+        entry["ok"] = True
+        return dict(result)
+    except rt.backup_lib.BackupError as exc:
+        entry["error"] = str(exc)
+        if exc.local:
+            entry["local"] = exc.local
+        raise
+    except Exception:
+        entry["error"] = "internal error"
+        raise
+    finally:
+        if not entry.get("ok"):
+            try:
+                from app import metrics
+
+                metrics.record_backup_failure()
+            except Exception:
+                rt.logger.debug("backup metrics failed", exc_info=True)
+        backup_history.record(
+            rt.BACKUP_HISTORY_DB,
+            started_at=started_at,
+            finished_at=datetime.now(UTC),
+            **entry,
+        )
+
+
+def _qdrant_backup_config() -> qdrant_backup.QdrantBackupConfig:
+    verify: bool | ssl.SSLContext = True
+    if rt.QDRANT_HTTPS and Path(rt.QDRANT_CA).is_file():
+        verify = ssl.create_default_context(cafile=rt.QDRANT_CA)
+        if not rt.QDRANT_TLS_VERIFY_HOSTNAME:
+            verify.check_hostname = False
+    scheme = "https" if rt.QDRANT_HTTPS else "http"
+    return qdrant_backup.QdrantBackupConfig(
+        base_url=f"{scheme}://{rt.QDRANT_HOST}:{rt.QDRANT_PORT}",
+        api_key=os.getenv("AI_MEMORY_QDRANT_API_KEY", ""),
+        collection=rt.COLLECTION,
+        verify=verify,
+    )
+
+
+def _qdrant_backup_store() -> backup_artifacts.ArtifactStore:
+    return backup_artifacts.ArtifactStore(
+        rt.BACKUP,
+        backup_artifacts.ArtifactSpec(
+            kind="qdrant",
+            suffix=qdrant_backup.ARTIFACT_SUFFIX,
+            directory=Path(rt.BACKUP.directory) / "qdrant",
+            keep=rt.BACKUP.keep,
+        ),
+    )
+
+
+def _run_qdrant_backup(reason: str = "manual") -> dict[str, Any]:
+    return _run_typed_backup(
+        "qdrant",
+        reason,
+        lambda: qdrant_backup.run_snapshot_backup(
+            rt.BACKUP, _qdrant_backup_config(), _qdrant_backup_store()
+        ),
+    )
+
+
+_BACKUP_RUNNERS: dict[str, Any] = {"memory": _run_backup, "qdrant": _run_qdrant_backup}
 
 
 def _backup_kind_enabled(kind: str) -> bool:
@@ -4043,6 +4133,20 @@ def memory_backup() -> dict[str, Any]:
         return rt._finish(payload, started, "memory_backup")
     except Exception:
         return rt._internal_error(started, "memory_backup")
+
+
+def memory_backup_qdrant() -> dict[str, Any]:
+    """Create, compress, encrypt, and upload one Qdrant collection snapshot."""
+    started = time.perf_counter()
+    try:
+        return rt._finish(_run_qdrant_backup("manual"), started, "memory_backup_qdrant")
+    except rt.backup_lib.BackupError as exc:
+        payload: dict[str, Any] = {"ok": False, "error": str(exc)}
+        if exc.local:
+            payload["local"] = exc.local
+        return rt._finish(payload, started, "memory_backup_qdrant")
+    except Exception:
+        return rt._internal_error(started, "memory_backup_qdrant")
 
 
 def _prepare_restore(

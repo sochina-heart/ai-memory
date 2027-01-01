@@ -22,7 +22,12 @@ import { dayEndUtc, dayStartUtc, formatStamp, isDay, plainFileName, summarizeWri
 import { useSession } from '../session.tsx'
 import type { BackupDetail, BackupHistory } from '../types.ts'
 
-type CardId = 'memory_backup' | 'memory_restore' | 'memory_export' | 'memory_import'
+type CardId =
+  | 'memory_backup'
+  | 'memory_backup_qdrant'
+  | 'memory_restore'
+  | 'memory_export'
+  | 'memory_import'
 
 type Pending = {
   tool: CardId
@@ -32,7 +37,13 @@ type Pending = {
   payload: Record<string, unknown>
 }
 
-const SLOW = new Set<WriteTool>(['memory_backup', 'memory_restore', 'memory_export', 'memory_import'])
+const SLOW = new Set<WriteTool>([
+  'memory_backup',
+  'memory_backup_qdrant',
+  'memory_restore',
+  'memory_export',
+  'memory_import',
+])
 
 type HistoryFilters = {
   keyword: string
@@ -243,7 +254,7 @@ export function MaintenancePage() {
     } finally {
       setBusy(false)
       setPending(null)
-      if (current.tool === 'memory_backup') {
+      if (current.tool === 'memory_backup' || current.tool === 'memory_backup_qdrant') {
         setHistoryPage(1)
         setHistoryReload((value) => value + 1)
       }
@@ -295,6 +306,23 @@ export function MaintenancePage() {
             }
           >
             备份
+          </Button>
+          {results.memory_backup_qdrant ? (
+            <Banner tone={results.memory_backup_qdrant.tone} text={results.memory_backup_qdrant.text} />
+          ) : null}
+          <Button
+            className="maint-action"
+            disabled={busy}
+            onClick={() =>
+              ask({
+                tool: 'memory_backup_qdrant',
+                title: '备份向量快照',
+                payload: {},
+                body: '会创建 Qdrant 集合快照，压缩并加密后上传到默认对象存储。快照较大，页面可能等待数分钟；已上传的备份不能在这个页面里撤销。',
+              })
+            }
+          >
+            备份向量快照
           </Button>
         </article>
         <article className="card maint-card maint-card--restore">

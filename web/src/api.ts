@@ -111,6 +111,7 @@ export type WriteTool =
   | 'memory_core_set'
   | 'memory_core_restore'
   | 'memory_backup'
+  | 'memory_backup_qdrant'
   | 'memory_restore'
   | 'memory_export'
   | 'memory_import'
@@ -1962,6 +1963,7 @@ export function postTool(
   assertBody(body)
   const slow =
     tool === 'memory_backup' ||
+    tool === 'memory_backup_qdrant' ||
     tool === 'memory_restore' ||
     tool === 'memory_export' ||
     tool === 'memory_import' ||
@@ -1974,7 +1976,7 @@ export function postTool(
       body,
       token,
       signal,
-      timeoutMs: slow ? 300_000 : 60_000,
+      timeoutMs: tool === 'memory_backup_qdrant' ? 900_000 : slow ? 300_000 : 60_000,
     }),
   )
 }

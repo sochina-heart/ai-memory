@@ -216,6 +216,14 @@ def archive_name(prefix: str, when: datetime) -> str:
     return f"{label}-{stamp}.tar.gz"
 
 
+def artifact_name(prefix: str, kind: str, when: datetime, suffix: str) -> str:
+    """Name one non-memory backup artifact with an explicit kind and suffix."""
+    stamp = when.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+    label = (prefix or "ai-memory").strip("/") or "ai-memory"
+    marker = kind.strip("-") or "artifact"
+    return f"{label}-{marker}-{stamp}{suffix}"
+
+
 def build_archive(
     memories: Sequence[Mapping[str, Any]],
     history: bytes | None,
@@ -336,40 +344,65 @@ def read_sqlite_snapshot(path: Path) -> bytes | None:
         source.close()
 
 
-def prune_local(directory: Path, keep: int) -> None:
-    files = sorted(directory.glob("*.tar.gz"), key=lambda item: item.stat().st_mtime, reverse=True)
+def prune_local(
+    directory: Path,
+    keep: int,
+    *,
+    kind: str = "",
+    suffix: str = ".tar.gz",
+) -> None:
+    files = sorted(
+        (
+            path
+            for path in directory.glob(f"*{suffix}")
+            if not kind or owned_archive_name(path.name, kind=kind, suffix=suffix)
+        ),
+        key=lambda item: item.stat().st_mtime,
+        reverse=True,
+    )
     kept = {path.name for path in files[: max(1, keep)]}
     for old in files[max(1, keep) :]:
         old.unlink(missing_ok=True)
-        state = directory / f"{old.name}.upload.json"
-        if state.is_file():
+        for sidecar in (".upload.json", ".sha256", ".source.json"):
+            state = directory / f"{old.name}{sidecar}"
             state.unlink(missing_ok=True)
-        checksum = directory / f"{old.name}.sha256"
-        checksum.unlink(missing_ok=True)
     # Drop orphan upload state whose archive is already gone and not kept.
-    for state in directory.glob("*.tar.gz.upload.json"):
+    for state in directory.glob(f"*{suffix}.upload.json"):
         name = state.name[: -len(".upload.json")]
         if name not in kept and not (directory / name).is_file():
             state.unlink(missing_ok=True)
 
 
-def owned_archive_name(name: str, prefix: str = "") -> bool:
-    """True when basename matches this service's `{prefix}-*.tar.gz` pattern."""
+def owned_archive_name(
+    name: str,
+    prefix: str = "",
+    *,
+    kind: str = "",
+    suffix: str = ".tar.gz",
+) -> bool:
+    """True when basename matches this service's artifact pattern."""
     label = (prefix or "ai-memory").strip("/") or "ai-memory"
+    marker = f"{kind.strip('-')}-" if kind.strip("-") else ""
     base = Path(name).name
-    return base.startswith(f"{label}-") and base.endswith(".tar.gz")
+    return base.startswith(f"{label}-{marker}") and base.endswith(suffix)
 
 
-def pending_upload_name(directory: Path, prefix: str = "") -> str | None:
+def pending_upload_name(
+    directory: Path,
+    prefix: str = "",
+    *,
+    kind: str = "",
+    suffix: str = ".tar.gz",
+) -> str | None:
     """Reuse the newest incomplete multipart / chunked upload name, if any."""
     states = sorted(
-        directory.glob("*.tar.gz.upload.json"),
+        directory.glob(f"*{suffix}.upload.json"),
         key=lambda item: item.stat().st_mtime,
         reverse=True,
     )
     for state in states:
         name = state.name[: -len(".upload.json")]
-        if owned_archive_name(name, prefix):
+        if owned_archive_name(name, prefix, kind=kind, suffix=suffix):
             return name
     return None
 
@@ -1267,6 +1300,8 @@ def prune_remote(
     opener: Opener | None = None,
     ftp_factory: FtpFactory | None = None,
     now: datetime | None = None,
+    kind: str = "",
+    suffix: str = ".tar.gz",
 ) -> list[str]:
     """Delete remote archives beyond keep (newest-first by name). Return deleted names."""
     if not settings.target:
@@ -1275,9 +1310,14 @@ def prune_remote(
         [
             name
             for name in list_remote_archives(
-                settings, opener=opener, ftp_factory=ftp_factory, now=now
+                settings,
+                opener=opener,
+                ftp_factory=ftp_factory,
+                now=now,
+                kind=kind,
+                suffix=suffix,
             )
-            if owned_archive_name(name, settings.prefix)
+            if owned_archive_name(name, settings.prefix, kind=kind, suffix=suffix)
         ],
         reverse=True,
     )
@@ -1297,6 +1337,8 @@ def list_remote_archives(
     opener: Opener | None = None,
     ftp_factory: FtpFactory | None = None,
     now: datetime | None = None,
+    kind: str = "",
+    suffix: str = ".tar.gz",
 ) -> list[str]:
     problem = requirement_error(settings)
     if problem:
@@ -1319,7 +1361,11 @@ def list_remote_archives(
                     quit_ftp()
                 except Exception:
                     logger.debug("ftp quit failed", exc_info=True)
-        return [Path(name).name for name in names if owned_archive_name(str(name), settings.prefix)]
+        return [
+            Path(name).name
+            for name in names
+            if owned_archive_name(str(name), settings.prefix, kind=kind, suffix=suffix)
+        ]
     sender = opener or _urlopen
     if settings.target == "s3":
         prefix = settings.s3_prefix.strip("/")
@@ -1350,7 +1396,11 @@ def list_remote_archives(
                 continue
             break
         return [
-            Path(key).name for key in keys if owned_archive_name(Path(key).name, settings.prefix)
+            Path(key).name
+            for key in keys
+            if owned_archive_name(
+                Path(key).name, settings.prefix, kind=kind, suffix=suffix
+            )
         ]
     request = urllib.request.Request(
         _webdav_url(settings),
@@ -1360,7 +1410,11 @@ def list_remote_archives(
     _status, _headers, payload = _exchange(sender, request, "webdav")
     hrefs = _xml_texts(payload, "href")
     names = [Path(urllib.parse.urlparse(href).path).name for href in hrefs]
-    return [name for name in names if owned_archive_name(name, settings.prefix)]
+    return [
+        name
+        for name in names
+        if owned_archive_name(name, settings.prefix, kind=kind, suffix=suffix)
+    ]
 
 
 def newest_archive(names: Sequence[str]) -> str:
