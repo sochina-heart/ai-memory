@@ -147,7 +147,7 @@ def test_stage_rejects_unsafe_members_and_invalid_sqlite(
 
     broken = tmp_path / "broken.tar.gz"
     broken.write_bytes(_tar_bytes({"ai-memory.sqlite": b"not sqlite"}))
-    with pytest.raises((backup_lib.BackupError, sqlite3.DatabaseError)):
+    with pytest.raises(backup_lib.BackupError, match="SQLite database is invalid"):
         state_backup.stage_state_backup(
             store, name, settings.key, tmp_path / "stage", artifact=broken
         )

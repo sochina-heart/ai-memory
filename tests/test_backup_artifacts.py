@@ -284,9 +284,7 @@ def test_download_rejects_damaged_or_missing_checksum(
         local_only.download(name, destination)
 
 
-def test_local_prune_keeps_five_dev_artifacts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_local_prune_keeps_five_dev_artifacts(tmp_path: Path) -> None:
     store = _store(tmp_path, keep=5)
 
     for index in range(7):
@@ -296,16 +294,10 @@ def test_local_prune_keeps_five_dev_artifacts(
         os.utime(store.local_path(name), (stamp, stamp))
         os.utime(store.checksum_path(name), (stamp, stamp))
 
-    # prune_local 目前把 prefix 固定为 ai-memory；测试用 dev 前缀时显式绑定。
-    real_owned = backup_lib.owned_archive_name
-    monkeypatch.setattr(
-        backup_lib,
-        "owned_archive_name",
-        lambda name, prefix="", **kw: real_owned(name, "dev", **kw),
-    )
     backup_lib.prune_local(
         store.spec.directory,
         5,
+        prefix=store.settings.prefix,
         kind=store.spec.kind,
         suffix=store.spec.suffix,
     )
@@ -324,14 +316,19 @@ def test_store_prune_keeps_five_remote_artifacts_and_checksums(
     remote = _Remote()
     remote.install(monkeypatch)
     store = _store(tmp_path, keep=5)
-    local_calls: list[tuple[int, str, str]] = []
+    local_calls: list[tuple[int, str, str, str]] = []
     real_prune_local = backup_lib.prune_local
 
     def spy_prune_local(
-        directory: Path, keep: int, *, kind: str = "", suffix: str = ".tar.gz"
+        directory: Path,
+        keep: int,
+        *,
+        prefix: str = "",
+        kind: str = "",
+        suffix: str = ".tar.gz",
     ) -> None:
-        local_calls.append((keep, kind, suffix))
-        real_prune_local(directory, keep, kind=kind, suffix=suffix)
+        local_calls.append((keep, prefix, kind, suffix))
+        real_prune_local(directory, keep, prefix=prefix, kind=kind, suffix=suffix)
 
     monkeypatch.setattr(backup_lib, "prune_local", spy_prune_local)
 
@@ -343,7 +340,7 @@ def test_store_prune_keeps_five_remote_artifacts_and_checksums(
 
     store.prune()
 
-    assert local_calls == [(5, "qdrant", ".snapshot.gz")]
+    assert local_calls == [(5, "dev", "qdrant", ".snapshot.gz")]
     kept = [f"dev-qdrant-2027010{index}T040000Z.snapshot.gz" for index in range(2, 7)]
     assert remote.list_remote_archives(
         store.settings, kind=store.spec.kind, suffix=store.spec.suffix
