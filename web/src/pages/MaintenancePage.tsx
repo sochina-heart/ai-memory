@@ -27,6 +27,8 @@ type CardId =
   | 'memory_backup_graphiti'
   | 'memory_backup_qdrant'
   | 'memory_backup_state'
+  | 'memory_backup_restore'
+  | 'memory_backup_restore_all'
   | 'memory_restore'
   | 'memory_export'
   | 'memory_import'
@@ -44,6 +46,8 @@ const SLOW = new Set<WriteTool>([
   'memory_backup_graphiti',
   'memory_backup_qdrant',
   'memory_backup_state',
+  'memory_backup_restore',
+  'memory_backup_restore_all',
   'memory_restore',
   'memory_export',
   'memory_import',
@@ -127,6 +131,7 @@ export function MaintenancePage() {
   const { token, health, healthError, refreshHealth } = useSession()
   const { label, items } = useDictionaries()
   const [restoreName, setRestoreName] = useState('')
+  const [restoreKind, setRestoreKind] = useState('memory')
   const [exportName, setExportName] = useState('')
   const [importName, setImportName] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
@@ -406,6 +411,79 @@ export function MaintenancePage() {
             }}
           >
             恢复
+          </Button>
+          <label className="maint-field">
+            <span className="sr-only">备份类型</span>
+            <Select
+              value={restoreKind}
+              ariaLabel="备份类型"
+              onChange={setRestoreKind}
+              options={[
+                { value: 'memory', label: '记忆正文' },
+                { value: 'qdrant', label: 'Qdrant 向量快照' },
+                { value: 'state', label: '状态与配置' },
+                { value: 'graphiti', label: 'Graphiti 图库' },
+              ]}
+            />
+          </label>
+          {results.memory_backup_restore ? (
+            <Banner tone={results.memory_backup_restore.tone} text={results.memory_backup_restore.text} />
+          ) : null}
+          <Button
+            className="maint-action"
+            disabled={busy}
+            onClick={() => {
+              const name = fileOrNull(restoreName)
+              if (restoreName.trim() && !name) return
+              ask({
+                tool: 'memory_backup_restore',
+                title: '查看单一恢复计划',
+                payload: { kind: restoreKind, name: name || '', confirm: false },
+                body: `只读取所选备份的影响清单，不写入现场。\n类型：${restoreKind}。\n文件：${name || '最新'}。`,
+              })
+            }}
+          >
+            查看恢复计划
+          </Button>
+          <Button
+            variant="danger"
+            className="maint-action"
+            disabled={busy}
+            onClick={() => {
+              const name = fileOrNull(restoreName)
+              if (restoreName.trim() && !name) return
+              ask({
+                tool: 'memory_backup_restore',
+                title: '执行单一恢复',
+                danger: true,
+                payload: { kind: restoreKind, name: name || '', confirm: true },
+                body: `将恢复所选类型并保留现场回滚点。\n类型：${restoreKind}。\n文件：${name || '最新'}。\nQdrant、状态与统一恢复要求先停止 ai-memory 服务。`,
+              })
+            }}
+          >
+            执行单一恢复
+          </Button>
+          {results.memory_backup_restore_all ? (
+            <Banner
+              tone={results.memory_backup_restore_all.tone}
+              text={results.memory_backup_restore_all.text}
+            />
+          ) : null}
+          <Button
+            variant="danger"
+            className="maint-action"
+            disabled={busy}
+            onClick={() =>
+              ask({
+                tool: 'memory_backup_restore_all',
+                title: '执行统一恢复',
+                danger: true,
+                payload: { confirm: true },
+                body: '将按状态与配置 → Qdrant（或正文回退）→ Graphiti 的顺序恢复。任一层失败立即停止，并保留已完成层的回滚点。必须先停止 ai-memory 服务。',
+              })
+            }
+          >
+            执行统一恢复
           </Button>
         </article>
         <article className="card maint-card maint-card--export">

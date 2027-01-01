@@ -114,6 +114,8 @@ export type WriteTool =
   | 'memory_backup_graphiti'
   | 'memory_backup_qdrant'
   | 'memory_backup_state'
+  | 'memory_backup_restore'
+  | 'memory_backup_restore_all'
   | 'memory_restore'
   | 'memory_export'
   | 'memory_import'
@@ -1968,6 +1970,8 @@ export function postTool(
     tool === 'memory_backup_graphiti' ||
     tool === 'memory_backup_qdrant' ||
     tool === 'memory_backup_state' ||
+    tool === 'memory_backup_restore' ||
+    tool === 'memory_backup_restore_all' ||
     tool === 'memory_restore' ||
     tool === 'memory_export' ||
     tool === 'memory_import' ||
@@ -1980,7 +1984,14 @@ export function postTool(
       body,
       token,
       signal,
-      timeoutMs: tool === 'memory_backup_qdrant' ? 900_000 : slow ? 300_000 : 60_000,
+      timeoutMs:
+        tool === 'memory_backup_qdrant' ||
+        tool === 'memory_backup_restore' ||
+        tool === 'memory_backup_restore_all'
+          ? 900_000
+          : slow
+            ? 300_000
+            : 60_000,
     }),
   )
 }

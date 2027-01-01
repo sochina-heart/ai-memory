@@ -25,6 +25,9 @@ DRILL_BOLT_PORT="${GRAPHITI_DRILL_BOLT_PORT:-17688}"
 DRILL_HTTP_PORT="${GRAPHITI_DRILL_HTTP_PORT:-17475}"
 RECOVER_BOLT_PORT="${GRAPHITI_RECOVER_BOLT_PORT:-27688}"
 RECOVER_HTTP_PORT="${GRAPHITI_RECOVER_HTTP_PORT:-27475}"
+RESTORE_HOME="${GRAPHITI_RESTORE_HOME:-/opt/neo4j-graphiti-restore}"
+RESTORE_BOLT_PORT="${GRAPHITI_RESTORE_BOLT_PORT:-37688}"
+RESTORE_HTTP_PORT="${GRAPHITI_RESTORE_HTTP_PORT:-37475}"
 OLD_ARCHIVES=(
   /opt/neo4j-data-backup-20261206-090250.tar.gz
   /opt/neo4j-data-backup-20261213.tar.gz
@@ -327,14 +330,31 @@ cmd_drill() {
   echo "演练结束，线上 ${LIVE_BOLT_PORT} 仍在听"
 }
 
+cmd_restore() {
+  need_root
+  assert_live
+  local dump="${1:-}"
+  [[ -n "$dump" ]] || die "restore 需要一个已暂存的 neo4j.dump 路径"
+  [[ -f "$dump" ]] || die "找不到 dump $dump"
+  assert_not_live_target "$RESTORE_HOME"
+  # Reuse the drill loader with an isolated home and ports. The live service
+  # keeps running; switching it to the prepared home stays an explicit operator step.
+  DRILL_HOME="$RESTORE_HOME"
+  DRILL_BOLT_PORT="$RESTORE_BOLT_PORT"
+  DRILL_HTTP_PORT="$RESTORE_HTTP_PORT"
+  cmd_drill "$dump"
+  echo "恢复副本已准备：$RESTORE_HOME（线上服务未切换）"
+}
+
 usage() {
-  echo "用法: $0 backup|drill|latest" >&2
+  echo "用法: $0 backup|drill|restore|latest" >&2
   exit 1
 }
 
 case "${1:-}" in
   backup) cmd_backup ;;
   drill) cmd_drill "${2:-}" ;;
+  restore) cmd_restore "${2:-}" ;;
   latest) cmd_latest ;;
   *) usage ;;
 esac

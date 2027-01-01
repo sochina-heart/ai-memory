@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from app import backup as backup_lib
-from app.backup_artifacts import ArtifactStore
+from app.backup_artifacts import ArtifactStore, open_backup_file
 
 ARTIFACT_SUFFIX = ".tar"
 _HOST = re.compile(r"^[A-Za-z0-9._:\[\]-]+$")
@@ -38,6 +38,8 @@ class GraphitiBackupConfig:
     key_path: Path
     root: str = "/opt/graphiti-backups"
     timeout: float = 1800.0
+    restore_root: str = "/opt/graphiti-restore"
+    restore_home: str = "/opt/neo4j-graphiti-restore"
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,12 @@ def config_from_env(
         root=str(
             environ.get("AI_MEMORY_GRAPHITI_BACKUP_ROOT") or "/opt/graphiti-backups"
         ).strip(),
+        restore_root=str(
+            environ.get("AI_MEMORY_GRAPHITI_RESTORE_ROOT") or "/opt/graphiti-restore"
+        ).strip(),
+        restore_home=str(
+            environ.get("AI_MEMORY_GRAPHITI_RESTORE_HOME") or "/opt/neo4j-graphiti-restore"
+        ).strip(),
     )
 
 
@@ -89,6 +97,8 @@ class GraphitiSource:
             raise backup_lib.BackupError("graphiti backup port is invalid")
         if not _ROOT.fullmatch(config.root):
             raise backup_lib.BackupError("graphiti backup root is invalid")
+        if not _ROOT.fullmatch(config.restore_root) or not _ROOT.fullmatch(config.restore_home):
+            raise backup_lib.BackupError("graphiti restore path is invalid")
         if not config.key_path.is_file():
             raise backup_lib.BackupError("graphiti backup SSH key is missing")
         self.config = config
@@ -177,10 +187,104 @@ class GraphitiSource:
         self._run(f"cat {shlex.quote(path)}", destination)
         return destination.stat().st_size
 
+    def upload(self, source: Path, destination: str) -> None:
+        """Copy one prepared restore file into the dedicated remote staging root."""
+        root = self.config.restore_root.rstrip("/")
+        if not destination.startswith(root + "/") or not _ROOT.fullmatch(destination):
+            raise backup_lib.BackupError("graphiti restore path is outside the staging root")
+        command = (
+            f"mkdir -p {shlex.quote(str(Path(destination).parent))} && "
+            f"cat > {shlex.quote(destination)}"
+        )
+        try:
+            with source.open("rb") as reader:
+                completed = subprocess.run(
+                    self._ssh(command),
+                    stdin=reader,
+                    capture_output=True,
+                    timeout=self.config.timeout,
+                    check=False,
+                )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise backup_lib.BackupError("graphiti restore upload failed") from exc
+        if completed.returncode != 0:
+            raise backup_lib.BackupError("graphiti restore upload failed")
+
+    def restore(self, dump: str) -> str:
+        """Load one staged dump into the isolated restore home and verify it."""
+        root = self.config.restore_root.rstrip("/")
+        if not dump.startswith(root + "/") or Path(dump).name != "neo4j.dump":
+            raise backup_lib.BackupError("graphiti restore dump is outside the staging root")
+        command = (
+            f"GRAPHITI_RESTORE_HOME={shlex.quote(self.config.restore_home)} "
+            f"/opt/backup-graphiti.sh restore {shlex.quote(dump)}"
+        )
+        return self._run(command).decode("utf-8", errors="replace")
+
     def read_text(self, path: str) -> str:
         if not path.startswith(self.config.root.rstrip("/") + "/"):
             raise backup_lib.BackupError("graphiti backup path is outside the backup root")
         return self._run(f"cat {shlex.quote(path)}").decode("utf-8", errors="replace")
+
+
+def restore_graphiti_backup(
+    settings: backup_lib.BackupSettings,
+    store: ArtifactStore,
+    config: GraphitiBackupConfig,
+    *,
+    name: str = "",
+    confirm: bool = False,
+    artifact: Path | None = None,
+) -> dict[str, Any]:
+    """Stage one artifact and restore it into the isolated Graphiti restore home."""
+    selected = name or store.newest()
+    if not store.owns(selected):
+        raise backup_lib.BackupError("graphiti backup artifact name is not owned by this kind")
+    plan = {
+        "ok": True,
+        "dry_run": not confirm,
+        "kind": "graphiti",
+        "name": selected,
+        "staging_root": config.restore_root,
+        "restore_home": config.restore_home,
+        "rollback": "the live Graphiti home is never overwritten by this restore",
+    }
+    if not confirm:
+        return plan
+    source = GraphitiSource(config)
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    remote_dir = f"{config.restore_root.rstrip('/')}/{stamp}"
+    with tempfile.TemporaryDirectory(prefix="ai-memory-graphiti-restore-") as temporary:
+        root = Path(temporary)
+        artifact = artifact or store.download(selected, root / selected)
+        plain = root / "graphiti.tar"
+        open_backup_file(artifact, plain, settings.key)
+        dump_path = root / "neo4j.dump"
+        manifest_path = root / "MANIFEST"
+        with tarfile.open(plain, mode="r:") as archive:
+            for member in archive.getmembers():
+                if member.name not in {"neo4j.dump", "MANIFEST"} or not member.isfile():
+                    raise backup_lib.BackupError("graphiti backup contains an unsafe member")
+                reader = archive.extractfile(member)
+                if reader is None:
+                    raise backup_lib.BackupError("graphiti backup member cannot be read")
+                target = dump_path if member.name == "neo4j.dump" else manifest_path
+                with target.open("wb") as writer:
+                    while chunk := reader.read(1024 * 1024):
+                        writer.write(chunk)
+        if not dump_path.is_file() or not manifest_path.is_file():
+            raise backup_lib.BackupError("graphiti backup is missing dump or MANIFEST")
+        source.upload(dump_path, f"{remote_dir}/neo4j.dump")
+        source.upload(manifest_path, f"{remote_dir}/MANIFEST")
+        output = source.restore(f"{remote_dir}/neo4j.dump")
+    plan.update(
+        {
+            "dry_run": False,
+            "remote_dump": f"{remote_dir}/neo4j.dump",
+            "restore_output": output[-4000:],
+        }
+    )
+    return plan
 
 
 def run_graphiti_backup(

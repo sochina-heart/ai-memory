@@ -8,6 +8,7 @@ snapshots stay untouched.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import ssl
@@ -21,7 +22,13 @@ from pathlib import Path
 from typing import Any
 
 from app import backup as backup_lib
-from app.backup_artifacts import ArtifactStore, gzip_file, write_text_atomic
+from app.backup_artifacts import (
+    ArtifactStore,
+    gunzip_file,
+    gzip_file,
+    open_backup_file,
+    write_text_atomic,
+)
 
 logger = logging.getLogger("ai-memory-mcp")
 
@@ -143,6 +150,70 @@ class QdrantSnapshotClient:
         temporary.replace(destination)
         return size
 
+    def upload(self, snapshot_path: Path, *, priority: str = "snapshot") -> None:
+        """Stream one local snapshot into Qdrant without loading it in memory."""
+        snapshot = self._name(snapshot_path.name)
+        parts = urllib.parse.urlsplit(self.config.base_url)
+        connection: http.client.HTTPConnection
+        if parts.scheme == "https":
+            connection = http.client.HTTPSConnection(
+                parts.hostname or "",
+                parts.port or 443,
+                timeout=self.config.transfer_timeout,
+                context=self._context(),
+            )
+        else:
+            connection = http.client.HTTPConnection(
+                parts.hostname or "",
+                parts.port or 80,
+                timeout=self.config.transfer_timeout,
+            )
+        boundary = f"ai-memory-{snapshot_path.stat().st_size:x}"
+        preamble = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="snapshot"; filename="{snapshot}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode()
+        epilogue = f"\r\n--{boundary}--\r\n".encode()
+        path = (
+            f"/collections/{urllib.parse.quote(self.config.collection, safe='')}"
+            f"/snapshots/upload?priority={urllib.parse.quote(priority, safe='')}"
+        )
+        headers = {
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Content-Length": str(len(preamble) + snapshot_path.stat().st_size + len(epilogue)),
+        }
+        if self.config.api_key:
+            headers["api-key"] = self.config.api_key
+        try:
+            connection.putrequest("POST", path)
+            for name, value in headers.items():
+                connection.putheader(name, value)
+            connection.endheaders()
+            connection.send(preamble)
+            with snapshot_path.open("rb") as reader:
+                while chunk := reader.read(1024 * 1024):
+                    connection.send(chunk)
+            connection.send(epilogue)
+            response = connection.getresponse()
+            payload = response.read()
+            if response.status >= 300:
+                raise backup_lib.BackupError(
+                    f"qdrant snapshot upload failed (HTTP {response.status})"
+                )
+        except backup_lib.BackupError:
+            raise
+        except (OSError, http.client.HTTPException, TimeoutError) as exc:
+            raise backup_lib.BackupError("qdrant snapshot upload failed") from exc
+        finally:
+            connection.close()
+        try:
+            document = json.loads(payload)
+        except ValueError:
+            return
+        if isinstance(document, dict) and document.get("status") not in {None, "ok"}:
+            raise backup_lib.BackupError("qdrant snapshot upload failed")
+
     def delete(self, name: str) -> None:
         snapshot = self._name(name)
         path = (
@@ -202,6 +273,49 @@ def _new_source(snapshot: SnapshotInfo) -> dict[str, Any]:
         "snapshot_checksum": snapshot.checksum,
         "created_at": datetime.now(UTC).isoformat(),
     }
+
+
+def restore_snapshot_backup(
+    settings: backup_lib.BackupSettings,
+    config: QdrantBackupConfig,
+    store: ArtifactStore,
+    *,
+    name: str = "",
+    confirm: bool = False,
+    artifact: Path | None = None,
+) -> dict[str, Any]:
+    """Restore one verified artifact; confirm=False only returns the plan."""
+    selected = name or store.newest()
+    if not store.owns(selected):
+        raise backup_lib.BackupError("qdrant backup artifact name is not owned by this kind")
+    plan = {
+        "ok": True,
+        "dry_run": not confirm,
+        "kind": "qdrant",
+        "name": selected,
+        "collection": config.collection,
+        "target": config.base_url,
+        "rollback": "create one server-side Qdrant snapshot before upload",
+    }
+    if not confirm:
+        return plan
+    client = QdrantSnapshotClient(config)
+    with tempfile.TemporaryDirectory(prefix="ai-memory-qdrant-restore-") as temporary:
+        root = Path(temporary)
+        artifact = artifact or store.download(selected, root / selected)
+        compressed = root / "collection.snapshot.gz"
+        open_backup_file(artifact, compressed, settings.key)
+        snapshot = root / "collection.snapshot"
+        gunzip_file(compressed, snapshot)
+        rollback = client.create()
+        try:
+            client.upload(snapshot)
+        except backup_lib.BackupError as exc:
+            raise backup_lib.BackupError(
+                f"{exc}; rollback snapshot is {rollback.name}"
+            ) from exc
+    plan.update({"dry_run": False, "rollback_snapshot": rollback.name})
+    return plan
 
 
 def run_snapshot_backup(

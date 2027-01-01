@@ -173,6 +173,37 @@ def open_sealed_file(source: Path, destination: Path, secret: str) -> int:
     return written
 
 
+def open_backup_file(source: Path, destination: Path, secret: str) -> int:
+    """Open either the in-memory archive format or the streaming large-file format."""
+    with source.open("rb") as reader:
+        magic = reader.read(len(backup_lib.ARCHIVE_MAGIC))
+    if magic != backup_lib.ARCHIVE_MAGIC:
+        if magic != _STREAM_MAGIC:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            temporary = destination.with_name(f".{destination.name}.tmp")
+            with source.open("rb") as reader, temporary.open("wb") as writer:
+                shutil.copyfileobj(reader, writer, 1024 * 1024)
+            os.replace(temporary, destination)
+            return destination.stat().st_size
+        return open_sealed_file(source, destination, secret)
+    body = backup_lib.open_archive(source.read_bytes(), secret)
+    write_bytes_atomic(destination, body)
+    return len(body)
+
+
+def gunzip_file(source: Path, destination: Path) -> int:
+    """Stream-decompress one gzip file and return the plaintext byte count."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(f".{destination.name}.tmp")
+    written = 0
+    with gzip.open(source, "rb") as reader, temporary.open("wb") as writer:
+        while chunk := reader.read(1024 * 1024):
+            writer.write(chunk)
+            written += len(chunk)
+    os.replace(temporary, destination)
+    return written
+
+
 def gzip_file(source: Path, destination: Path, *, level: int = 3) -> int:
     """Stream-compress one file and return the compressed byte count."""
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -281,6 +312,11 @@ class ArtifactStore:
             )
         return None
 
+    def _upload_checksum(self, name: str) -> str:
+        """Publish the checksum beside the artifact so a new host can verify it."""
+        body = self.checksum_path(name).read_bytes()
+        return backup_lib.upload(self.settings, f"{name}.sha256", body)
+
     def _write_checksum(self, name: str, digest: str) -> None:
         checksum = self.checksum_path(name)
         write_text_atomic(checksum, f"{digest}  {name}\n")
@@ -326,6 +362,11 @@ class ArtifactStore:
                 )
             except backup_lib.BackupError as exc:
                 raise backup_lib.BackupError(str(exc), local=str(local)) from exc
+        if self.settings.target:
+            try:
+                self._upload_checksum(name)
+            except backup_lib.BackupError as exc:
+                raise backup_lib.BackupError(str(exc), local=str(local)) from exc
         self.mark_uploaded(name, remote)
         self.prune()
         return {
@@ -363,6 +404,11 @@ class ArtifactStore:
                 )
             except backup_lib.BackupError as exc:
                 raise backup_lib.BackupError(str(exc), local=str(local)) from exc
+        if self.settings.target:
+            try:
+                self._upload_checksum(name)
+            except backup_lib.BackupError as exc:
+                raise backup_lib.BackupError(str(exc), local=str(local)) from exc
         self.mark_uploaded(name, remote)
         self.prune()
         return {
@@ -387,6 +433,7 @@ class ArtifactStore:
                     self.spec.keep,
                     kind=self.spec.kind,
                     suffix=self.spec.suffix,
+                    companions=(".sha256",),
                 )
             except backup_lib.BackupError as exc:
                 # Retention must not turn an otherwise successful backup into a failure.
@@ -412,11 +459,38 @@ class ArtifactStore:
             )
         )
 
+    def available(self) -> list[str]:
+        """Union of verified local names and names visible in object storage."""
+        return sorted(set(self.list_local()) | set(self.list_remote()))
+
+    def newest(self) -> str:
+        names = self.available()
+        if not names:
+            raise backup_lib.BackupError(f"no {self.spec.kind} backup artifact")
+        return max(names)
+
     def download(self, name: str, destination: Path) -> Path:
+        """Download one artifact and verify its local or remote checksum."""
         if not self.owns(name):
             raise backup_lib.BackupError("backup artifact name is not owned by this kind")
-        if destination.is_file():
-            return destination
         destination.parent.mkdir(parents=True, exist_ok=True)
-        backup_lib.download(self.settings, name, destination)
+        checksum = destination.with_name(f"{destination.name}.sha256")
+        local = self.local_path(name)
+        local_checksum = self.checksum_path(name)
+        if not destination.is_file():
+            if local.is_file():
+                temporary = destination.with_name(f".{destination.name}.tmp")
+                shutil.copyfile(local, temporary)
+                os.replace(temporary, destination)
+            else:
+                backup_lib.download(self.settings, name, destination)
+        if not checksum.is_file() and local_checksum.is_file():
+            write_text_atomic(checksum, local_checksum.read_text(encoding="utf-8"))
+        if not checksum.is_file() and self.settings.target:
+            backup_lib.download(self.settings, f"{name}.sha256", checksum)
+        recorded = backup_lib.read_checksum(destination.parent, destination.name)
+        if recorded is None:
+            raise backup_lib.BackupError("backup artifact checksum is missing")
+        if recorded != file_sha256(destination):
+            raise backup_lib.BackupError("backup artifact checksum mismatch")
         return destination

@@ -4301,6 +4301,60 @@ def _apply_restore(
     return counts
 
 
+def _restore_memory_archive(
+    raw: bytes,
+    *,
+    key: str,
+    chosen: str,
+    local: str,
+    started: float,
+    tool: str,
+) -> dict[str, Any]:
+    """Apply one already-loaded memory archive with an explicit decryption key."""
+    memories = rt.backup_lib.archive_memories(raw, key=key)
+    current: dict[str, str] = {}
+    for row in memories:
+        memory_id = str(row.get("id") or "")
+        point = rt._load_point(memory_id)
+        if point is not None:
+            current[memory_id] = rt._payload_text(point.payload or {})
+    actions = rt.backup_lib.replay_actions(memories, current)
+    prepared, counts = _prepare_restore(actions)
+    acquired = rt._acquire_write_lock("memory_restore")
+    if not acquired:
+        raise rt.backup_lib.BackupError("memory store is busy, retry shortly")
+    try:
+        counts = _apply_restore(prepared, counts)
+    finally:
+        rt.WRITE_LOCK.release()
+    graph_nodes = graph_relationships = 0
+    graph_bytes = rt.backup_lib.read_archive(rt.backup_lib.open_archive(raw, key)).get(
+        "graph.json"
+    )
+    if graph_bytes and rt.GRAPH.enabled:
+        graph_nodes, graph_relationships = rt.GRAPH.restore(json.loads(graph_bytes))
+    rt.logger.info(
+        "memory_restore name=%s added=%s updated=%s skipped=%s "
+        "graph_nodes=%s graph_relationships=%s",
+        chosen,
+        counts.get("added"),
+        counts.get("updated"),
+        counts.get("skipped"),
+        graph_nodes,
+        graph_relationships,
+    )
+    result = {
+        "ok": True,
+        "name": chosen,
+        "local": local,
+        **counts,
+        "graph_nodes": graph_nodes,
+        "graph_relationships": graph_relationships,
+    }
+    rt._invalidate_brief_cache()
+    return rt._finish(result, started, tool)
+
+
 def memory_restore(name: str | None = None) -> dict[str, Any]:
     """Restore memories from a backup archive.
 
@@ -4313,63 +4367,20 @@ def memory_restore(name: str | None = None) -> dict[str, Any]:
     try:
         directory = Path(rt.BACKUP.directory)
         directory.mkdir(parents=True, exist_ok=True)
-        chosen = (name or "").strip()
-        if chosen:
-            chosen = Path(chosen).name
-        elif any(directory.glob("*.tar.gz")):
-            chosen = rt.backup_lib.newest_archive(path.name for path in directory.glob("*.tar.gz"))
-        elif rt.BACKUP.target:
-            chosen = rt.backup_lib.newest_archive(rt.backup_lib.list_remote_archives(rt.BACKUP))
-        else:
-            raise rt.backup_lib.BackupError("no backup archive")
+        chosen = _memory_restore_name(name or "")
         dest = directory / chosen
         if not dest.is_file():
             if not rt.BACKUP.target:
                 raise rt.backup_lib.BackupError("no backup archive")
             rt.backup_lib.download(rt.BACKUP, chosen, dest)
-        raw = dest.read_bytes()
-        memories = rt.backup_lib.archive_memories(raw, key=rt.BACKUP.key)
-        current: dict[str, str] = {}
-        for row in memories:
-            memory_id = str(row.get("id") or "")
-            point = rt._load_point(memory_id)
-            if point is not None:
-                current[memory_id] = rt._payload_text(point.payload or {})
-        actions = rt.backup_lib.replay_actions(memories, current)
-        prepared, counts = _prepare_restore(actions)
-        acquired = rt._acquire_write_lock("memory_restore")
-        if not acquired:
-            raise rt.backup_lib.BackupError("memory store is busy, retry shortly")
-        try:
-            counts = _apply_restore(prepared, counts)
-        finally:
-            rt.WRITE_LOCK.release()
-        graph_nodes = graph_relationships = 0
-        graph_bytes = rt.backup_lib.read_archive(
-            rt.backup_lib.open_archive(raw, rt.BACKUP.key)
-        ).get("graph.json")
-        if graph_bytes and rt.GRAPH.enabled:
-            graph_nodes, graph_relationships = rt.GRAPH.restore(json.loads(graph_bytes))
-        rt.logger.info(
-            "memory_restore name=%s added=%s updated=%s skipped=%s "
-            "graph_nodes=%s graph_relationships=%s",
-            chosen,
-            counts.get("added"),
-            counts.get("updated"),
-            counts.get("skipped"),
-            graph_nodes,
-            graph_relationships,
+        return _restore_memory_archive(
+            dest.read_bytes(),
+            key=rt.BACKUP.key,
+            chosen=chosen,
+            local=str(dest),
+            started=started,
+            tool="memory_restore",
         )
-        result = {
-            "ok": True,
-            "name": chosen,
-            "local": str(dest),
-            **counts,
-            "graph_nodes": graph_nodes,
-            "graph_relationships": graph_relationships,
-        }
-        rt._invalidate_brief_cache()
-        return rt._finish(result, started, "memory_restore")
     except rt.backup_lib.BackupError as exc:
         payload: dict[str, Any] = {"ok": False, "error": str(exc)}
         if exc.local:
@@ -4377,6 +4388,271 @@ def memory_restore(name: str | None = None) -> dict[str, Any]:
         return rt._finish(payload, started, "memory_restore")
     except Exception:
         return rt._internal_error(started, "memory_restore")
+
+
+def _memory_restore_name(name: str = "") -> str:
+    chosen = (name or "").strip()
+    if chosen:
+        chosen = Path(chosen).name
+        if not rt.backup_lib.owned_archive_name(chosen, rt.BACKUP.prefix):
+            raise rt.backup_lib.BackupError("archive name is not owned by this service")
+        return chosen
+    directory = Path(rt.BACKUP.directory)
+    local = [path.name for path in directory.glob("*.tar.gz")]
+    if local:
+        return rt.backup_lib.newest_archive(local)
+    if rt.BACKUP.target:
+        return rt.backup_lib.newest_archive(rt.backup_lib.list_remote_archives(rt.BACKUP))
+    raise rt.backup_lib.BackupError("no backup archive")
+
+
+def _restore_service_stopped() -> bool:
+    return os.getenv("AI_MEMORY_BACKUP_RESTORE_SERVICE_STOPPED", "").strip() == "1"
+
+
+def _restore_one(kind: str, name: str = "", *, confirm: bool) -> dict[str, Any]:
+    """Plan or apply exactly one backup kind."""
+    if kind == "memory":
+        selected = _memory_restore_name(name)
+        plan = {
+            "ok": True,
+            "dry_run": not confirm,
+            "kind": "memory",
+            "name": selected,
+            "target": rt.COLLECTION,
+            "rollback": "use the preceding memory archive or a Qdrant snapshot",
+        }
+        if not confirm:
+            return plan
+        restored = memory_restore(selected)
+        if not restored.get("ok"):
+            raise rt.backup_lib.BackupError(str(restored.get("error") or "memory restore failed"))
+        plan.update({"dry_run": False, **restored})
+        return plan
+    if kind == "qdrant":
+        if confirm and not _restore_service_stopped():
+            raise rt.backup_lib.BackupError(
+                "qdrant restore requires the ai-memory service to be stopped"
+            )
+        return qdrant_backup.restore_snapshot_backup(
+            rt.BACKUP,
+            _qdrant_backup_config(),
+            _qdrant_backup_store(),
+            name=name,
+            confirm=confirm,
+        )
+    if kind == "state":
+        return state_backup.restore_state_backup(
+            rt.BACKUP,
+            _state_backup_store(),
+            _state_backup_paths(),
+            name=name,
+            confirm=confirm,
+            service_stopped=_restore_service_stopped(),
+        )
+    if kind == "graphiti":
+        return graphiti_backup.restore_graphiti_backup(
+            rt.BACKUP,
+            _graphiti_backup_store(),
+            graphiti_backup.config_from_env(
+                os.environ, graphiti_uri=os.getenv("AI_MEMORY_GRAPHITI_URI", "")
+            ),
+            name=name,
+            confirm=confirm,
+        )
+    raise rt.backup_lib.BackupError(
+        "backup restore kind must be memory, qdrant, state, or graphiti"
+    )
+
+
+def _reload_restore_runtime() -> None:
+    """Re-read restored configuration before a later unified-restore layer runs."""
+    from app import secret_store
+
+    if not secret_store.overlay_process_environ():
+        raise rt.backup_lib.BackupError("restored configuration could not be loaded")
+    rt.QDRANT_HOST = env_config.read_str("AI_MEMORY_QDRANT_HOST", "127.0.0.1")
+    rt.QDRANT_PORT = env_config.read_int("AI_MEMORY_QDRANT_PORT", 6333)
+    rt.QDRANT_GRPC_PORT = env_config.read_int("AI_MEMORY_QDRANT_GRPC_PORT", 6334)
+    rt.QDRANT_HTTPS = env_config.read_bool("AI_MEMORY_QDRANT_HTTPS", False)
+    rt.QDRANT_CA = env_config.read_str(
+        "AI_MEMORY_QDRANT_CA", str(rt.ROOT / "certs" / "qdrant-ca.pem")
+    )
+    rt.QDRANT_PREFER_GRPC = env_config.read_bool("AI_MEMORY_QDRANT_PREFER_GRPC", True)
+    rt.QDRANT_TLS_VERIFY_HOSTNAME = env_config.read_bool(
+        "AI_MEMORY_QDRANT_TLS_VERIFY_HOSTNAME", True
+    )
+    rt.COLLECTION = env_config.read_str("AI_MEMORY_COLLECTION", "ai-memory")
+    error = _reload_models()
+    if error:
+        raise rt.backup_lib.BackupError(error)
+
+
+def _stage_restore_artifacts(
+    steps: Sequence[Mapping[str, Any]],
+    settings: Any,
+    root: Path,
+) -> dict[str, Any]:
+    """Download, checksum, and decrypt every selected artifact before any write."""
+    staged: dict[str, Any] = {}
+    stores = {
+        "state": _state_backup_store(),
+        "qdrant": _qdrant_backup_store(),
+        "graphiti": _graphiti_backup_store(),
+    }
+    for step in steps:
+        kind = str(step.get("kind") or "")
+        name = str(step.get("name") or "")
+        if kind == "memory":
+            destination = root / "memory" / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            local = Path(settings.directory) / name
+            if local.is_file():
+                backup_artifacts.write_bytes_atomic(destination, local.read_bytes())
+            else:
+                rt.backup_lib.download(settings, name, destination)
+            raw = destination.read_bytes()
+            rt.backup_lib.archive_memories(raw, key=settings.key)
+            staged[kind] = {"raw": raw, "local": str(destination), "name": name}
+            continue
+        store = stores[kind]
+        artifact = store.download(name, root / kind / name)
+        plain = root / kind / f"plain-{name}"
+        backup_artifacts.open_backup_file(artifact, plain, settings.key)
+        staged[kind] = {"artifact": plain, "name": name}
+    return staged
+
+
+def _restore_all(*, confirm: bool) -> dict[str, Any]:
+    """Plan or apply the documented state -> Qdrant/memory -> Graphiti order."""
+    kinds = ("state", "qdrant", "graphiti")
+    steps: list[dict[str, Any]] = []
+    for kind in kinds:
+        try:
+            steps.append(_restore_one(kind, confirm=False))
+        except rt.backup_lib.BackupError as exc:
+            if kind != "qdrant" or _qdrant_backup_store().available():
+                raise
+            fallback = _restore_one("memory", confirm=False)
+            fallback["fallback_reason"] = str(exc)
+            steps.append(fallback)
+    plan = {
+        "ok": True,
+        "dry_run": not confirm,
+        "order": ["state", "qdrant", "memory-fallback", "graphiti"],
+        "steps": steps,
+    }
+    if not confirm:
+        return plan
+    if not _restore_service_stopped():
+        raise rt.backup_lib.BackupError(
+            "unified restore requires the ai-memory service to be stopped"
+        )
+    settings = rt.BACKUP
+    staging = Path(settings.directory) / "restore-staging" / datetime.now(UTC).strftime(
+        "%Y%m%dT%H%M%SZ"
+    )
+    staged = _stage_restore_artifacts(steps, settings, staging)
+    completed: list[str] = []
+    results: dict[str, Any] = {}
+    try:
+        results["state"] = state_backup.restore_state_backup(
+            settings,
+            _state_backup_store(),
+            _state_backup_paths(),
+            name=str(staged["state"]["name"]),
+            confirm=True,
+            service_stopped=True,
+            artifact=staged["state"]["artifact"],
+        )
+        completed.append("state")
+        _reload_restore_runtime()
+        if "qdrant" in staged:
+            results["qdrant"] = qdrant_backup.restore_snapshot_backup(
+                settings,
+                _qdrant_backup_config(),
+                _qdrant_backup_store(),
+                name=str(staged["qdrant"]["name"]),
+                confirm=True,
+                artifact=staged["qdrant"]["artifact"],
+            )
+            completed.append("qdrant")
+        else:
+            memory = staged["memory"]
+            rt._open_qdrant()
+            results["memory"] = _restore_memory_archive(
+                memory["raw"],
+                key=settings.key,
+                chosen=str(memory["name"]),
+                local=str(memory["local"]),
+                started=time.perf_counter(),
+                tool="memory_backup_restore_all",
+            )
+            completed.append("memory")
+        results["graphiti"] = graphiti_backup.restore_graphiti_backup(
+            settings,
+            _graphiti_backup_store(),
+            graphiti_backup.config_from_env(
+                os.environ, graphiti_uri=os.getenv("AI_MEMORY_GRAPHITI_URI", "")
+            ),
+            name=str(staged["graphiti"]["name"]),
+            confirm=True,
+            artifact=staged["graphiti"]["artifact"],
+        )
+        completed.append("graphiti")
+    except Exception as exc:
+        schedule_state.record(
+            "backup_restore",
+            f"统一恢复停止：已完成 {'、'.join(completed) or '无'}；{exc}",
+            ok=False,
+        )
+        raise rt.backup_lib.BackupError(
+            f"unified restore stopped after {', '.join(completed) or 'nothing'}: {exc}"
+        ) from exc
+    schedule_state.record(
+        "backup_restore",
+        f"统一恢复完成：{'、'.join(completed)}",
+        ok=True,
+        stats={"completed": completed},
+    )
+    plan.update(
+        {
+            "dry_run": False,
+            "completed": completed,
+            "results": results,
+            "staging": str(staging),
+        }
+    )
+    return plan
+
+
+def memory_backup_restore(
+    kind: str,
+    name: str = "",
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Restore one backup kind; confirm=False only returns the impact plan."""
+    started = time.perf_counter()
+    try:
+        result = _restore_one(str(kind or "").strip().lower(), name, confirm=bool(confirm))
+        return rt._finish(result, started, "memory_backup_restore")
+    except rt.backup_lib.BackupError as exc:
+        return rt._finish({"ok": False, "error": str(exc)}, started, "memory_backup_restore")
+    except Exception:
+        return rt._internal_error(started, "memory_backup_restore")
+
+
+def memory_backup_restore_all(confirm: bool = False) -> dict[str, Any]:
+    """Restore every backup layer in order; confirm=False only returns the plan."""
+    started = time.perf_counter()
+    try:
+        return rt._finish(_restore_all(confirm=bool(confirm)), started, "memory_backup_restore_all")
+    except rt.backup_lib.BackupError as exc:
+        return rt._finish(
+            {"ok": False, "error": str(exc)}, started, "memory_backup_restore_all"
+        )
+    except Exception:
+        return rt._internal_error(started, "memory_backup_restore_all")
 
 
 def _ensure_payload_indexes() -> None:

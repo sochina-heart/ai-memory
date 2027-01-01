@@ -34,6 +34,8 @@ from app.ai_memory_background import (
     memory_backup_drill,
     memory_backup_graphiti,
     memory_backup_qdrant,
+    memory_backup_restore,
+    memory_backup_restore_all,
     memory_backup_state,
     memory_backup_verify,
     memory_export,
@@ -266,6 +268,12 @@ _EXPORT_MD: dict[str, Field] = {
 _GROUP_BIND: dict[str, Field] = {"project": (str, True), "group": (str, True)}
 _GROUP_UNBIND: dict[str, Field] = {"project": (str, True)}
 _ARCHIVE: dict[str, Field] = {"name": (str, True)}
+_RESTORE_KIND: dict[str, Field] = {
+    "kind": (str, True),
+    "name": (str, False),
+    "confirm": (bool, False),
+}
+_RESTORE_ALL: dict[str, Field] = {"confirm": (bool, False)}
 _HEALTH_REPORT: dict[str, Field] = {"refresh": (bool, False)}
 _IMPORT: dict[str, Field] = {"path": (str, True)}
 _MIGRATE: dict[str, Field] = {"source": (str, True), "target": (str, True)}
@@ -284,6 +292,8 @@ _TOOLS: dict[str, tuple[Tool, dict[str, Field]]] = {
     "memory_backup_qdrant": (memory_backup_qdrant, {}),
     "memory_backup_graphiti": (memory_backup_graphiti, {}),
     "memory_backup_state": (memory_backup_state, {}),
+    "memory_backup_restore": (memory_backup_restore, _RESTORE_KIND),
+    "memory_backup_restore_all": (memory_backup_restore_all, _RESTORE_ALL),
     "memory_backup_verify": (memory_backup_verify, _ARCHIVE),
     "memory_backup_drill": (memory_backup_drill, _ARCHIVE),
     "memory_restore": (memory_restore, _RESTORE),

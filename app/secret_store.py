@@ -231,6 +231,18 @@ KINDS: dict[str, KindSpec] = {
             FieldSpec(
                 "backup_root", "远端备份目录", "AI_MEMORY_GRAPHITI_BACKUP_ROOT", optional=True
             ),
+            FieldSpec(
+                "restore_root",
+                "远端恢复暂存目录",
+                "AI_MEMORY_GRAPHITI_RESTORE_ROOT",
+                optional=True,
+            ),
+            FieldSpec(
+                "restore_home",
+                "隔离恢复实例目录",
+                "AI_MEMORY_GRAPHITI_RESTORE_HOME",
+                optional=True,
+            ),
         ),
         (FieldSpec("password", "密码", "AI_MEMORY_GRAPHITI_PASSWORD", optional=True),),
     ),

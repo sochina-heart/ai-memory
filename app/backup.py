@@ -250,7 +250,8 @@ def build_archive(
     return buffer.getvalue()
 
 
-_ARCHIVE_MAGIC = b"MEM0BAK1"
+ARCHIVE_MAGIC = b"MEM0BAK1"
+_ARCHIVE_MAGIC = ARCHIVE_MAGIC
 
 
 def _aes_key(secret: str) -> bytes:
@@ -1402,6 +1403,7 @@ def prune_remote(
     now: datetime | None = None,
     kind: str = "",
     suffix: str = ".tar.gz",
+    companions: tuple[str, ...] = (),
 ) -> list[str]:
     """Delete remote archives beyond keep (newest-first by name). Return deleted names."""
     if not settings.target:
@@ -1428,6 +1430,17 @@ def prune_remote(
         except BackupError:
             continue
         deleted.append(old)
+        for companion in companions:
+            try:
+                delete_remote_archive(
+                    settings,
+                    f"{old}{companion}",
+                    opener=opener,
+                    ftp_factory=ftp_factory,
+                    now=now,
+                )
+            except BackupError:
+                logger.warning("remote backup companion prune failed name=%s", old)
     return deleted
 
 

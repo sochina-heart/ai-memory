@@ -10,14 +10,19 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import shutil
+import sqlite3
 import tarfile
+import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from app import backup as backup_lib
-from app.backup_artifacts import ArtifactStore
+from app.backup_artifacts import ArtifactStore, open_backup_file, write_bytes_atomic
 
 ARCHIVE_SUFFIX = ".tar.gz"
 _OPTIONAL_CONFIG_FILES = (
@@ -127,6 +132,160 @@ def build_state_archive(
             json.dumps(manifest, ensure_ascii=False, sort_keys=True).encode(),
         )
     return buffer.getvalue(), manifest
+
+
+_STATE_MEMBER_LIMIT = 64 * 1024 * 1024
+
+
+def _state_member_allowed(name: str) -> bool:
+    if name in {"ai-memory.sqlite", "secrets.sqlite", "secrets.key", "env", "manifest.json"}:
+        return True
+    return name.startswith(("certs/", "config/"))
+
+
+def _sqlite_ok(path: Path) -> bool:
+    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        return connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        connection.close()
+
+
+def stage_state_backup(
+    store: ArtifactStore,
+    name: str,
+    secret: str,
+    staging: Path,
+    *,
+    artifact: Path | None = None,
+) -> dict[str, Any]:
+    """Download, verify, decrypt, and safely extract one state artifact."""
+    artifact = artifact or store.download(name, staging / name)
+    plain = staging / "state.tar.gz"
+    open_backup_file(artifact, plain, secret)
+    files = staging / "files"
+    files.mkdir(parents=True, exist_ok=True)
+    manifest: dict[str, Any] = {}
+    extracted: list[str] = []
+    with tarfile.open(plain, mode="r:gz") as archive:
+        for member in archive.getmembers():
+            normalized = member.name.removeprefix("./")
+            if (
+                not _state_member_allowed(normalized)
+                or normalized.startswith("/")
+                or ".." in normalized.split("/")
+                or not member.isfile()
+                or member.size < 0
+                or member.size > _STATE_MEMBER_LIMIT
+            ):
+                raise backup_lib.BackupError("state backup contains an unsafe member")
+            reader = archive.extractfile(member)
+            if reader is None:
+                raise backup_lib.BackupError("state backup member cannot be read")
+            body = reader.read(_STATE_MEMBER_LIMIT + 1)
+            if len(body) > _STATE_MEMBER_LIMIT:
+                raise backup_lib.BackupError("state backup member is too large")
+            if normalized == "manifest.json":
+                try:
+                    manifest = json.loads(body)
+                except ValueError as exc:
+                    raise backup_lib.BackupError("state backup manifest is invalid") from exc
+                continue
+            write_bytes_atomic(files / normalized, body)
+            extracted.append(normalized)
+    if "ai-memory.sqlite" not in extracted or not _sqlite_ok(files / "ai-memory.sqlite"):
+        raise backup_lib.BackupError("state backup SQLite database is invalid")
+    if "secrets.sqlite" in extracted and not _sqlite_ok(files / "secrets.sqlite"):
+        raise backup_lib.BackupError("state backup secrets database is invalid")
+    return {"root": files, "manifest": manifest, "files": sorted(extracted)}
+
+
+def _state_target(name: str, paths: StateBackupPaths) -> Path:
+    if name == "ai-memory.sqlite":
+        return paths.sqlite
+    if name == "secrets.sqlite":
+        return paths.secrets
+    if name == "secrets.key":
+        return paths.secrets_key
+    if name == "env":
+        return paths.env
+    if name.startswith("certs/"):
+        return paths.certs / name.removeprefix("certs/")
+    if name.startswith("config/"):
+        return paths.data / name.removeprefix("config/")
+    raise backup_lib.BackupError("state backup member has no restore target")
+
+
+def apply_state_stage(
+    stage: Mapping[str, Any],
+    paths: StateBackupPaths,
+    rollback_root: Path,
+) -> dict[str, Any]:
+    """Atomically replace included files after preserving every current target."""
+    files = Path(stage["root"])
+    restored: list[str] = []
+    rollback_root.mkdir(parents=True, exist_ok=True)
+    for name in stage["files"]:
+        source = files / name
+        target = _state_target(name, paths)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        rollback = rollback_root / name
+        if target.is_file():
+            rollback.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(target, rollback)
+        temporary = target.with_name(f".{target.name}.restore-tmp")
+        shutil.copy2(source, temporary)
+        if name in {"secrets.key", "env"}:
+            os.chmod(temporary, 0o600)
+        os.replace(temporary, target)
+        restored.append(name)
+    return {"restored": restored, "rollback": str(rollback_root)}
+
+
+def restore_state_backup(
+    settings: backup_lib.BackupSettings,
+    store: ArtifactStore,
+    paths: StateBackupPaths,
+    *,
+    name: str = "",
+    confirm: bool = False,
+    service_stopped: bool = False,
+    artifact: Path | None = None,
+) -> dict[str, Any]:
+    """Plan or apply one state restore; live replacement requires a stopped service."""
+    selected = name or store.newest()
+    if not store.owns(selected):
+        raise backup_lib.BackupError("state backup artifact name is not owned by this kind")
+    plan = {
+        "ok": True,
+        "dry_run": not confirm,
+        "kind": "state",
+        "name": selected,
+        "targets": [
+            str(paths.sqlite),
+            str(paths.secrets),
+            str(paths.secrets_key),
+            str(paths.env),
+            str(paths.certs),
+            str(paths.data),
+        ],
+        "rollback": "copy every current target into a timestamped rollback directory",
+    }
+    if not confirm:
+        return plan
+    if not service_stopped:
+        raise backup_lib.BackupError(
+            "state restore requires the ai-memory service to be stopped"
+        )
+    with tempfile.TemporaryDirectory(prefix="ai-memory-state-restore-") as temporary:
+        root = Path(temporary)
+        stage = stage_state_backup(store, selected, settings.key, root, artifact=artifact)
+        rollback = Path(settings.directory) / "restore-rollback" / datetime.now(UTC).strftime(
+            "%Y%m%dT%H%M%SZ"
+        )
+        applied = apply_state_stage(stage, paths, rollback)
+    plan.update({"dry_run": False, **applied, "files": stage["files"]})
+    return plan
 
 
 def run_state_backup(
