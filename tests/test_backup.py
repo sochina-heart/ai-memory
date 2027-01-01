@@ -703,9 +703,10 @@ class _ResumeFTP:
     def mkd(self, path: str) -> None:
         self.known.add(path)
 
-    def voidcmd(self, command: str) -> None:
+    def sendcmd(self, command: str) -> str:
         assert command.startswith("REST ")
         self.offset = int(command.split()[1])
+        return f"350 Restart position accepted ({self.offset})."
 
     def storbinary(self, command: str, stream: object) -> None:
         self.chunks.append((self.offset, stream.read()))  # type: ignore[attr-defined]
