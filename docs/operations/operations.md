@@ -256,6 +256,7 @@ curl -sk -X POST https://<memory-host>:8765/mcp \
 - 四类备份默认每天本地时刻 **04:00** 统一执行：记忆正文、Qdrant 集合快照、状态与配置、Graphiti 图库。页面「运行时开关 → 定时任务」可用 `AI_MEMORY_BACKUP_MEMORY` / `AI_MEMORY_BACKUP_QDRANT` / `AI_MEMORY_BACKUP_STATE` / `AI_MEMORY_BACKUP_GRAPHITI` 开关各类型；`AI_MEMORY_BACKUP_AT` 与 `AI_MEMORY_BACKUP_KEEP` 在应用配置里修改，保存后需重启备份线程。默认保留最近 **5** 份。
 - 统一调度把每类结果写进 `data/backup-suite-state.json`。某一类失败时只重试失败类型，同一调度周期内已成功的类型不重复生成；备份历史按 `memory` / `qdrant` / `state` / `graphiti` 分类显示。
 - 所有非正文备份共用 `app/backup_artifacts.py` 的 `ArtifactStore`：按类型命名、原子写本地文件、SHA-256 旁路文件、断点上传、来源状态、远端与本地保留都走同一实现；以后新增备份类型只需注册新的 `ArtifactSpec` 与 runner。
+- 对象存储与数据同机时的处理：Graphiti 对象存储在 `10.147.17.150`，与 Graphiti 数据同机；04:00 拉取任务会先把加密归档写到运行环境本地的 `data/backups/graphiti/`（保留最近 5 份），再上传对象存储，因此图库主机整体丢失后仍可从运行环境本地副本恢复。恢复时 `ArtifactStore.download` 优先使用本地归档。若运行环境与图库主机同时丢失，则没有剩余副本；其他备份的数据与对象存储不在同一主机。
 - 记忆正文归档仍是 `ai-memory-<UTC时间>.tar.gz`，含 `memories.json` 和可选旧 `history.db` / `graph.json`。`memory_restore` 按正文重算向量；正文相同的点不动，缺的和改过的写回。
 - Qdrant 快照经 Qdrant HTTP API 创建（长超时），流式下载后 gzip 压缩，再加密上传；成功后只删除本次创建且已跟踪的服务端快照，手动快照不动。上传失败时保留本地密文与来源状态，下次复用本地产物，不重复创建 1.1 GB 快照。
 - 状态归档对 `data/ai-memory.sqlite` 和 `data/secrets.sqlite` 做 SQLite 在线一致性快照，并包含 `data/secrets.key`、`.env`、`certs/`、`data/eval-questions.json`、`data/embed.json`、`data/reembed.json` 与存在的 Graphiti 队列/死信文件；`data/exports`、活动日志、报告和 `logs/` 不纳入。缺少的可选文件写进 manifest，不让整包失败。
