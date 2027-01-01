@@ -53,6 +53,9 @@ memory_brief（开场）
 | `memory_health_report` | 巡检建议：冷记忆、已过期、没有 project 的全局记忆、像凭证但没有 `secret_ref`、没有 episode 的蒸馏事实。只列 id，不改写。`counts` 仍按全点扫描，`cold` / `expired` 继续留在这里。`active_counts` 只统计默认 `memory_list` 可见的点；被排除但仍命中建议规则的点进 `history_counts`。`items` 仍从全点扫描取，每类最多 40 条。`refresh=false` 读上一份。间隔在定时任务页的「记忆巡检」里改，默认 86400 秒，范围 3600–31622400。进程启动后先等一个间隔。`GET /dashboard/health-report` 返回同一份报告。页面「记忆 → 记忆健康」读的是另一份计数接口，不展示这组分列 |
 | `memory_backup_verify` | 核对本地归档旁边的 `.sha256`，并打开 `memories.json`。不恢复 |
 | `memory_backup_drill` | 把归档和当前集合比出缺的 id 和正文不同的 id。不写回 |
+| `memory_backup_qdrant` / `memory_backup_state` / `memory_backup_graphiti` | 立即生成对应类型归档并上传默认对象存储。默认每天 04:00 与 `memory_backup` 一起统一调度，保留最近 5 份；对象存储可配主目标与独立「从副本」，任一目标失败会让本次备份失败并保留本地副本 |
+| `memory_backup_gate` | 只读检查四类备份是否都有成功记录、本地产物与匹配的 SHA-256，且完成时间不超过 24 小时、不早于最近一次 `memory_audit` |
+| `memory_backup_restore` / `memory_backup_restore_all` | 单一或统一恢复。`memory_backup_restore(kind, name, confirm)` 恢复 `memory` / `qdrant` / `state` / `graphiti` 之一；`memory_backup_restore_all(confirm)` 依次恢复状态与配置 → Qdrant（无快照时回退正文）→ Graphiti。`confirm=false` 只返回影响清单；Qdrant、状态与统一恢复需先停服务 |
 | `memory_audit_list` | 按 memory id 看修改记录：时间、机器、客户端（`mcp` 或 `dashboard`）、工具、动作。不存正文 |
 | `memory_import` | 把 `data/exports/` 里的 `memory_export` 文件导回当前集合。先批量重算向量，再在写锁里 upsert；锁忙返回 busy。集合不存在会自动建。gzip 压缩后或展开后超过 32 MiB 会拒绝 |
 | `memory_health` | 健康检查，含混合索引状态、`rrf_k`（权重和拒答门槛没有单独字段）、`neo4j` 是否启用（投影退役后恒为 false，属正常）、`graphiti_queue`、备份目标与上次成功时间。定时任务页的「服务健康检查」按 `AI_MEMORY_HEALTH_CHECK_INTERVAL`（默认 3600 秒，范围 60–31622400）周期执行，也能点「立即运行」；进程启动后首轮先计时；`GET /dashboard/health-check` 读最近一次结果和历史，`POST /dashboard/health-check` 带 `{"action":"run"}` 立即执行并返回结果 |

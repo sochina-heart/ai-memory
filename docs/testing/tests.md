@@ -73,4 +73,4 @@ python scripts/purge_test_data.py --apply    # 定点删除
 - 还原 `ai_memory_runtime._DISTILL_QUEUE` 的用例里，`name` 断言放在 `try` 里。还原后再读，得到的是内存队列。
 - `_call` 的「未连接」只用 `_loop is None` 或未启动的循环覆盖。循环正在跑时抛的是 `TimeoutError`。
 
-备份统一归档用例落点见 [2027-01-01-pending-backup-unified.md](2027-01-01-pending-backup-unified.md)。
+备份统一归档用例落点见上方「备份统一归档与主从副本」。
