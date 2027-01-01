@@ -2267,3 +2267,147 @@ def test_self_update_missing_config_keeps_existing_error(monkeypatch, tmp_path, 
     err = capsys.readouterr().err
     assert "CA" in err or "pin_sha256" in err
     assert "memory.example.com" not in err
+
+
+# --------------------------------------------------------------------------- 节点上报
+
+
+class _CaptureRPCConnection:
+    def __init__(self, payload: dict, captured: dict):
+        self._payload = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._captured = captured
+        self.sock = SimpleNamespace(settimeout=lambda value: None)
+
+    def request(self, method, path, body=None, headers=None):
+        self._captured.update(method=method, path=path, body=body, headers=dict(headers or {}))
+
+    def getresponse(self):
+        return SimpleNamespace(status=200, read=lambda: self._payload)
+
+    def close(self):
+        pass
+
+
+def _payload_result(data: dict) -> dict:
+    return {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}]},
+    }
+
+
+def test_client_rpc_attaches_node_and_version_headers(monkeypatch):
+    node = f"linux-{_HOST_UUID}"
+    monkeypatch.setattr(cli, "local_host", lambda: node)
+    captured = {}
+    payload = _payload_result({"ok": True})
+    conn = _CaptureRPCConnection(payload, captured)
+    client = cli.Client({"url": "http://memory.test:8765/mcp", "timeout": 5})
+    monkeypatch.setattr(client, "_connect", lambda budget=None: conn)
+
+    result = client.rpc("tools/call", {"name": "memory_health", "arguments": {}})
+
+    assert result == payload
+    assert captured["headers"][cli.CLI_NODE_HEADER] == node
+    assert captured["headers"][cli.CLI_VERSION_HEADER] == cli.CLI_VERSION
+    assert captured["headers"]["User-Agent"] == "ai-memory-cli/1.0"
+
+
+def test_node_report_headers_drop_invalid_node_and_survive_failure(monkeypatch):
+    monkeypatch.setattr(cli, "local_host", lambda: "bad host")
+    headers = cli._node_report_headers()
+    assert cli.CLI_NODE_HEADER not in headers
+    assert headers[cli.CLI_VERSION_HEADER] == cli.CLI_VERSION
+
+    monkeypatch.setattr(cli, "local_host", lambda: "x" * 65)
+    assert cli.CLI_NODE_HEADER not in cli._node_report_headers()
+
+    def boom():
+        raise RuntimeError("host lookup failed")
+
+    monkeypatch.setattr(cli, "local_host", boom)
+    assert cli._node_report_headers() == {}
+
+
+def test_client_rpc_survives_report_header_failure(monkeypatch):
+    captured = {}
+    payload = _payload_result({"ok": True})
+    conn = _CaptureRPCConnection(payload, captured)
+    client = cli.Client({"url": "http://memory.test:8765/mcp", "timeout": 5})
+    monkeypatch.setattr(client, "_connect", lambda budget=None: conn)
+    monkeypatch.setattr(
+        cli, "_node_report_headers", lambda: (_ for _ in ()).throw(RuntimeError("report failed"))
+    )
+
+    result = client.rpc("tools/call", {"name": "memory_health", "arguments": {}})
+
+    assert result == payload
+    assert cli.CLI_NODE_HEADER not in captured["headers"]
+    assert cli.CLI_VERSION_HEADER not in captured["headers"]
+
+
+def test_health_command_keeps_exit_and_output_when_report_fails(monkeypatch, capsys):
+    captured = {}
+    payload = _payload_result({"ok": True, "service": "ai-memory", "collection": "c1"})
+    conn = _CaptureRPCConnection(payload, captured)
+    monkeypatch.setattr(cli, "Client", _real_client_with_connection(conn))
+    monkeypatch.setattr(
+        cli,
+        "load_config",
+        lambda: {"url": "http://memory.test:8765/mcp", "timeout": 5, "auto_update": False},
+    )
+    monkeypatch.setattr(cli, "_apply_pending_cli_update", lambda: None)
+    monkeypatch.setattr(
+        cli, "_node_report_headers", lambda: (_ for _ in ()).throw(RuntimeError("report failed"))
+    )
+
+    code = cli.main(["health", "--json"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert '"ok": true' in out
+    assert '"service": "ai-memory"' in out
+
+
+def _real_client_with_connection(conn):
+    real = cli.Client
+
+    class _BoundClient(real):
+        def _connect(self, budget=None):
+            return conn
+
+    return _BoundClient
+
+
+def test_hook_recall_survives_report_header_failure(hook_dirs, monkeypatch, capsys):
+    captured = {}
+    payload = _payload_result({"ok": True, "slots": {"who": {"memory": "核心身份：测试机"}}})
+    conn = _CaptureRPCConnection(payload, captured)
+    monkeypatch.setattr(cli, "Client", _real_client_with_connection(conn))
+    monkeypatch.setattr(
+        cli,
+        "load_config",
+        lambda: {"url": "http://memory.test:8765/mcp", "timeout": 5, "auto_update": False},
+    )
+    monkeypatch.setattr(cli, "_apply_pending_cli_update", lambda: None)
+    monkeypatch.setattr(cli, "_already_done", lambda key: False)
+    monkeypatch.setattr(cli, "_project_slug", lambda cwd: "")
+    monkeypatch.setattr(cli, "local_host", lambda: "ws-test")
+    monkeypatch.setattr(
+        cli,
+        "_read_stdin",
+        lambda: json.dumps(
+            {"hook_event_name": "SessionStart", "cwd": "/tmp/proj", "session_id": "s1"}
+        ),
+    )
+    monkeypatch.setattr(
+        cli, "_node_report_headers", lambda: (_ for _ in ()).throw(RuntimeError("report failed"))
+    )
+
+    code = cli.main(["hook", "claude"])
+    out = capsys.readouterr().out
+
+    assert code == cli.EXIT_OK
+    reply = json.loads(out)
+    assert "核心身份：测试机" in reply["hookSpecificOutput"]["additionalContext"]
+    assert captured["headers"].get(cli.CLI_NODE_HEADER) is None

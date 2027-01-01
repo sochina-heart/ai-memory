@@ -93,10 +93,7 @@ class _FakeSource:
         return _REAL_SOURCE.read_text(self, path)  # type: ignore[arg-type]
 
     def upload(self, source: Path, destination: str) -> None:
-        root = self.config.restore_root.rstrip("/")
-        if not destination.startswith(root + "/") or not graphiti_backup._ROOT.fullmatch(
-            destination
-        ):
+        if not graphiti_backup._within(destination, self.config.restore_root):
             raise backup_lib.BackupError("graphiti restore path is outside the staging root")
         self.uploads.append((destination, source.read_bytes()))
 
@@ -168,9 +165,7 @@ def _replace(config: graphiti_backup.GraphitiBackupConfig, **changes: Any):
         "not-a-number /opt/graphiti-backups/20270101-040000/neo4j.dump\n",
     ],
 )
-def test_latest_rejects_empty_or_invalid_dump_selection(
-    tmp_path: Path, output: str
-) -> None:
+def test_latest_rejects_empty_or_invalid_dump_selection(tmp_path: Path, output: str) -> None:
     source = _FakeSource(_config(tmp_path), output=output)
     with pytest.raises(backup_lib.BackupError):
         source.latest()
@@ -312,8 +307,73 @@ def test_restore_rejects_artifact_with_unsafe_members(
     _install_source(monkeypatch, source)
 
     with pytest.raises(backup_lib.BackupError, match="unsafe member"):
-        graphiti_backup.restore_graphiti_backup(
-            settings, store, config, name=name, confirm=True
-        )
+        graphiti_backup.restore_graphiti_backup(settings, store, config, name=name, confirm=True)
     assert source.uploads == []
     assert source.restores == []
+
+
+def test_ssh_source_rejects_roots_with_parent_segments(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    for change in (
+        {"root": "/opt/../etc"},
+        {"restore_root": "/opt/graphiti-restore/../etc"},
+        {"restore_home": "/opt/../etc"},
+    ):
+        with pytest.raises(backup_lib.BackupError):
+            graphiti_backup.GraphitiSource(_replace(config, **change))
+
+
+def test_source_rejects_parent_segment_and_escaping_paths(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    source = _FakeSource(
+        config,
+        output="1700000000.0 /opt/graphiti-backups/../etc/20270101-040000/neo4j.dump\n",
+    )
+    with pytest.raises(backup_lib.BackupError):
+        source.latest()
+
+    for bad in (
+        "/opt/graphiti-backups/../etc/neo4j.dump",
+        "/opt/graphiti-backups/20270101-040000/../20270101-040000/neo4j.dump",
+        "/opt/graphiti-backups/20270101-040000/../20270101-040000/../../etc/passwd",
+    ):
+        with pytest.raises(backup_lib.BackupError, match="outside the backup root"):
+            source.download(bad, tmp_path / "dev-bad.dump")
+        with pytest.raises(backup_lib.BackupError, match="outside the backup root"):
+            source.read_text(bad)
+
+    staging = tmp_path / "dev-staging.dump"
+    staging.write_bytes(b"payload")
+    real_source = graphiti_backup.GraphitiSource(config)
+    with pytest.raises(backup_lib.BackupError, match="outside the staging root"):
+        real_source.upload(staging, "/opt/graphiti-restore/../etc/neo4j.dump")
+    with pytest.raises(backup_lib.BackupError, match="outside the staging root"):
+        source.restore("/opt/graphiti-restore/../etc/neo4j.dump")
+
+
+def test_valid_remote_paths_are_still_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(tmp_path)
+    staging = tmp_path / "dev-upload.dump"
+    staging.write_bytes(b"payload")
+
+    class _Completed:
+        returncode = 0
+        stdout = b"restored into isolated home\n"
+        stderr = b""
+
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], **kwargs: Any) -> _Completed:
+        commands.append(command)
+        return _Completed()
+
+    monkeypatch.setattr(graphiti_backup.subprocess, "run", fake_run)
+    source = graphiti_backup.GraphitiSource(config)
+    source.upload(staging, "/opt/graphiti-restore/20270101-040000/neo4j.dump")
+    assert source.restore("/opt/graphiti-restore/20270101-040000/neo4j.dump") == (
+        "restored into isolated home\n"
+    )
+    assert len(commands) == 2
+    assert "/opt/graphiti-restore/20270101-040000/neo4j.dump" in commands[0][-1]

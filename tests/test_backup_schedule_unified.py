@@ -18,9 +18,7 @@ from tests.fakes import _patch_hub
 KINDS = ("memory", "qdrant", "state", "graphiti")
 
 
-def _runner(
-    kind: str, calls: list[str], *, fail: bool = False, day: str = "20270101"
-):
+def _runner(kind: str, calls: list[str], *, fail: bool = False, day: str = "20270101"):
     def run(reason: str) -> dict[str, Any]:
         del reason
         calls.append(kind)

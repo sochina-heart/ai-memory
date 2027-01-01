@@ -74,9 +74,7 @@ class _ReplicaWorld:
         dest.write_bytes(self.objects[bucket][name])
         return dest
 
-    def list_target(
-        self, settings: backup_lib.BackupSettings, **kwargs: Any
-    ) -> list[str]:
+    def list_target(self, settings: backup_lib.BackupSettings, **kwargs: Any) -> list[str]:
         del kwargs
         bucket = settings.s3_bucket
         if bucket == self.fail_bucket:
@@ -95,9 +93,7 @@ class _ReplicaWorld:
         bucket = settings.s3_bucket
         if bucket == self.fail_bucket:
             raise backup_lib.BackupError(f"test {bucket} prune failed")
-        names = sorted(
-            name for name in self.objects[bucket] if name.endswith(".tar.gz")
-        )
+        names = sorted(name for name in self.objects[bucket] if name.endswith(".tar.gz"))
         old = names[: max(0, len(names) - max(1, keep))]
         for name in old:
             self.objects[bucket].pop(name, None)
@@ -307,9 +303,7 @@ def test_list_is_union_and_download_falls_back_from_primary_to_replica(
         backup_lib.download(settings, "dev-20270103T040000Z.tar.gz", tmp_path / "dev-absent.tar.gz")
 
 
-def test_prune_keeps_five_on_each_target(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_prune_keeps_five_on_each_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     world = _ReplicaWorld()
     world.install(monkeypatch)
     settings = _settings(tmp_path)

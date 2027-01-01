@@ -166,7 +166,7 @@ def test_restore_gate_and_per_file_rollback(
     live = _paths(tmp_path / "live", note="live-before")
     live.env.write_text("AI_MEMORY_TEST=live\n", encoding="utf-8")
     (live.certs / "server.crt").write_bytes(b"live certificate")
-    (live.data / "eval-questions.json").write_text("[\"live\"]", encoding="utf-8")
+    (live.data / "eval-questions.json").write_text('["live"]', encoding="utf-8")
     live.secrets_key.write_bytes(b"live-wrapping-key")
     os.chmod(live.secrets_key, 0o644)
     os.chmod(live.env, 0o644)

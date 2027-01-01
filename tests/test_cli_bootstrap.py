@@ -43,7 +43,7 @@ def test_bootstrap_default_omits_body(monkeypatch: pytest.MonkeyPatch) -> None:
     raw = CLI_FILE.read_bytes()
 
     assert payload["ok"] is True
-    assert payload["version"] == "2027.01.01.1"
+    assert payload["version"] == "2027.01.01.2"
     assert payload["sha256"] == hashlib.sha256(raw).hexdigest()
     assert "body" not in payload
 
@@ -58,7 +58,7 @@ def test_bootstrap_include_body_matches_file_and_hash(
     assert payload["ok"] is True
     assert payload["body"] == text
     assert payload["sha256"] == hashlib.sha256(text.encode("utf-8")).hexdigest()
-    assert payload["version"] == "2027.01.01.1"
+    assert payload["version"] == "2027.01.01.2"
 
 
 def test_bootstrap_mcp_tool_default_omits_body(monkeypatch: pytest.MonkeyPatch) -> None:

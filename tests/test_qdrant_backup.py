@@ -95,9 +95,7 @@ def _install_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> _Client:
     client = _Client(_config())
-    monkeypatch.setattr(
-        qdrant_backup, "QdrantSnapshotClient", lambda config: client
-    )
+    monkeypatch.setattr(qdrant_backup, "QdrantSnapshotClient", lambda config: client)
     return client
 
 

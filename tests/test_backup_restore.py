@@ -29,9 +29,7 @@ def _patch_restore_deps(
     stopped: bool = True,
     fail: str = "",
 ) -> dict[str, Any]:
-    monkeypatch.setenv(
-        "AI_MEMORY_BACKUP_RESTORE_SERVICE_STOPPED", "1" if stopped else ""
-    )
+    monkeypatch.setenv("AI_MEMORY_BACKUP_RESTORE_SERVICE_STOPPED", "1" if stopped else "")
     monkeypatch.setenv("AI_MEMORY_GRAPHITI_BACKUP_HOST", "dev.example")
     settings = backup_lib.load_settings(
         {"AI_MEMORY_BACKUP_PREFIX": "dev"},
@@ -43,9 +41,7 @@ def _patch_restore_deps(
     monkeypatch.setattr(
         bg,
         "_qdrant_backup_config",
-        lambda: qdrant_backup.QdrantBackupConfig(
-            "http://127.0.0.1:9", "", "dev_collection"
-        ),
+        lambda: qdrant_backup.QdrantBackupConfig("http://127.0.0.1:9", "", "dev_collection"),
     )
     monkeypatch.setattr(bg, "_graphiti_backup_store", lambda: None)
     monkeypatch.setattr(bg, "_state_backup_store", lambda: None)
@@ -286,9 +282,7 @@ def test_unified_restore_stops_on_first_failure(
     )
     monkeypatch.setattr(bg, "_reload_restore_runtime", lambda: events.append("reload"))
     records: list[tuple[Any, ...]] = []
-    monkeypatch.setattr(
-        bg.schedule_state, "record", lambda *a, **kw: records.append((a, kw))
-    )
+    monkeypatch.setattr(bg.schedule_state, "record", lambda *a, **kw: records.append((a, kw)))
 
     result = bg.memory_backup_restore_all(confirm=True)
 

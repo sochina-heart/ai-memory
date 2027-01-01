@@ -78,9 +78,7 @@ class _Remote:
         del kwargs
         return self.upload(settings, name, path.read_bytes(), state_path=state_path)
 
-    def download(
-        self, settings: backup_lib.BackupSettings, name: str, destination: Path
-    ) -> Path:
+    def download(self, settings: backup_lib.BackupSettings, name: str, destination: Path) -> Path:
         del settings
         if name not in self.objects:
             raise backup_lib.BackupError(f"test object is missing: {name}")
@@ -272,9 +270,7 @@ def test_download_rejects_damaged_or_missing_checksum(
         store.download(name, destination)
 
     local_only = ArtifactStore(
-        backup_lib.load_settings(
-            {"AI_MEMORY_BACKUP_PREFIX": "dev"}, directory=str(tmp_path)
-        ),
+        backup_lib.load_settings({"AI_MEMORY_BACKUP_PREFIX": "dev"}, directory=str(tmp_path)),
         store.spec,
     )
     local_only.checksum_path(name).unlink()
@@ -342,9 +338,10 @@ def test_store_prune_keeps_five_remote_artifacts_and_checksums(
 
     assert local_calls == [(5, "dev", "qdrant", ".snapshot.gz")]
     kept = [f"dev-qdrant-2027010{index}T040000Z.snapshot.gz" for index in range(2, 7)]
-    assert remote.list_remote_archives(
-        store.settings, kind=store.spec.kind, suffix=store.spec.suffix
-    ) == kept
+    assert (
+        remote.list_remote_archives(store.settings, kind=store.spec.kind, suffix=store.spec.suffix)
+        == kept
+    )
     for name in kept:
         assert f"{name}.sha256" in remote.objects
     for index in (0, 1):

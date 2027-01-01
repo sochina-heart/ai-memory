@@ -149,9 +149,7 @@ def test_gate_supports_changed_after_override_custom_kinds_and_unknown_kind(tmp_
     assert passed["newest_change"] == (NOW - timedelta(minutes=90)).isoformat()
 
     with pytest.raises(backup_gate.BackupGateError, match="备份早于最近一次数据变更"):
-        backup_gate.check(
-            history, root, prefix="dev", now=NOW, kinds=("state",), changed_after=NOW
-        )
+        backup_gate.check(history, root, prefix="dev", now=NOW, kinds=("state",), changed_after=NOW)
 
     with pytest.raises(backup_gate.BackupGateError, match="未知备份类型：unknown"):
         backup_gate.check(history, root, prefix="dev", now=NOW, kinds=("unknown",))
@@ -164,9 +162,11 @@ def _load_script(name: str, module_name: str, monkeypatch: pytest.MonkeyPatch) -
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     monkeypatch.setattr(
-        backup_gate, "require", lambda *a, **kw: (_ for _ in ()).throw(
+        backup_gate,
+        "require",
+        lambda *a, **kw: (_ for _ in ()).throw(
             backup_gate.BackupGateError("迁移前备份门禁未通过：dev：没有成功备份记录")
-        )
+        ),
     )
     monkeypatch.setattr(rt, "QDRANT_CLIENT", object())
     monkeypatch.setattr(rt, "_open_qdrant", lambda: None)
@@ -195,8 +195,7 @@ def test_triage_script_gate_and_dry_run(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(
         script.job,
         "run",
-        lambda **kw: calls.append(kw["dry_run"])
-        or {"pending": 1, "counts": {}, "report": ""},
+        lambda **kw: calls.append(kw["dry_run"]) or {"pending": 1, "counts": {}, "report": ""},
     )
 
     assert script.main(["--out", str(tmp_path / "triage")]) == 0
@@ -254,8 +253,14 @@ def test_scope_govern_script_gate_and_dry_run(
     assert (
         script.main(
             [
-                "--sources", "dev", "--map-file", str(mapping),
-                "--apply", "--confirm", "--out", str(out),
+                "--sources",
+                "dev",
+                "--map-file",
+                str(mapping),
+                "--apply",
+                "--confirm",
+                "--out",
+                str(out),
             ]
         )
         == 1
@@ -273,8 +278,10 @@ def test_dedupe_backfill_script_gate_and_dry_run(
     monkeypatch.setattr(
         script.job,
         "run",
-        lambda **kw: writes.append(kw["write_rows"])
-        or {"ok": True, "examined": 0, "failures": 0, "pairs": 0, "stored": 0, "report": ""},
+        lambda **kw: (
+            writes.append(kw["write_rows"])
+            or {"ok": True, "examined": 0, "failures": 0, "pairs": 0, "stored": 0, "report": ""}
+        ),
     )
     out = str(tmp_path / "dev-dedupe")
 
