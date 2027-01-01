@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 
 import pytest
@@ -102,3 +103,51 @@ def test_batch_retry_keeps_good_ids_when_one_cannot_be_parsed(
 
     monkeypatch.setattr(rt, "QDRANT_CLIENT", Picky())
     assert list(rt._load_points(["good", "srv1"])) == ["good"]
+
+
+def _qdrant_typed(client: object) -> object:
+    """Make a stub look like the live Qdrant client to `_load_point`."""
+    type(client).__module__ = "qdrant_client.qdrant_client"
+    return client
+
+
+def test_qdrant_client_skips_topic_card_id_without_retrieve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Boom:
+        def retrieve(self, **_kwargs):  # pragma: no cover - 主题卡任务 id 不该走到这里
+            raise AssertionError("retrieve 不该收到 topic_card:fact")
+
+    monkeypatch.setattr(rt, "QDRANT_CLIENT", _qdrant_typed(Boom()))
+    assert rt._load_point("topic_card:fact") is None
+
+
+def test_qdrant_client_still_retrieves_uuid(monkeypatch: pytest.MonkeyPatch) -> None:
+    wanted = "092d72e5-096c-40a4-9ce2-5b54242bb4c3"
+    seen: list[list[str]] = []
+
+    class Ok:
+        def retrieve(self, ids=None, **_kwargs):
+            seen.append(list(ids or []))
+            return [_Point(wanted)]
+
+    monkeypatch.setattr(rt, "QDRANT_CLIENT", _qdrant_typed(Ok()))
+    point = rt._load_point(wanted)
+    assert point is not None
+    assert point.id == wanted
+    assert seen == [[wanted]]
+
+
+def test_qdrant_retrieve_failure_still_logs(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    wanted = "092d72e5-096c-40a4-9ce2-5b54242bb4c3"
+
+    class Down:
+        def retrieve(self, **_kwargs):
+            raise RuntimeError("qdrant is down")
+
+    monkeypatch.setattr(rt, "QDRANT_CLIENT", _qdrant_typed(Down()))
+    with caplog.at_level(logging.ERROR, logger="ai-memory-mcp"):
+        assert rt._load_point(wanted) is None
+    assert f"point retrieve failed for {wanted}" in caplog.text

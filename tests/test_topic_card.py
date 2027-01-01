@@ -268,6 +268,34 @@ def test_run_distill_batch_splits_topic_jobs_from_episodes(
     assert topics == []
 
 
+def test_qdrant_client_treats_topic_card_id_as_topic_job(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    episodes: list[tuple[str, str]] = []
+    topics: list[tuple[str, str]] = []
+
+    class Boom:
+        def retrieve(self, **_kwargs):  # pragma: no cover - 主题卡任务 id 不该走到这里
+            raise AssertionError("retrieve 不该收到 topic_card:fact")
+
+    Boom.__module__ = "qdrant_client.qdrant_client"
+
+    def fake_distill(batch: Any) -> dict[str, int]:
+        episodes.extend(batch)
+        return {"facts": 0, "links": 0, "promoted": 0}
+
+    monkeypatch.setattr(rt, "QDRANT_CLIENT", Boom())
+    monkeypatch.setattr(bg, "_distill_ids", fake_distill)
+    monkeypatch.setattr(
+        bg, "_write_topic_card", lambda user, category: topics.append((user, category))
+    )
+
+    bg._run_distill_batch([("global", "topic_card:fact")])
+
+    assert episodes == []
+    assert topics == [("global", "fact")]
+
+
 # --- 写卡 ------------------------------------------------------------------
 
 

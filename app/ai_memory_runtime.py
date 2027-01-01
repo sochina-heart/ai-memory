@@ -2019,8 +2019,24 @@ def usable_point_id(memory_id: Any) -> bool:
     return bool(_POINT_ID_RE.match(text)) or text.isdigit()
 
 
+def _qdrant_rejects_opaque_ids() -> bool:
+    """True when the live client is Qdrant, which only accepts UUID and integer ids.
+
+    The in-memory test store still looks up short ids such as ``ep1`` and
+    ``topic_card:fact``. Skipping those ids only for the real client keeps the
+    topic-card queue from turning ``topic_card:fact`` into a 400 traceback.
+    """
+    client = QDRANT_CLIENT
+    if client is None:
+        return False
+    module = getattr(type(client), "__module__", "") or ""
+    return module == "qdrant_client" or module.startswith("qdrant_client.")
+
+
 def _load_point(memory_id: str) -> Any | None:
     if QDRANT_CLIENT is None or not memory_id:
+        return None
+    if _qdrant_rejects_opaque_ids() and not usable_point_id(memory_id):
         return None
     try:
         points = QDRANT_CLIENT.retrieve(
