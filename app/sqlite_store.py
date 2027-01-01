@@ -624,6 +624,18 @@ def connect(path: str) -> sqlite3.Connection:
         )
         """
     )
+    # Latest report from each client machine. The CLI sends its node id and
+    # version on normal MCP calls. One row per machine, updated in place.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS client_node (
+            node_id TEXT PRIMARY KEY,
+            cli_version TEXT NOT NULL,
+            first_seen_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL
+        )
+        """
+    )
     # Session-end fact extraction. The request inserts a row and returns; the
     # parent process runs the model later. A restart keeps the row.
     connection.execute(

@@ -279,14 +279,14 @@ def restore_state_backup(
     if not confirm:
         return plan
     if not service_stopped:
-        raise backup_lib.BackupError(
-            "state restore requires the ai-memory service to be stopped"
-        )
+        raise backup_lib.BackupError("state restore requires the ai-memory service to be stopped")
     with tempfile.TemporaryDirectory(prefix="ai-memory-state-restore-") as temporary:
         root = Path(temporary)
         stage = stage_state_backup(store, selected, settings.key, root, artifact=artifact)
-        rollback = Path(settings.directory) / "restore-rollback" / datetime.now(UTC).strftime(
-            "%Y%m%dT%H%M%SZ"
+        rollback = (
+            Path(settings.directory)
+            / "restore-rollback"
+            / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         )
         applied = apply_state_stage(stage, paths, rollback)
     plan.update({"dry_run": False, **applied, "files": stage["files"]})

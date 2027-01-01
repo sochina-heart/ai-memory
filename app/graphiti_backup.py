@@ -17,7 +17,7 @@ import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from app import backup as backup_lib
@@ -28,6 +28,20 @@ _HOST = re.compile(r"^[A-Za-z0-9._:\[\]-]+$")
 _USER = re.compile(r"^[A-Za-z0-9._-]+$")
 _ROOT = re.compile(r"^/[A-Za-z0-9._/-]+$")
 _STAMP = re.compile(r"^\d{8}-\d{6}$")
+
+
+def _valid_root(value: str) -> bool:
+    return bool(_ROOT.fullmatch(value)) and ".." not in PurePosixPath(value).parts
+
+
+def _within(path: str, root: str) -> bool:
+    if not _ROOT.fullmatch(path) or not _ROOT.fullmatch(root):
+        return False
+    root_path = PurePosixPath(root)
+    candidate = PurePosixPath(path)
+    if ".." in root_path.parts or ".." in candidate.parts:
+        return False
+    return candidate != root_path and candidate.is_relative_to(root_path)
 
 
 @dataclass(frozen=True)
@@ -73,9 +87,7 @@ def config_from_env(
         user=str(environ.get("AI_MEMORY_GRAPHITI_BACKUP_USER") or "root").strip(),
         port=port,
         key_path=key,
-        root=str(
-            environ.get("AI_MEMORY_GRAPHITI_BACKUP_ROOT") or "/opt/graphiti-backups"
-        ).strip(),
+        root=str(environ.get("AI_MEMORY_GRAPHITI_BACKUP_ROOT") or "/opt/graphiti-backups").strip(),
         restore_root=str(
             environ.get("AI_MEMORY_GRAPHITI_RESTORE_ROOT") or "/opt/graphiti-restore"
         ).strip(),
@@ -95,9 +107,9 @@ class GraphitiSource:
             raise backup_lib.BackupError("graphiti backup user is invalid")
         if not 1 <= int(config.port) <= 65535:
             raise backup_lib.BackupError("graphiti backup port is invalid")
-        if not _ROOT.fullmatch(config.root):
+        if not _valid_root(config.root):
             raise backup_lib.BackupError("graphiti backup root is invalid")
-        if not _ROOT.fullmatch(config.restore_root) or not _ROOT.fullmatch(config.restore_home):
+        if not _valid_root(config.restore_root) or not _valid_root(config.restore_home):
             raise backup_lib.BackupError("graphiti restore path is invalid")
         if not config.key_path.is_file():
             raise backup_lib.BackupError("graphiti backup SSH key is missing")
@@ -128,9 +140,7 @@ class GraphitiSource:
 
     def _run(self, command: str, destination: Path | None = None) -> bytes:
         try:
-            stdout: Any = (
-                destination.open("wb") if destination is not None else subprocess.PIPE
-            )
+            stdout: Any = destination.open("wb") if destination is not None else subprocess.PIPE
         except OSError as exc:
             raise backup_lib.BackupError("graphiti backup destination is not writable") from exc
         try:
@@ -169,7 +179,7 @@ class GraphitiSource:
             raise backup_lib.BackupError("graphiti backup returned an invalid timestamp") from exc
         directory = Path(path).parent
         if (
-            not path.startswith(self.config.root.rstrip("/") + "/")
+            not _within(path, self.config.root)
             or Path(path).name != "neo4j.dump"
             or not _STAMP.fullmatch(directory.name)
         ):
@@ -181,7 +191,7 @@ class GraphitiSource:
         )
 
     def download(self, path: str, destination: Path) -> int:
-        if not path.startswith(self.config.root.rstrip("/") + "/"):
+        if not _within(path, self.config.root):
             raise backup_lib.BackupError("graphiti backup path is outside the backup root")
         destination.parent.mkdir(parents=True, exist_ok=True)
         self._run(f"cat {shlex.quote(path)}", destination)
@@ -190,7 +200,7 @@ class GraphitiSource:
     def upload(self, source: Path, destination: str) -> None:
         """Copy one prepared restore file into the dedicated remote staging root."""
         root = self.config.restore_root.rstrip("/")
-        if not destination.startswith(root + "/") or not _ROOT.fullmatch(destination):
+        if not _within(destination, root):
             raise backup_lib.BackupError("graphiti restore path is outside the staging root")
         command = (
             f"mkdir -p {shlex.quote(str(Path(destination).parent))} && "
@@ -213,7 +223,7 @@ class GraphitiSource:
     def restore(self, dump: str) -> str:
         """Load one staged dump into the isolated restore home and verify it."""
         root = self.config.restore_root.rstrip("/")
-        if not dump.startswith(root + "/") or Path(dump).name != "neo4j.dump":
+        if not _within(dump, root) or Path(dump).name != "neo4j.dump":
             raise backup_lib.BackupError("graphiti restore dump is outside the staging root")
         command = (
             f"GRAPHITI_RESTORE_HOME={shlex.quote(self.config.restore_home)} "
@@ -222,7 +232,7 @@ class GraphitiSource:
         return self._run(command).decode("utf-8", errors="replace")
 
     def read_text(self, path: str) -> str:
-        if not path.startswith(self.config.root.rstrip("/") + "/"):
+        if not _within(path, self.config.root):
             raise backup_lib.BackupError("graphiti backup path is outside the backup root")
         return self._run(f"cat {shlex.quote(path)}").decode("utf-8", errors="replace")
 

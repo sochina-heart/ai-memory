@@ -1787,9 +1787,7 @@ class _HybridIndexCache:
     def _scroll_scope(self, user_id: str) -> list[tuple[str, str]]:
         if QDRANT_CLIENT is None:
             return []
-        scroll_filter = models.Filter(
-            must=[scope_field.condition(user_id)]
-        )
+        scroll_filter = models.Filter(must=[scope_field.condition(user_id)])
         rows: list[tuple[str, str]] = []
         offset = None
         while True:
@@ -2003,7 +2001,7 @@ def _text_match_filter(text: str) -> models.Filter:
     digest = _text_digest(text)
     # Exact-text payload fingerprint kept compatible with stored filters.
     # nosemgrep: ai-memory-weak-hash
-    raw_hash = hashlib.md5(text.encode("utf-8")).hexdigest()
+    raw_hash = hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest()
     return models.Filter(
         should=[
             models.FieldCondition(key="norm_hash", match=models.MatchValue(value=digest)),
@@ -2198,9 +2196,7 @@ def _scroll_collection() -> list[Any]:
 def _scroll_user(user_id: str) -> list[Any]:
     if QDRANT_CLIENT is None:
         return []
-    scroll_filter = models.Filter(
-        must=[scope_field.condition(user_id)]
-    )
+    scroll_filter = models.Filter(must=[scope_field.condition(user_id)])
     rows: list[Any] = []
     offset = None
     while True:

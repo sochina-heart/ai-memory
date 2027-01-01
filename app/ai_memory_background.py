@@ -132,7 +132,7 @@ def _put_payload_text(payload: dict[str, Any], text: str) -> None:
     if "hash" in payload:
         # Exact-text payload fingerprint kept compatible with existing points.
         # nosemgrep: ai-memory-weak-hash
-        payload["hash"] = hashlib.md5(text.encode("utf-8")).hexdigest()
+        payload["hash"] = hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest()
     if "norm_hash" in payload:
         payload["norm_hash"] = policy.text_digest(text)
 
@@ -3730,9 +3730,7 @@ def _run_backup(reason: str = "manual") -> dict[str, Any]:
             except OSError:
                 rt.logger.warning("backup checksum write failed name=%s", name, exc_info=True)
             entry.update(name=name, local=str(local))
-            rt.backup_lib.prune_local(
-                directory, rt.BACKUP.keep, prefix=rt.BACKUP.prefix
-            )
+            rt.backup_lib.prune_local(directory, rt.BACKUP.keep, prefix=rt.BACKUP.prefix)
             remote = ""
             if rt.BACKUP.target:
                 try:
@@ -3968,10 +3966,7 @@ def _backup_suite_key(now: datetime) -> str:
     if rt.BACKUP_AT is None:
         interval = max(1, int(rt.BACKUP.interval or 1))
         return f"interval:{int(now.timestamp()) // interval}"
-    return (
-        f"daily:{now.date().isoformat()}:"
-        f"{rt.BACKUP_AT[0]:02d}:{rt.BACKUP_AT[1]:02d}"
-    )
+    return f"daily:{now.date().isoformat()}:{rt.BACKUP_AT[0]:02d}:{rt.BACKUP_AT[1]:02d}"
 
 
 def _load_backup_suite_state(path: Path) -> dict[str, Any]:
@@ -4352,9 +4347,7 @@ def _restore_memory_archive(
     finally:
         rt.WRITE_LOCK.release()
     graph_nodes = graph_relationships = 0
-    graph_bytes = rt.backup_lib.read_archive(rt.backup_lib.open_archive(raw, key)).get(
-        "graph.json"
-    )
+    graph_bytes = rt.backup_lib.read_archive(rt.backup_lib.open_archive(raw, key)).get("graph.json")
     if graph_bytes and rt.GRAPH.enabled:
         graph_nodes, graph_relationships = rt.GRAPH.restore(json.loads(graph_bytes))
     rt.logger.info(
@@ -4573,8 +4566,8 @@ def _restore_all(*, confirm: bool) -> dict[str, Any]:
             "unified restore requires the ai-memory service to be stopped"
         )
     settings = rt.BACKUP
-    staging = Path(settings.directory) / "restore-staging" / datetime.now(UTC).strftime(
-        "%Y%m%dT%H%M%SZ"
+    staging = (
+        Path(settings.directory) / "restore-staging" / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     )
     staged = _stage_restore_artifacts(steps, settings, staging)
     completed: list[str] = []
@@ -4672,9 +4665,7 @@ def memory_backup_restore_all(confirm: bool = False) -> dict[str, Any]:
     try:
         return rt._finish(_restore_all(confirm=bool(confirm)), started, "memory_backup_restore_all")
     except rt.backup_lib.BackupError as exc:
-        return rt._finish(
-            {"ok": False, "error": str(exc)}, started, "memory_backup_restore_all"
-        )
+        return rt._finish({"ok": False, "error": str(exc)}, started, "memory_backup_restore_all")
     except Exception:
         return rt._internal_error(started, "memory_backup_restore_all")
 
@@ -5181,6 +5172,9 @@ def _build_asgi_app() -> Any:
             del first
     if app is None:
         raise RuntimeError("MCP streamable_http_app failed to initialize")
+    from app import client_nodes
+
+    app = client_nodes.NodeReportMiddleware(app)
     app = http_limits.BodySizeLimitMiddleware(app, rt.MAX_HTTP_CONTENT_LENGTH)
     limiter = None
     from app import access_tokens

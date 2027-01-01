@@ -69,8 +69,7 @@ def check(
     connection = sqlite3.connect(f"file:{history_db}?mode=ro", uri=True)
     try:
         rows = connection.execute(
-            "SELECT name, finished_at FROM backup_history "
-            "WHERE ok = 1 ORDER BY id DESC"
+            "SELECT name, finished_at FROM backup_history WHERE ok = 1 ORDER BY id DESC"
         ).fetchall()
         newest_change = changed_after or _latest_change(connection)
     finally:

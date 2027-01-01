@@ -51,6 +51,24 @@ export type DayReport = {
   truncated: boolean
 }
 
+export type ClientNode = {
+  node_id: string
+  cli_version: string
+  latest_version: string | null
+  outdated: boolean | null
+  last_seen_at: string
+  expired: boolean
+  online: boolean
+}
+
+export type ClientNodesView = {
+  ok: boolean
+  nodes: ClientNode[]
+  pagination: Pagination
+  latest_version: string | null
+  expire_days: number
+}
+
 export type MemoryItem = {
   id: string
   memory?: string

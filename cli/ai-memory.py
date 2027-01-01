@@ -61,9 +61,12 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-CLI_VERSION = "2027.01.01.1"
+CLI_VERSION = "2027.01.01.2"
 CLI_VERSION_RE = re.compile(r"^\d{4}\.\d{2}\.\d{2}\.\d+$")
 CLI_VERSION_LINE = re.compile(r'^CLI_VERSION\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
+CLI_NODE_HEADER = "X-AI-Memory-Node"
+CLI_VERSION_HEADER = "X-AI-Memory-CLI-Version"
+CLI_NODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 HOME = Path(os.environ.get("USERPROFILE") or os.environ.get("HOME") or "~").expanduser()
 # 与 hook 同目录，独立于其他客户端配置
@@ -277,6 +280,10 @@ class Client:
             "Content-Length": str(len(body)),
             "User-Agent": "ai-memory-cli/1.0",
         }
+        try:
+            headers.update(_node_report_headers())
+        except Exception:
+            pass
         token = self.cfg.get("token")
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -959,6 +966,21 @@ def local_host() -> str:
     return _HOST_CACHE
 
 
+def _node_report_headers() -> dict[str, str]:
+    """机器 ID 和 CLI 版本附在已有请求头上，失败时直接省略，不影响调用。"""
+    try:
+        headers: dict[str, str] = {}
+        version = CLI_VERSION.strip()
+        if len(version) <= 32 and CLI_VERSION_RE.fullmatch(version):
+            headers[CLI_VERSION_HEADER] = version
+        node = local_host().strip()
+        if node and CLI_NODE_RE.fullmatch(node):
+            headers[CLI_NODE_HEADER] = node
+        return headers
+    except Exception:
+        return {}
+
+
 def host_of(item: dict) -> str | None:
     m = HOST_RE.search(str(item.get("source") or ""))
     return m.group(1).lower() if m else None
@@ -1023,7 +1045,7 @@ def _clip_ctx(text: str) -> str:
 def _is_duplicate(prompt: str) -> bool:
     # Short prompt cache key, not a security primitive.
     # nosemgrep: ai-memory-weak-hash
-    key = hashlib.sha1(prompt.encode()).hexdigest()[:16]
+    key = hashlib.sha1(prompt.encode(), usedforsecurity=False).hexdigest()[:16]
     now = time.time()
     cache = _read_cache()
     try:
@@ -1036,7 +1058,7 @@ def _is_duplicate(prompt: str) -> bool:
 def _cache_write(prompt: str) -> None:
     # Short prompt cache key, not a security primitive.
     # nosemgrep: ai-memory-weak-hash
-    key = hashlib.sha1(prompt.encode()).hexdigest()[:16]
+    key = hashlib.sha1(prompt.encode(), usedforsecurity=False).hexdigest()[:16]
     now = time.time()
     kept: dict = {}
     for item_key, seen_at in _read_cache().items():
@@ -1068,7 +1090,10 @@ def _trace(line: str) -> None:
 def _state_file(key: str) -> Path:
     # Local dedupe state file name, not a security primitive.
     # nosemgrep: ai-memory-weak-hash
-    return HOOK_STATE / f"{hashlib.sha1(key.encode('utf-8')).hexdigest()[:16]}.json"
+    return (
+        HOOK_STATE
+        / f"{hashlib.sha1(key.encode('utf-8'), usedforsecurity=False).hexdigest()[:16]}.json"
+    )
 
 
 def _already_done(key: str) -> bool:

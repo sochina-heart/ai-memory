@@ -15,6 +15,7 @@ import type {
   ReviewList,
   ReviewRestore,
   CoreView,
+  ClientNodesView,
   DayReport,
   DictionaryItemView,
   DictionaryView,
@@ -267,6 +268,32 @@ export async function loadSummary(day: string | null, token: string, signal: Abo
     throw new ApiError(errorMessage(result.status, result.payload, result.retryAfter), result.status, result.payload)
   }
   return result.payload as Summary
+}
+
+export type ClientNodeFilters = {
+  node: string
+  outdated: 'all' | 'yes' | 'no'
+  expired: 'all' | 'yes' | 'no'
+}
+
+export function loadClientNodes(
+  page: number,
+  pageSize: number,
+  filters: ClientNodeFilters,
+  token: string,
+  signal?: AbortSignal,
+): Promise<ClientNodesView> {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  })
+  const node = filters.node.trim()
+  if (node) params.set('node', node)
+  if (filters.outdated !== 'all') params.set('outdated', filters.outdated)
+  if (filters.expired !== 'all') params.set('expired', filters.expired)
+  return expectOk(
+    send(`/dashboard/client-nodes?${params}`, { token, signal, timeoutMs: 20_000 }),
+  )
 }
 
 export type MemoryListQuery = {

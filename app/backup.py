@@ -492,8 +492,7 @@ def prune_local(
         (
             path
             for path in directory.glob(f"*{suffix}")
-            if not kind
-            or owned_archive_name(path.name, prefix=prefix, kind=kind, suffix=suffix)
+            if not kind or owned_archive_name(path.name, prefix=prefix, kind=kind, suffix=suffix)
         ),
         key=lambda item: item.stat().st_mtime,
         reverse=True,
@@ -896,9 +895,7 @@ def store_ftp_chunks(
     on_progress: Callable[[int], None] | None = None,
 ) -> str:
     """Byte-compatible wrapper kept for existing callers."""
-    return _store_ftp_source(
-        ftp, directory, name, _bytes_source(body), chunk, offset, on_progress
-    )
+    return _store_ftp_source(ftp, directory, name, _bytes_source(body), chunk, offset, on_progress)
 
 
 Opener = Callable[[urllib.request.Request], Any]
@@ -1721,9 +1718,7 @@ def _list_remote_target(
         return [
             Path(key).name
             for key in keys
-            if owned_archive_name(
-                Path(key).name, settings.prefix, kind=kind, suffix=suffix
-            )
+            if owned_archive_name(Path(key).name, settings.prefix, kind=kind, suffix=suffix)
         ]
     request = urllib.request.Request(
         _webdav_url(settings),
@@ -1758,9 +1753,7 @@ def delete_remote_archive(
     errors: list[str] = []
     for index, target in enumerate(targets):
         try:
-            _delete_remote_target(
-                target, name, opener=opener, ftp_factory=ftp_factory, now=now
-            )
+            _delete_remote_target(target, name, opener=opener, ftp_factory=ftp_factory, now=now)
         except BackupError as exc:
             errors.append(str(exc) if index == 0 else f"backup replica {index}: {exc}")
     if errors:

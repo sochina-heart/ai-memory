@@ -91,9 +91,7 @@ class QdrantSnapshotClient:
             # The scheme and host were validated in __init__; no caller-controlled
             # URL can reach file:// or another scheme here.
             # nosemgrep: ai-memory-ssrf-urlopen
-            return urllib.request.urlopen(
-                request, timeout=timeout, context=self._context()
-            )
+            return urllib.request.urlopen(request, timeout=timeout, context=self._context())
         except urllib.error.HTTPError as exc:
             raise backup_lib.BackupError(
                 f"qdrant snapshot request failed (HTTP {exc.code})"
@@ -311,9 +309,7 @@ def restore_snapshot_backup(
         try:
             client.upload(snapshot)
         except backup_lib.BackupError as exc:
-            raise backup_lib.BackupError(
-                f"{exc}; rollback snapshot is {rollback.name}"
-            ) from exc
+            raise backup_lib.BackupError(f"{exc}; rollback snapshot is {rollback.name}") from exc
     plan.update({"dry_run": False, "rollback_snapshot": rollback.name})
     return plan
 

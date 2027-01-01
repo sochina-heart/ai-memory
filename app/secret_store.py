@@ -3141,9 +3141,7 @@ def _row_selected(connection: sqlite3.Connection, kind: str, name: str) -> bool:
     return row is not None and bool(row["selected"])
 
 
-def _storage_replica(
-    public: Mapping[str, Any], secret: Mapping[str, str]
-) -> dict[str, Any] | None:
+def _storage_replica(public: Mapping[str, Any], secret: Mapping[str, str]) -> dict[str, Any] | None:
     """One storage profile as a serializable backup target."""
     provider = str(public.get("provider") or "")
     target = _STORAGE_TARGET.get(provider)

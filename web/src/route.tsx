@@ -14,6 +14,13 @@ export const ROUTES = [
     label: '请求记录',
     group: '运行监控',
   },
+  {
+    id: 'nodes',
+    path: '/nodes',
+    label: '节点管理',
+    group: '运行监控',
+    keywords: '客户端 机器 节点 CLI 版本 在线 过期 落后 client node',
+  },
   // 记忆与检索
   {
     id: 'memories',

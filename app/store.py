@@ -300,7 +300,7 @@ class MemoryStore:
             "data": text,
             # Exact-text payload fingerprint kept compatible with existing collections.
             # nosemgrep: ai-memory-weak-hash
-            "hash": hashlib.md5(text.encode("utf-8")).hexdigest(),
+            "hash": hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest(),
             "created_at": now,
             "updated_at": now,
         }
@@ -340,7 +340,7 @@ class MemoryStore:
             changed["data"] = text
             # Exact-text payload fingerprint, same compatibility rule as add.
             # nosemgrep: ai-memory-weak-hash
-            changed["hash"] = hashlib.md5(text.encode("utf-8")).hexdigest()
+            changed["hash"] = hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest()
         if metadata:
             changed.update({key: value for key, value in metadata.items() if value is not None})
         if scope_field.FIELD in changed or scope_field.LEGACY in changed:

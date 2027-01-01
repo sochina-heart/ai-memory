@@ -333,6 +333,7 @@ def methods_for(path: str) -> str | None:
         "/dashboard/injections",
         "/dashboard/rerank-eval",
         "/dashboard/brief-compress-eval",
+        "/dashboard/client-nodes",
     }:
         return _GET
     if path == "/dashboard/review-queue":
@@ -609,6 +610,10 @@ def handle(
         from app import brief_eval
 
         return 200, brief_eval.snapshot()
+    if path == "/dashboard/client-nodes":
+        from app import client_nodes
+
+        return client_nodes.handle_listing(query)
     if path == "/dashboard/injections/review":
         return _injection_review(body or {})
     if path == "/dashboard/graph":

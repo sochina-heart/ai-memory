@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BrandMark } from './components/BrandMark.tsx'
 import { LoginControl } from './components/LoginControl.tsx'
 import { ActivityPage } from './pages/ActivityPage.tsx'
+import { ClientNodesPage } from './pages/ClientNodesPage.tsx'
 import { ServicesPage } from './pages/ServicesPage.tsx'
 import { SystemSettingsPage } from './pages/SystemSettingsPage.tsx'
 import { MaintenanceHubPage } from './pages/MaintenanceHubPage.tsx'
@@ -841,6 +842,7 @@ function Shell() {
         <h1 className="sr-only">{current?.label ?? 'ai-memory'}</h1>
         {route === 'overview' ? <OverviewPage /> : null}
         {route === 'activity' ? <ActivityPage /> : null}
+        {route === 'nodes' ? <ClientNodesPage /> : null}
         {route === 'memories' ? <MemoryPage /> : null}
         {route === 'review-queue' ? <ReviewQueuePage /> : null}
         {route === 'search' ? <ExplorePage /> : null}
