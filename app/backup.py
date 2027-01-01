@@ -125,7 +125,7 @@ def load_settings(env: Mapping[str, str], *, directory: str) -> BackupSettings:
     return BackupSettings(
         target=normalize_target(_text(env, "AI_MEMORY_BACKUP_TARGET")),
         interval=max(0, _int(env, "AI_MEMORY_BACKUP_INTERVAL", 0)),
-        keep=max(1, _int(env, "AI_MEMORY_BACKUP_KEEP", 7)),
+        keep=max(1, _int(env, "AI_MEMORY_BACKUP_KEEP", 5)),
         directory=_text(env, "AI_MEMORY_BACKUP_DIR", directory),
         prefix=_text(env, "AI_MEMORY_BACKUP_PREFIX", "ai-memory"),
         s3_endpoint=_text(env, "AI_MEMORY_S3_ENDPOINT"),
@@ -1388,6 +1388,24 @@ def last_success(path: Path) -> datetime | None:
     if not isinstance(raw, str) or not raw.strip():
         return None
     return parse_iso(raw)
+
+
+def suite_last_success(path: Path) -> datetime | None:
+    """Newest successful kind in one unified backup-suite state file."""
+    try:
+        document = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    kinds = document.get("kinds") if isinstance(document, dict) else None
+    if not isinstance(kinds, dict):
+        return None
+    stamps = [
+        stamp
+        for entry in kinds.values()
+        if isinstance(entry, dict) and entry.get("ok") is True
+        if (stamp := parse_iso(entry.get("at", ""))) is not None
+    ]
+    return max(stamps) if stamps else None
 
 
 def record_success(path: Path, when: datetime, *, name: str = "", remote: str = "") -> None:

@@ -416,6 +416,7 @@ def reload_operator_switches() -> None:
     global EVOLVE, DAILY_SUMMARY, COLD, PURGE, SUMMARY_AT
     global BACKFILL_INTERVAL, EVOLVE_INTERVAL, COLD_INTERVAL, PURGE_INTERVAL
     global STAGGER_MINUTES
+    global BACKUP_MEMORY, BACKUP_QDRANT, BACKUP_STATE_ARCHIVE, BACKUP_GRAPHITI
     global WORKFLOW_REVIEW_SWEEP, WORKFLOW_REVIEW_SWEEP_INTERVAL
     global WORKFLOW_REVIEW_TTL_DAYS, WORKFLOW_REVIEW_BATCH
     global SCAN_PAGE, SCAN_PAGES, SCAN_GAP, TALLY, TALLY_INTERVAL, HEALTH_REPORT_INTERVAL
@@ -510,6 +511,10 @@ def reload_operator_switches() -> None:
     # Spacing between staggered periodic jobs, in minutes. Read per scheduling
     # decision so a page save changes the next slot without a restart.
     STAGGER_MINUTES = _bounded_switch("AI_MEMORY_STAGGER_MINUTES", 10, 0, 1440)
+    BACKUP_MEMORY = _env_bool("AI_MEMORY_BACKUP_MEMORY", True)
+    BACKUP_QDRANT = _env_bool("AI_MEMORY_BACKUP_QDRANT", True)
+    BACKUP_STATE_ARCHIVE = _env_bool("AI_MEMORY_BACKUP_STATE", True)
+    BACKUP_GRAPHITI = _env_bool("AI_MEMORY_BACKUP_GRAPHITI", True)
     # Unset keys keep these defaults. A page save rewrites the globals here.
     WORKFLOW_REVIEW_SWEEP = _env_bool("AI_MEMORY_WORKFLOW_REVIEW_SWEEP", True)
     WORKFLOW_REVIEW_SWEEP_INTERVAL = _bounded_switch(
@@ -1292,9 +1297,14 @@ _PARSER_SCHEDULE_STOP = threading.Event()
 _PARSER_SCHEDULE_WAKE = threading.Event()
 BACKUP = backup_lib.load_settings(os.environ, directory=str(ROOT / "data" / "backups"))
 try:
-    BACKUP_AT = backup_lib.parse_daily_at(_env("AI_MEMORY_BACKUP_AT", ""))
+    BACKUP_AT = backup_lib.parse_daily_at(_env("AI_MEMORY_BACKUP_AT", "04:00"))
 except backup_lib.BackupError as exc:
     raise RuntimeError(str(exc)) from exc
+# One switch per backup kind. The unified 04:00 run skips a disabled kind.
+BACKUP_MEMORY = _env_bool("AI_MEMORY_BACKUP_MEMORY", True)
+BACKUP_QDRANT = _env_bool("AI_MEMORY_BACKUP_QDRANT", True)
+BACKUP_STATE_ARCHIVE = _env_bool("AI_MEMORY_BACKUP_STATE", True)
+BACKUP_GRAPHITI = _env_bool("AI_MEMORY_BACKUP_GRAPHITI", True)
 # Catch-up budget: 24h means "make one up", 48h means "do it even under load".
 BACKUP_MAX_CPU = _env_float("AI_MEMORY_BACKUP_MAX_CPU", 50.0)
 BACKUP_MAX_MEM = _env_float("AI_MEMORY_BACKUP_MAX_MEM", 50.0)
@@ -2444,8 +2454,10 @@ def _next_slot(now: datetime) -> datetime:
 
 def _last_backup_at() -> datetime | None:
     recorded = backup_lib.last_success(BACKUP_STATE)
-    if recorded is not None:
-        return recorded
+    suite = backup_lib.suite_last_success(BACKUP_STATE.with_name("backup-suite-state.json"))
+    stamps = [stamp for stamp in (recorded, suite) if stamp is not None]
+    if stamps:
+        return max(stamps)
     # Before the state file existed, the newest local archive is the best evidence.
     return backup_lib.newest_archive_time(Path(BACKUP.directory))
 

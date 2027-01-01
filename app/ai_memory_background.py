@@ -3780,29 +3780,113 @@ def _run_backup(reason: str = "manual") -> dict[str, Any]:
         )
 
 
-def _scheduled_backup(reason: str) -> bool:
-    try:
-        result = _run_backup(reason)
-    except rt.backup_lib.BackupError as exc:
-        rt.logger.warning("scheduled backup failed (%s): %s", reason, exc)
-        schedule_state.record("backup", f"失败：{exc}", ok=False)
-        return False
-    except Exception:
-        rt.logger.exception("scheduled backup failed (%s)", reason)
-        schedule_state.record("backup", "失败", ok=False)
-        return False
-    rt.logger.info(
-        "backup reason=%s target=%s bytes=%s count=%s",
-        reason,
-        result.get("target"),
-        result.get("bytes"),
-        result.get("count"),
+_BACKUP_RUNNERS: dict[str, Any] = {"memory": _run_backup}
+
+
+def _backup_kind_enabled(kind: str) -> bool:
+    """Page switches decide which kind joins the unified scheduled run."""
+    return {
+        "memory": rt.BACKUP_MEMORY,
+        "qdrant": rt.BACKUP_QDRANT,
+        "state": rt.BACKUP_STATE_ARCHIVE,
+        "graphiti": rt.BACKUP_GRAPHITI,
+    }.get(kind, True)
+
+
+def _backup_suite_state_path() -> Path:
+    return Path(rt.BACKUP_STATE).with_name("backup-suite-state.json")
+
+
+def _backup_suite_key(now: datetime) -> str:
+    """Identify one scheduled slot so a retry never reruns an already-good kind."""
+    if rt.BACKUP_AT is None:
+        interval = max(1, int(rt.BACKUP.interval or 1))
+        return f"interval:{int(now.timestamp()) // interval}"
+    return (
+        f"daily:{now.date().isoformat()}:"
+        f"{rt.BACKUP_AT[0]:02d}:{rt.BACKUP_AT[1]:02d}"
     )
-    size = result.get("bytes")
+
+
+def _load_backup_suite_state(path: Path) -> dict[str, Any]:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def _save_backup_suite_state(path: Path, document: Mapping[str, Any]) -> None:
+    """Replace the state atomically so a crash cannot leave half a JSON file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(json.dumps(dict(document), ensure_ascii=False), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _scheduled_backup(reason: str) -> bool:
+    """Run every enabled backup kind once for the current scheduled slot.
+
+    A failed kind is retried with the loop while successful kinds stay marked in
+    the suite state, so one failure never duplicates every other artifact.
+    """
+    now = datetime.now().astimezone()
+    path = _backup_suite_state_path()
+    key = _backup_suite_key(now)
+    previous = _load_backup_suite_state(path)
+    kinds = previous.get("kinds") if previous.get("key") == key else {}
+    if not isinstance(kinds, dict):
+        kinds = {}
+    document: dict[str, Any] = {"version": 1, "key": key, "kinds": dict(kinds)}
+    failures: list[str] = []
+    completed: list[str] = []
+    total_bytes = 0
+    for kind, runner in _BACKUP_RUNNERS.items():
+        if not _backup_kind_enabled(kind):
+            continue
+        prior = document["kinds"].get(kind)
+        if isinstance(prior, dict) and prior.get("ok") is True:
+            continue
+        try:
+            result = runner(reason)
+        except rt.backup_lib.BackupError as exc:
+            rt.logger.warning("scheduled %s backup failed (%s): %s", kind, reason, exc)
+            document["kinds"][kind] = {"ok": False, "error": str(exc)}
+            failures.append(f"{kind}: {exc}")
+        except Exception:
+            rt.logger.exception("scheduled %s backup failed (%s)", kind, reason)
+            document["kinds"][kind] = {"ok": False, "error": "internal error"}
+            failures.append(f"{kind}: internal error")
+        else:
+            size = result.get("bytes") if isinstance(result, Mapping) else None
+            if isinstance(size, int):
+                total_bytes += size
+            document["kinds"][kind] = {
+                "ok": True,
+                "at": datetime.now(UTC).isoformat(),
+                "name": str(result.get("name") or "") if isinstance(result, Mapping) else "",
+                "remote": str(result.get("remote") or "") if isinstance(result, Mapping) else "",
+                "bytes": size if isinstance(size, int) else 0,
+            }
+            completed.append(kind)
+            rt.logger.info(
+                "backup kind=%s reason=%s target=%s bytes=%s",
+                kind,
+                reason,
+                result.get("target") if isinstance(result, Mapping) else "",
+                size,
+            )
+        _save_backup_suite_state(path, document)
+    if failures:
+        schedule_state.record("backup", "失败：" + "；".join(failures), ok=False)
+        return False
+    if not completed and not document["kinds"]:
+        schedule_state.record("backup", "已关闭", ok=True)
+        return True
     schedule_state.record(
         "backup",
-        f"成功 · {_human_size(size)}" if isinstance(size, int) else "成功",
-        stats={"bytes": size, "count": result.get("count"), "target": result.get("target")},
+        f"成功 · {_human_size(total_bytes)}" if total_bytes else "成功",
+        stats={"bytes": total_bytes, "kinds": completed},
     )
     return True
 
@@ -4910,6 +4994,10 @@ _RUNTIME_HOT = frozenset(
         "AI_MEMORY_WORKFLOW_REVIEW_BATCH",
         "AI_MEMORY_BACKFILL_INTERVAL",
         "AI_MEMORY_STAGGER_MINUTES",
+        "AI_MEMORY_BACKUP_MEMORY",
+        "AI_MEMORY_BACKUP_QDRANT",
+        "AI_MEMORY_BACKUP_STATE",
+        "AI_MEMORY_BACKUP_GRAPHITI",
         "AI_MEMORY_HEALTH_CHECK_INTERVAL",
         "AI_MEMORY_EVAL_FEEDBACK_INTERVAL",
         "AI_MEMORY_DEDUPE_SCAN",
