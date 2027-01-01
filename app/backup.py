@@ -875,7 +875,8 @@ def _store_ftp_source(
     while position < source.size:
         end = min(source.size, position + step)
         if position:
-            ftp.voidcmd(f"REST {position}")
+            # REST answers 350, which voidcmd rejects because it only accepts 2xx.
+            ftp.sendcmd(f"REST {position}")
         ftp.storbinary(f"STOR {name}", io.BytesIO(source.read(position, end)))
         position = end
         if on_progress is not None:
