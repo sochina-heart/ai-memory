@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app import ai_memory_runtime as rt  # noqa: E402
+from app import backup_gate  # noqa: E402
 from app import dedupe_backfill as job  # noqa: E402
 
 
@@ -51,6 +52,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if rt.QDRANT_CLIENT is None:
         rt._open_qdrant()
+    if args.merge or args.dismiss or args.write:
+        try:
+            backup_gate.require(
+                rt.BACKUP_HISTORY_DB, Path(rt.BACKUP.directory), prefix=rt.BACKUP.prefix
+            )
+        except backup_gate.BackupGateError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
     if args.merge or args.dismiss:
         if rt.QDRANT_CLIENT is None and args.merge:
             print("Qdrant 未初始化，放弃", file=sys.stderr)

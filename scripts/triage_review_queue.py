@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app import ai_memory_runtime as rt  # noqa: E402
+from app import backup_gate  # noqa: E402
 from app import review_triage as triage  # noqa: E402
 from app import review_triage_job as job  # noqa: E402
 
@@ -62,6 +63,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         return 0
 
+    if args.apply is not None:
+        try:
+            backup_gate.require(
+                rt.BACKUP_HISTORY_DB, Path(rt.BACKUP.directory), prefix=rt.BACKUP.prefix
+            )
+        except backup_gate.BackupGateError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
     dry_run = args.apply is None
     buckets = tuple(job.APPLY_ORDER if args.apply is None else args.apply)
     result = job.run(

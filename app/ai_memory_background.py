@@ -20,6 +20,7 @@ from app import ai_memory_runtime as rt
 from app import ai_memory_write as write
 from app import (
     backup_artifacts,
+    backup_gate,
     backup_history,
     embed_lane,
     graphiti_backup,
@@ -3789,7 +3790,7 @@ def _run_typed_backup(kind: str, reason: str, runner: Any) -> dict[str, Any]:
     """Run one non-memory backup kind with the shared history and failure metric."""
     started_at = datetime.now(UTC)
     entry: dict[str, Any] = {
-        "reason": f"{reason}:{kind}",
+        "reason": kind,
         "ok": False,
         "target": rt.BACKUP.target or "local",
         "name": "",
@@ -4201,6 +4202,22 @@ def memory_backup() -> dict[str, Any]:
         return rt._finish(payload, started, "memory_backup")
     except Exception:
         return rt._internal_error(started, "memory_backup")
+
+
+def memory_backup_gate() -> dict[str, Any]:
+    """Check whether all four backup kinds are fresh and verified for a migration."""
+    started = time.perf_counter()
+    try:
+        result = backup_gate.check(
+            rt.BACKUP_HISTORY_DB,
+            Path(rt.BACKUP.directory),
+            prefix=rt.BACKUP.prefix,
+        )
+        return rt._finish(result, started, "memory_backup_gate")
+    except backup_gate.BackupGateError as exc:
+        return rt._finish({"ok": False, "error": str(exc)}, started, "memory_backup_gate")
+    except Exception:
+        return rt._internal_error(started, "memory_backup_gate")
 
 
 def memory_backup_qdrant() -> dict[str, Any]:

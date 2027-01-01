@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from app import ai_memory_runtime as rt  # noqa: E402
 from app import (  # noqa: E402
+    backup_gate,
     eval_gold,
     scope_govern,
 )
@@ -44,6 +45,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.rollback:
+        if args.confirm:
+            try:
+                backup_gate.require(
+                    rt.BACKUP_HISTORY_DB, Path(rt.BACKUP.directory), prefix=rt.BACKUP.prefix
+                )
+            except backup_gate.BackupGateError as exc:
+                print(str(exc), file=sys.stderr)
+                return 1
         result = scope_govern.rollback(args.rollback, confirm=args.confirm)
         eval_gold.atomic_write(args.out, result)
         print(json.dumps({k: result[k] for k in result if k != "items"}, ensure_ascii=False))
@@ -55,6 +64,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         if not mapping:
             print("迁移需要 --map-file", file=sys.stderr)
+            return 1
+        try:
+            backup_gate.require(
+                rt.BACKUP_HISTORY_DB, Path(rt.BACKUP.directory), prefix=rt.BACKUP.prefix
+            )
+        except backup_gate.BackupGateError as exc:
+            print(str(exc), file=sys.stderr)
             return 1
         result = scope_govern.apply(
             sources, mapping=mapping, confirm=True, manifest_path=args.manifest

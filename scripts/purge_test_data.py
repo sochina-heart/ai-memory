@@ -31,6 +31,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from app import ai_memory_runtime as rt  # noqa: E402
+from app import backup_gate  # noqa: E402
 from tests import marks  # noqa: E402
 
 UUID_RE = re.compile(
@@ -195,6 +197,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.apply:
         print(f"\n共 {total} 行、{len(hits)} 个点。未改动任何数据（加 --apply 才删除）")
         return 0
+    try:
+        backup_gate.require(
+            rt.BACKUP_HISTORY_DB, Path(rt.BACKUP.directory), prefix=rt.BACKUP.prefix
+        )
+    except backup_gate.BackupGateError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     removed = _apply_sqlite(path, found)
     deleted = _qdrant_delete(hits)
     print(f"\n已删除 {removed} 行、{deleted} 个点")

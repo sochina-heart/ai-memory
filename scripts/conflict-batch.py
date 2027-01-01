@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from app import ai_memory_runtime as rt  # noqa: E402
 from app import (  # noqa: E402
+    backup_gate,
     conflict_review,
     eval_gold,
 )
@@ -40,6 +41,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.apply and not args.confirm:
             print("写入决定需要同时给 --apply 和 --confirm", file=sys.stderr)
             return 1
+        if args.apply:
+            try:
+                backup_gate.require(
+                    rt.BACKUP_HISTORY_DB, Path(rt.BACKUP.directory), prefix=rt.BACKUP.prefix
+                )
+            except backup_gate.BackupGateError as exc:
+                print(str(exc), file=sys.stderr)
+                return 1
         result = conflict_review.decide_many(
             ids, args.decision, confirm=bool(args.apply and args.confirm)
         )

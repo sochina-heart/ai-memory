@@ -139,6 +139,7 @@ from app.access_tokens import memory_token_rotate as _memory_token_rotate  # noq
 from app.ai_memory_background import memory_absorb as _memory_absorb  # noqa: E402
 from app.ai_memory_background import memory_backup as _memory_backup  # noqa: E402
 from app.ai_memory_background import memory_backup_drill as _memory_backup_drill  # noqa: E402
+from app.ai_memory_background import memory_backup_gate as _memory_backup_gate  # noqa: E402
 from app.ai_memory_background import memory_backup_graphiti as _memory_backup_graphiti  # noqa: E402
 from app.ai_memory_background import memory_backup_qdrant as _memory_backup_qdrant  # noqa: E402
 from app.ai_memory_background import memory_backup_restore as _memory_backup_restore  # noqa: E402
@@ -236,6 +237,7 @@ memory_core_set = mcp.tool()(_guard(_memory_core_set))
 memory_core_history = mcp.tool()(_guard(_memory_core_history))
 memory_core_restore = mcp.tool()(_guard(_memory_core_restore))
 memory_backup = mcp.tool()(_guard(_memory_backup))
+memory_backup_gate = mcp.tool()(_guard(_memory_backup_gate))
 memory_backup_graphiti = mcp.tool()(_guard(_memory_backup_graphiti))
 memory_backup_qdrant = mcp.tool()(_guard(_memory_backup_qdrant))
 memory_backup_restore = mcp.tool()(_guard(_memory_backup_restore))

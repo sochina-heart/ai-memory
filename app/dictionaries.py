@@ -126,6 +126,9 @@ def specs() -> tuple[TypeSpec, ...]:
                     ("overdue", "超期补备"),
                     ("daily", "每日"),
                     ("catch-up", "补备"),
+                    ("qdrant", "Qdrant 快照"),
+                    ("state", "状态与配置"),
+                    ("graphiti", "Graphiti 图库"),
                 )
             ),
         ),
