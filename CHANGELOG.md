@@ -1,5 +1,9 @@
 # 变更
 
+## 未发布 — 2027-01-02
+
+- 实现检索性能需求的 R1 重排缓存（默认关闭）：新增 `AI_MEMORY_RERANK_CACHE`、`AI_MEMORY_RERANK_CACHE_TTL`（默认 60 秒）、`AI_MEMORY_RERANK_CACHE_MAX`（默认 128 条），已接入运行时开关热重载与配置页；缓存只保存成功重排结果，键覆盖查询、候选 id/正文及顺序、`top_n` 和重排模型标识，失败/超时继续回退 RRF 且不写缓存，`local_rerank.status()["cache"]` 暴露命中、未命中、过期、跳过、淘汰、错误和失败回退计数。默认关闭时行为不变。用例见 `tests/test_local_rerank.py`。固定基线量化验收与 R2/R3 尚未开始。
+
 ## 未发布 — 2027-01-01
 
 - 文档精简：删除已部署且行为已写入 usage / CLI / 运维文档与本节的需求文档 `docs/plans/2027-01-01-cli-mcp-self-update.md`、`docs/plans/2027-01-01-client-node-page.md`、`docs/plans/2027-01-01-scope-id-rename.md`，以及全部勾选完成的待测清单 `docs/testing/2027-01-01-pending-cli-self-update.md`、`docs/testing/2027-01-01-pending-client-node-page.md`；未完成项（`docs/testing/2027-01-01-pending-scope-id-rename.md` 与 `docs/testing/2027-01-01-pending-ftp-rest-resume.md`）保留。同步 [tests.md](docs/testing/tests.md) 与本节引用，收敛 CLI / 集成文档中重复的节点上报段落，把过时的「42 个工具」更正为实测 49 个。

@@ -13,6 +13,7 @@ dependence.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import threading
@@ -20,6 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import OrderedDict
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -294,6 +296,73 @@ class DashScopeRerankModel:
         return scores
 
 
+_clock = time.monotonic
+
+
+class _RerankCache:
+    """Bounded TTL LRU for one rerank service. Cache failures never fail search."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[str, tuple[float, tuple[tuple[int, float], ...]]] = OrderedDict()
+        self._stats = {
+            "hits": 0,
+            "misses": 0,
+            "expired": 0,
+            "skipped": 0,
+            "evictions": 0,
+            "errors": 0,
+            "fallbacks": 0,
+        }
+
+    def get(self, key: str, now: float) -> tuple[tuple[int, float], ...] | None:
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                self._stats["misses"] += 1
+                return None
+            expires_at, value = entry
+            if expires_at <= now:
+                self._entries.pop(key, None)
+                self._stats["expired"] += 1
+                return None
+            self._entries.move_to_end(key)
+            self._stats["hits"] += 1
+            return value
+
+    def put(
+        self,
+        key: str,
+        value: tuple[tuple[int, float], ...],
+        *,
+        now: float,
+        ttl_s: int,
+        maxsize: int,
+    ) -> None:
+        with self._lock:
+            self._entries[key] = (now + ttl_s, value)
+            self._entries.move_to_end(key)
+            while len(self._entries) > max(1, maxsize):
+                self._entries.popitem(last=False)
+                self._stats["evictions"] += 1
+
+    def skip(self) -> None:
+        with self._lock:
+            self._stats["skipped"] += 1
+
+    def error(self) -> None:
+        with self._lock:
+            self._stats["errors"] += 1
+
+    def fallback(self) -> None:
+        with self._lock:
+            self._stats["fallbacks"] += 1
+
+    def stats(self) -> dict[str, Any]:
+        with self._lock:
+            return {**self._stats, "size": len(self._entries)}
+
+
 class RerankService:
     """Bounded runner plus cross-encoder sorting strategy (local or remote)."""
 
@@ -301,9 +370,39 @@ class RerankService:
         self._model = model
         self._runner = onnx_support.BoundedRunner("rerank", metric_kind="rerank")
         self.name = model.name
+        self._cache = _RerankCache()
 
     def stats(self) -> dict[str, Any]:
-        return self._runner.stats()
+        return {**self._runner.stats(), "cache": self._cache.stats()}
+
+    def cache_stats(self) -> dict[str, Any]:
+        return self._cache.stats()
+
+    def _cache_key(
+        self, query: str, candidates: Sequence[dict[str, Any]], top_n: int
+    ) -> str:
+        rows = [
+            [str(item.get("id") or ""), str(item.get("memory") or "")]
+            for item in candidates
+        ]
+        material = json.dumps(
+            [type(self._model).__name__, self.name, int(top_n), query, rows],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _build_ranked(
+        candidates: Sequence[dict[str, Any]],
+        ranked_pairs: Sequence[tuple[int, float]],
+    ) -> list[dict[str, Any]]:
+        ranked: list[dict[str, Any]] = []
+        for index, score in ranked_pairs:
+            entry = dict(candidates[index])
+            entry["_rerank_score"] = round(float(score), 6)
+            ranked.append(entry)
+        return ranked
 
     def warmup(self, timeout_ms: int) -> bool:
         return (
@@ -325,6 +424,20 @@ class RerankService:
         candidates = list(items[: max(1, int(top_n))])
         if not candidates:
             return []
+        cache_enabled = bool(getattr(rt, "RERANK_CACHE", False))
+        cache_key: str | None = None
+        cached: tuple[tuple[int, float], ...] | None = None
+        if not cache_enabled:
+            self._cache.skip()
+        else:
+            try:
+                cache_key = self._cache_key(query, candidates, top_n)
+                cached = self._cache.get(cache_key, _clock())
+            except Exception:
+                self._cache.error()
+                cache_key = None
+        if cached is not None:
+            return self._build_ranked(candidates, cached)
         scores = self._runner.run(
             lambda: self._model.score_pairs(
                 query, [str(item.get("memory") or "") for item in candidates]
@@ -332,6 +445,8 @@ class RerankService:
             timeout_ms=timeout_ms,
         )
         if scores is None:
+            if cache_enabled:
+                self._cache.fallback()
             return None
         if len(scores) != len(candidates):
             logger.warning(
@@ -339,15 +454,32 @@ class RerankService:
                 len(scores),
                 len(candidates),
             )
+            if cache_enabled:
+                self._cache.fallback()
             return None
-        paired = list(zip(candidates, scores, strict=True))
-        paired.sort(key=lambda pair: pair[1], reverse=True)
-        ranked: list[dict[str, Any]] = []
-        for item, score in paired:
-            entry = dict(item)
-            entry["_rerank_score"] = round(float(score), 6)
-            ranked.append(entry)
-        return ranked
+        ranked_pairs = tuple(
+            (index, float(score))
+            for index, score in sorted(
+                enumerate(scores), key=lambda pair: float(pair[1]), reverse=True
+            )
+        )
+        if cache_key is not None:
+            try:
+                ttl_s = int(getattr(rt, "RERANK_CACHE_TTL", 60))
+                maxsize = int(getattr(rt, "RERANK_CACHE_MAX", 128))
+                if ttl_s > 0 and maxsize > 0:
+                    self._cache.put(
+                        cache_key,
+                        ranked_pairs,
+                        now=_clock(),
+                        ttl_s=ttl_s,
+                        maxsize=maxsize,
+                    )
+                else:
+                    self._cache.skip()
+            except Exception:
+                self._cache.error()
+        return self._build_ranked(candidates, ranked_pairs)
 
 
 def _service_key() -> tuple[Any, ...] | None:
@@ -548,6 +680,7 @@ def status() -> dict[str, Any]:
     key = _service_key()
     with _WARMUP_LOCK:
         warm = dict(_WARMUP[key]) if key is not None and key in _WARMUP else None
+    cache_stats = service.cache_stats() if service is not None else _RerankCache().stats()
     return {
         "enabled": enabled,
         "provider": provider,
@@ -561,6 +694,12 @@ def status() -> dict[str, Any]:
         "max_length": int(getattr(rt, "ONNX_RERANK_MAX_LENGTH", 512)),
         "threads": int(getattr(rt, "ONNX_RERANK_THREADS", 4)),
         "warmup": warm,
+        "cache": {
+            "enabled": bool(getattr(rt, "RERANK_CACHE", False)),
+            "ttl_s": int(getattr(rt, "RERANK_CACHE_TTL", 60)),
+            "max": int(getattr(rt, "RERANK_CACHE_MAX", 128)),
+            **cache_stats,
+        },
         "stats": service.stats()
         if service is not None
         else {
