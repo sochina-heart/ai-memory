@@ -173,3 +173,105 @@ def test_retry_after_is_capped() -> None:
     assert store._bounded_retry_delay(0.5, "86400") == store._MAX_RETRY_AFTER
     assert store._bounded_retry_delay(0.5, "1") == 1.0
     assert store._bounded_retry_delay(0.5, "nope") == 0.5
+
+
+def test_embed_many_chunks_by_32_and_matches_single_embeddings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    batch_inputs: list[list[str]] = []
+    single_calls: list[str] = []
+
+    def fake_post_json(
+        url: str,
+        api_key: str,
+        body: dict[str, Any],
+        *,
+        timeout: float,
+        attempts: int = 3,
+    ) -> dict[str, Any]:
+        del url, api_key, timeout, attempts
+        raw = body["input"]
+        if isinstance(raw, list):
+            batch_inputs.append(list(raw))
+            rows = [
+                {"index": index, "embedding": [float(len(text)), float(ord(text[0]))]}
+                for index, text in enumerate(raw)
+            ]
+            rows.reverse()
+            return {"data": rows}
+        single_calls.append(str(raw))
+        return {
+            "data": [
+                {"index": 0, "embedding": [float(len(raw)), float(ord(str(raw)[0]))]}
+            ]
+        }
+
+    monkeypatch.setattr(store, "_post_json", fake_post_json)
+    embedder = store.OpenAICompatEmbedder(
+        base_url="http://embed.test", api_key="k", model="m", dims=2
+    )
+    texts = [f"item-{i}" for i in range(65)]
+    vectors = embedder.embed_many(texts, "add")
+    singles = [embedder.embed(text, "add") for text in texts]
+
+    assert [len(chunk) for chunk in batch_inputs] == [32, 32, 1]
+    assert [text for chunk in batch_inputs for text in chunk] == texts
+    assert vectors == singles
+    assert single_calls == texts
+
+
+def test_embed_many_falls_back_to_single_requests_on_batch_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[Any] = []
+
+    def fake_post_json(
+        url: str,
+        api_key: str,
+        body: dict[str, Any],
+        *,
+        timeout: float,
+        attempts: int = 3,
+    ) -> dict[str, Any]:
+        del url, api_key, timeout, attempts
+        raw = body["input"]
+        calls.append(raw)
+        if isinstance(raw, list):
+            raise RuntimeError("batch down")
+        return {"data": [{"index": 0, "embedding": [float(len(raw))]}]}
+
+    monkeypatch.setattr(store, "_post_json", fake_post_json)
+    embedder = store.OpenAICompatEmbedder(
+        base_url="http://embed.test", api_key="k", model="m", dims=1
+    )
+    vectors = embedder.embed_many(["aa", "bbb", "cccc"], "add")
+
+    assert calls == [["aa", "bbb", "cccc"], "aa", "bbb", "cccc"]
+    assert vectors == [[2.0], [3.0], [4.0]]
+
+
+def test_embed_many_does_not_return_partial_vectors_when_a_single_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_post_json(
+        url: str,
+        api_key: str,
+        body: dict[str, Any],
+        *,
+        timeout: float,
+        attempts: int = 3,
+    ) -> dict[str, Any]:
+        del url, api_key, timeout, attempts
+        raw = body["input"]
+        if isinstance(raw, list):
+            raise RuntimeError("batch down")
+        if raw == "bad":
+            raise RuntimeError("bad input")
+        return {"data": [{"index": 0, "embedding": [float(len(str(raw)))]}]}
+
+    monkeypatch.setattr(store, "_post_json", fake_post_json)
+    embedder = store.OpenAICompatEmbedder(
+        base_url="http://embed.test", api_key="k", model="m", dims=1
+    )
+    with pytest.raises(RuntimeError, match="bad input"):
+        embedder.embed_many(["ok", "bad", "ok2"], "add")

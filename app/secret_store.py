@@ -1514,6 +1514,14 @@ KINDS: dict[str, KindSpec] = {
                 group="本地模型",
             ),
             FieldSpec(
+                "rerank_keepalive",
+                "远程重排连接复用（默认关闭）",
+                "AI_MEMORY_RERANK_KEEPALIVE",
+                input="bool",
+                optional=True,
+                group="本地模型",
+            ),
+            FieldSpec(
                 "injection_write",
                 "写入时注入检测（只标记）",
                 "AI_MEMORY_INJECTION_WRITE",

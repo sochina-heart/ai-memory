@@ -27,6 +27,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from app import ai_memory_runtime as rt
 from app import onnx_support
 
@@ -36,6 +38,71 @@ _MODEL_FILES = ("model_int8.onnx", "model_quantized.onnx", "model.onnx")
 _TOKENIZER_FILE = "tokenizer.json"
 _BATCH_SIZE = 8
 _MOARK_BATCH = 24
+
+_KEEPALIVE_CLIENT: httpx.Client | None = None
+_KEEPALIVE_LOCK = threading.Lock()
+_KEEPALIVE_LIMITS = httpx.Limits(
+    max_connections=8, max_keepalive_connections=4, keepalive_expiry=30.0
+)
+
+
+class _RerankHttpError(Exception):
+    def __init__(self, status: int, text: str) -> None:
+        super().__init__(f"HTTP {status}")
+        self.status = status
+        self.text = text
+
+
+class _RerankTransportError(Exception):
+    def __init__(self, kind: str) -> None:
+        super().__init__(kind)
+        self.kind = kind
+
+
+def _keepalive_enabled() -> bool:
+    return bool(getattr(rt, "RERANK_KEEPALIVE", False))
+
+
+def _keepalive_client() -> httpx.Client:
+    global _KEEPALIVE_CLIENT
+    with _KEEPALIVE_LOCK:
+        if _KEEPALIVE_CLIENT is None or _KEEPALIVE_CLIENT.is_closed:
+            _KEEPALIVE_CLIENT = httpx.Client(
+                limits=_KEEPALIVE_LIMITS, follow_redirects=True
+            )
+        return _KEEPALIVE_CLIENT
+
+
+def _reset_keepalive_client() -> None:
+    global _KEEPALIVE_CLIENT
+    with _KEEPALIVE_LOCK:
+        client, _KEEPALIVE_CLIENT = _KEEPALIVE_CLIENT, None
+    if client is not None and not client.is_closed:
+        client.close()
+
+
+def _keepalive_post_json(
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    timeout_s: float,
+) -> Any:
+    client = _keepalive_client()
+    try:
+        response = client.post(
+            url,
+            content=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            timeout=timeout_s,
+        )
+    except (httpx.TimeoutException, httpx.TransportError, OSError) as exc:
+        raise _RerankTransportError(type(exc).__name__) from exc
+    if response.status_code >= 400:
+        raise _RerankHttpError(response.status_code, response.text)
+    try:
+        return response.json()
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise _RerankTransportError(type(exc).__name__) from exc
 
 
 def _checked_http_base(value: str, label: str) -> str:
@@ -150,20 +217,28 @@ class MoArkRerankModel:
         }
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
-        request = urllib.request.Request(
-            self._url,
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        try:
-            # nosemgrep
-            with urllib.request.urlopen(request, timeout=self._timeout_s) as response:
-                body = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(f"rerank API HTTP {exc.code}") from exc
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
-            raise RuntimeError(f"rerank API failed: {type(exc).__name__}") from exc
+        if _keepalive_enabled():
+            try:
+                body = _keepalive_post_json(self._url, payload, headers, self._timeout_s)
+            except _RerankHttpError as exc:
+                raise RuntimeError(f"rerank API HTTP {exc.status}") from exc
+            except _RerankTransportError as exc:
+                raise RuntimeError(f"rerank API failed: {exc.kind}") from exc
+        else:
+            request = urllib.request.Request(
+                self._url,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            try:
+                # nosemgrep
+                with urllib.request.urlopen(request, timeout=self._timeout_s) as response:
+                    body = json.loads(response.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                raise RuntimeError(f"rerank API HTTP {exc.code}") from exc
+            except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+                raise RuntimeError(f"rerank API failed: {type(exc).__name__}") from exc
         if not isinstance(body, dict):
             raise RuntimeError("rerank API returned non-object JSON")
         rows = body.get("results")
@@ -235,33 +310,50 @@ class DashScopeRerankModel:
             "input": {"query": query, "documents": list(docs)},
             "parameters": {"return_documents": False},
         }
-        request = urllib.request.Request(
-            self._url,
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {self._api_key}",
-                "Content-Type": "application/json",
-                "User-Agent": "ai-memory-rerank/1",
-            },
-            method="POST",
-        )
-        try:
-            # nosemgrep
-            with urllib.request.urlopen(request, timeout=self._timeout_s) as response:
-                body = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            detail = ""
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "ai-memory-rerank/1",
+        }
+        if _keepalive_enabled():
             try:
-                raw = exc.read().decode("utf-8", "ignore")
-                parsed = json.loads(raw)
-                detail = str(parsed.get("message") or parsed.get("code") or "")[:120]
-            except Exception:
+                body = _keepalive_post_json(self._url, payload, headers, self._timeout_s)
+            except _RerankHttpError as exc:
                 detail = ""
-            raise RuntimeError(
-                f"DashScope rerank HTTP {exc.code}" + (f": {detail}" if detail else "")
-            ) from exc
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
-            raise RuntimeError(f"DashScope rerank failed: {type(exc).__name__}") from exc
+                try:
+                    parsed = json.loads(exc.text)
+                    detail = str(parsed.get("message") or parsed.get("code") or "")[:120]
+                except Exception:
+                    detail = ""
+                raise RuntimeError(
+                    f"DashScope rerank HTTP {exc.status}" + (f": {detail}" if detail else "")
+                ) from exc
+            except _RerankTransportError as exc:
+                raise RuntimeError(f"DashScope rerank failed: {exc.kind}") from exc
+        else:
+            request = urllib.request.Request(
+                self._url,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            try:
+                # nosemgrep
+                with urllib.request.urlopen(request, timeout=self._timeout_s) as response:
+                    body = json.loads(response.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                detail = ""
+                try:
+                    raw = exc.read().decode("utf-8", "ignore")
+                    parsed = json.loads(raw)
+                    detail = str(parsed.get("message") or parsed.get("code") or "")[:120]
+                except Exception:
+                    detail = ""
+                raise RuntimeError(
+                    f"DashScope rerank HTTP {exc.code}" + (f": {detail}" if detail else "")
+                ) from exc
+            except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+                raise RuntimeError(f"DashScope rerank failed: {type(exc).__name__}") from exc
         if not isinstance(body, dict):
             raise RuntimeError("DashScope rerank returned non-object JSON")
         output = body.get("output")
@@ -694,6 +786,7 @@ def status() -> dict[str, Any]:
         "max_length": int(getattr(rt, "ONNX_RERANK_MAX_LENGTH", 512)),
         "threads": int(getattr(rt, "ONNX_RERANK_THREADS", 4)),
         "warmup": warm,
+        "keepalive": bool(getattr(rt, "RERANK_KEEPALIVE", False)),
         "cache": {
             "enabled": bool(getattr(rt, "RERANK_CACHE", False)),
             "ttl_s": int(getattr(rt, "RERANK_CACHE_TTL", 60)),

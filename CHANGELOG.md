@@ -2,6 +2,8 @@
 
 ## 未发布 — 2027-01-02
 
+- 实现检索性能需求的 R2 远程重排连接复用（默认关闭）：新增运行时开关 `AI_MEMORY_RERANK_KEEPALIVE`，打开后远程重排改用带连接池的持久 `httpx.Client`，HTTP 错误、超时、传输失败及关闭连接场景仍回退原 RRF 顺序或自动重建连接；关闭开关恢复原 `urllib` 路径。用例见 `tests/test_rerank_remote.py`。
+- R3 批量嵌入核对完成并补齐验收用例：确认 `memory_add`、文档摄取、后台整理与导入已走 `embed_many`，补充分批上限 32、索引保序、逐条等价、批次失败逐条回退及单条失败不返回部分向量测试，见 `tests/test_store.py`；无产品代码改动。
 - 实现检索性能需求的 R1 重排缓存（默认关闭）：新增 `AI_MEMORY_RERANK_CACHE`、`AI_MEMORY_RERANK_CACHE_TTL`（默认 60 秒）、`AI_MEMORY_RERANK_CACHE_MAX`（默认 128 条），已接入运行时开关热重载与配置页；缓存只保存成功重排结果，键覆盖查询、候选 id/正文及顺序、`top_n` 和重排模型标识，失败/超时继续回退 RRF 且不写缓存，`local_rerank.status()["cache"]` 暴露命中、未命中、过期、跳过、淘汰、错误和失败回退计数。默认关闭时行为不变。用例见 `tests/test_local_rerank.py`。固定基线量化验收与 R2/R3 尚未开始。
 
 ## 未发布 — 2027-01-01

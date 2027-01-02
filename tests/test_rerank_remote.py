@@ -6,8 +6,12 @@ import importlib.util
 import io
 import json
 import os
+import threading
 import time
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -544,3 +548,218 @@ def test_timeout_fallback_still_records_rerank_ms_timing(
         float(match) for line in timing_lines for match in re.findall(r"rerank_ms=([0-9.]+)", line)
     ]
     assert max(values) > 0
+
+
+class _RerankHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        del format, args
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        payload = json.loads(self.rfile.read(length).decode("utf-8"))
+        self.server.payloads.append(payload)
+        is_dash = "input" in payload
+        query = payload["input"]["query"] if is_dash else payload.get("query")
+        docs = payload["input"]["documents"] if is_dash else list(payload.get("documents") or [])
+        if query == "boom":
+            body = json.dumps({"message": "bad key", "code": "InvalidApiKey"}).encode("utf-8")
+            self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if query == "slow":
+            time.sleep(1.2)
+        base = 0.0
+        if isinstance(query, str) and query.startswith("q") and query[1:].isdigit():
+            base = float(query[1:])
+        rows = [
+            {"index": index, "relevance_score": base + index / 100.0}
+            for index in range(len(docs))
+        ]
+        rows.reverse()
+        outer: dict[str, Any] = {"output": {"results": rows}} if is_dash else {"results": rows}
+        body = json.dumps(outer).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class _RerankTestServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _RerankHandler)
+        self.payloads: list[dict[str, Any]] = []
+        self.connection_count = 0
+
+    def get_request(self) -> Any:
+        request = super().get_request()
+        self.connection_count += 1
+        return request
+
+
+@contextmanager
+def _rerank_server() -> Any:
+    server = _RerankTestServer()
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_keepalive_reuses_connection_and_matches_urllib_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rt, "RERANK_KEEPALIVE", False)
+    local_rerank._reset_keepalive_client()
+    with _rerank_server() as server:
+        base = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        model = local_rerank.MoArkRerankModel(
+            base_url=base, api_key="sk", model="m", timeout_ms=2000
+        )
+        off = [model.score_pairs(f"q{i}", ["a", "b", "c"]) for i in range(3)]
+        off_connections = server.connection_count
+        assert off_connections >= 2
+
+        monkeypatch.setattr(rt, "RERANK_KEEPALIVE", True)
+        local_rerank._reset_keepalive_client()
+        server.connection_count = 0
+        on = [model.score_pairs(f"q{i}", ["a", "b", "c"]) for i in range(3)]
+        assert on == off
+        assert server.connection_count == 1
+    local_rerank._reset_keepalive_client()
+
+
+@pytest.mark.parametrize("provider", ["moark", "dashscope"])
+def test_keepalive_provider_payload_scores_and_http_error(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    monkeypatch.setattr(rt, "RERANK_KEEPALIVE", True)
+    local_rerank._reset_keepalive_client()
+    try:
+        with _rerank_server() as server:
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            if provider == "moark":
+                model: Any = local_rerank.MoArkRerankModel(
+                    base_url=base + "/v1", api_key="sk", model="m", timeout_ms=2000
+                )
+            else:
+                model = local_rerank.DashScopeRerankModel(
+                    base_url=base + "/rerank", api_key="sk", model="m", timeout_ms=2000
+                )
+            assert model.score_pairs("q2", ["a", "b"]) == pytest.approx([2.0, 2.01])
+            with pytest.raises(RuntimeError) as exc:
+                model.score_pairs("boom", ["a"])
+            assert "HTTP 500" in str(exc.value)
+            if provider == "dashscope":
+                assert "bad key" in str(exc.value)
+    finally:
+        local_rerank._reset_keepalive_client()
+
+
+def test_keepalive_errors_fall_back_and_recreate_closed_client(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import ai_memory_mcp
+
+    world.add("p1", "qdrant listens on 6333", score=0.9)
+    world.add("p2", "qdrant backup target", score=0.5)
+    monkeypatch.setattr(rt, "RERANK_KEEPALIVE", True)
+    local_rerank._reset_keepalive_client()
+    try:
+        with _rerank_server() as server:
+            base = f"http://127.0.0.1:{server.server_address[1]}/v1"
+            _configure_remote(monkeypatch, timeout_ms=5000)
+            monkeypatch.setattr(rt, "RERANK_BASE_URL", base)
+            monkeypatch.setattr(rt, "RERANK_KEEPALIVE", True)
+            local_rerank.reset_service()
+            model = local_rerank.MoArkRerankModel(
+                base_url=base, api_key="sk", model="m", timeout_ms=2000
+            )
+            service = local_rerank.RerankService(model)
+            items = [{"id": "p1", "memory": "a"}, {"id": "p2", "memory": "b"}]
+            assert service.rerank("boom", items, top_n=2, timeout_ms=1000) is None
+            assert service.stats()["error"] >= 1
+
+            class _TimeoutClient:
+                is_closed = False
+
+                def post(self, *args: Any, **kwargs: Any) -> Any:
+                    del args, kwargs
+                    raise TimeoutError("slow")
+
+                def close(self) -> None:
+                    pass
+
+            monkeypatch.setattr(local_rerank, "_KEEPALIVE_CLIENT", _TimeoutClient())
+            assert service.rerank("q0", items, top_n=2, timeout_ms=1000) is None
+
+            monkeypatch.setattr(local_rerank, "_KEEPALIVE_CLIENT", None)
+            ok = service.rerank("q1", items, top_n=2, timeout_ms=1000)
+            assert ok is not None and ok[0]["id"] == "p2"
+            client = local_rerank._keepalive_client()
+            client.close()
+            ok2 = service.rerank("q2", items, top_n=2, timeout_ms=1000)
+            assert ok2 is not None and local_rerank._keepalive_client() is not client
+            assert local_rerank.status()["keepalive"] is True
+            monkeypatch.setattr(local_rerank, "get_service", lambda: service)
+            result = ai_memory_mcp.memory_search("qdrant 6333", mode="hybrid", limit=2)
+            assert result["ok"] is True
+            assert [item["id"] for item in result["results"]] == ["p2", "p1"]
+    finally:
+        local_rerank._reset_keepalive_client()
+
+
+def test_keepalive_concurrent_requests_keep_their_own_scores(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rt, "RERANK_KEEPALIVE", True)
+    local_rerank._reset_keepalive_client()
+    try:
+        with _rerank_server() as server:
+            base = f"http://127.0.0.1:{server.server_address[1]}/v1"
+            model = local_rerank.MoArkRerankModel(
+                base_url=base, api_key="sk", model="m", timeout_ms=2000
+            )
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(
+                    pool.map(lambda i: model.score_pairs(f"q{i}", ["a", "b", "c"]), range(8))
+                )
+            for index, scores in enumerate(results):
+                assert scores == pytest.approx([float(index), index + 0.01, index + 0.02])
+    finally:
+        local_rerank._reset_keepalive_client()
+
+
+def test_rerank_keepalive_defaults_off_and_hot_reloads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fields = {
+        f["name"]: f for f in secret_store.field_views("runtime", ["rerank_keepalive"])
+    }
+    assert fields["rerank_keepalive"]["input"] == "bool"
+    saved = {name: value for name, value in vars(rt).items() if name.isupper()}
+    try:
+        monkeypatch.delenv("AI_MEMORY_RERANK_KEEPALIVE", raising=False)
+        rt.reload_operator_switches()
+        assert rt.RERANK_KEEPALIVE is False
+        monkeypatch.setenv("AI_MEMORY_RERANK_KEEPALIVE", "1")
+        rt.reload_operator_switches()
+        assert rt.RERANK_KEEPALIVE is True
+        assert local_rerank.status()["keepalive"] is True
+    finally:
+        for name, value in saved.items():
+            setattr(rt, name, value)
