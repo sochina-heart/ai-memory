@@ -216,7 +216,7 @@ ExecStart=<app-dir>/.runtime/venv/bin/python -m app.ai_memory_mcp
 
 ### 日常部署
 
-正式环境 `.env` 通常为空（重嵌时可能写回 `AI_MEMORY_EMBED_MODEL` / `AI_MEMORY_EMBED_DIMS` 两行），其余配置由 `data/secrets.sqlite` 的选中 profile 导出。部署动作不强制跑测试，以服务状态、健康接口和日志为准；`scripts/deploy-backend.sh` 默认跳过测试，只有显式 `--with-test` 才跑本地 pytest。前后端两个部署脚本都支持可选 `SSH_CONFIG`，传给 ssh/scp 的 `-F`；本机系统 ssh_config 权限异常时设 `SSH_CONFIG=/dev/null` 绕过。
+正式环境 `.env` 通常为空（重嵌时可能写回 `AI_MEMORY_EMBED_MODEL` / `AI_MEMORY_EMBED_DIMS` 两行），其余配置由 `data/secrets.sqlite` 的选中 profile 导出。部署动作不强制跑测试，以服务状态、健康接口和日志为准；`scripts/deploy-backend.sh` 默认跳过测试，只有显式 `--with-test` 才跑本地 pytest；默认只备份 `app`/`cli`，只有显式 `--with-data-backup` 才备份数据与 `.env`。前后端两个部署脚本都支持可选 `SSH_CONFIG`，传给 ssh/scp 的 `-F`；本机系统 ssh_config 权限异常时设 `SSH_CONFIG=/dev/null` 绕过。
 
 上传范围带运行需要的 `app/`，以及供客户端自更新读取的 `cli/ai-memory.py`（脚本有变更时再带 `scripts/`），另存 `.env`、`data/secrets.sqlite` / `data/secrets.key`。NAS 不安装、不执行这份 CLI。**不要上传 `docs/` 和 `tests/`**，也不要带 `.pytest_cache/`、`.ruff_cache/`、`__pycache__/`、`*.pyc`、`.venv/` 等开发产物。手动 rsync 同步 `app/` 和 `cli/ai-memory.py`，需要时再同步 `scripts/`，不要整目录拷贝。
 
@@ -230,11 +230,11 @@ ExecStart=<app-dir>/.runtime/venv/bin/python -m app.ai_memory_mcp
    [ -f "$APP/cli/ai-memory.py" ] && mkdir -p "$BAK/cli" && cp -a "$APP/cli/ai-memory.py" "$BAK/cli/"
    ```
 3. 依赖变化先准备 wheel：本地 `python -m pip download --no-deps -d <目录> <包>==<版本>`，传到正式环境后用 `.runtime/venv/bin/python -m pip install --no-index --find-links <目录> <包列表>`。例：文档解析需要 `markdown-it-py`、`mdit-py-plugins`、`mdurl`。离线环境不要在正式环境上在线 `uv sync`。三个同进程扩展 `ai_memory_retrieval`、`ai_memory_document`、`ai_memory_gm` 在虚拟环境里，不随 `app/` 同步；首次部署或扩展变更时，要在目标机用 Python 3.14 按 README 的 `maturin develop --release` 命令重新编进 `.runtime/venv`。
-4. 同步代码：用 `rsync -av app/ <target>:$APP/app/`，并同步 `cli/ai-memory.py` 到 `$APP/cli/ai-memory.py`；脚本有变更再同步 `scripts/`。逐个写文件后用 `sha256sum` 核对。`scripts/deploy-backend.sh` 会备份、上传、重启并验证，部署目标等参数通过环境变量提供。
+4. 同步代码：用 `rsync -av app/ <target>:$APP/app/`，并同步 `cli/ai-memory.py` 到 `$APP/cli/ai-memory.py`；脚本有变更再同步 `scripts/`。逐个写文件后用 `sha256sum` 核对。`scripts/deploy-backend.sh` 会备份、上传、重启并验证，部署目标等参数通过环境变量提供；涉及数据、配置或迁移时加 `--with-data-backup`。
 5. 迁移空跑再正式：`.runtime/venv/bin/python -m app.migrate_secrets --dry-run`，输出「密钥已经在库里」即可；`.env` 里出现新密钥时去掉 `--dry-run`。
 6. 需要补齐缓存 / 队列备选时运行 `python scripts/seed_cache_queue_profiles.py`（幂等，只插入非默认行）；预设文档目录用 `python scripts/seed_doc_parser_profile.py <绝对目录>`。
 7. 重启并确认：`sudo systemctl restart ai-memory-mcp`，`systemctl is-active ai-memory-mcp`，再跑一次 `memory_health` 和 `/dashboard/` 路由（401 表示鉴权生效）。
-8. 回滚：把 `$BAK/app` 覆盖回 `$APP/app` 并重启；若本次部署改过 CLI，把备份的 `cli/ai-memory.py` 一并覆盖回去。配置库有改动时一并恢复 `secrets.sqlite` / `secrets.key`。脚本部署的回滚点是 `app.bak-<时间戳>` / `cli.bak-<时间戳>/ai-memory.py` / `data.bak-<时间戳>`。客户端按版本号判断，服务端回滚后不会自动降级。
+8. 回滚：把 `$BAK/app` 覆盖回 `$APP/app` 并重启；若本次部署改过 CLI，把备份的 `cli/ai-memory.py` 一并覆盖回去。配置库有改动时一并恢复 `secrets.sqlite` / `secrets.key`。脚本部署的回滚点是 `app.bak-<时间戳>` / `cli.bak-<时间戳>/ai-memory.py`；仅在 `--with-data-backup` 时另有 `data.bak-<时间戳>`。客户端按版本号判断，服务端回滚后不会自动降级。
 
 健康检查（自签证书加 `-k`；设置了 token 就带上）：
 

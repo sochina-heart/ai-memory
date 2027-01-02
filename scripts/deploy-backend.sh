@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # ai-memory 后端部署脚本（部署目标：NAS 正式环境）
-# 远端备份 → 上传 app 代码与 cli/ai-memory.py → 重启 ai-memory-mcp.service → 验证
+# 远端备份（默认仅 app 与 cli）→ 上传 app 代码与 cli/ai-memory.py → 重启 ai-memory-mcp.service → 验证
 # 默认不跑测试，直接部署；需要本地测试时显式加 --with-test。
-# 用法：scripts/deploy-backend.sh [--with-test] [--skip-backup]
+# 默认不备份数据；涉及数据/配置/迁移时显式加 --with-data-backup。
+# 用法：scripts/deploy-backend.sh [--with-test] [--skip-backup] [--with-data-backup]
 # 环境变量（均有默认值，可覆盖）：DEPLOY_HOST DEPLOY_PORT DEPLOY_USER REMOTE_ROOT SSH_KEY API_BASE API_CA_FILE SERVICE SSH_CONFIG
 # API_CA_FILE 是远端主机上校验 API 证书的 CA 路径；留空则用远端系统信任库。
 # ---------------------------------------------------------------------------
@@ -39,11 +40,13 @@ TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 # 约定：部署不跑测试。测试属于开发流程，和上线动作解耦。
 SKIP_TEST=1
 SKIP_BACKUP=0
+BACKUP_DATA=0
 for arg in "$@"; do
     case "$arg" in
-        --with-test)   SKIP_TEST=0 ;;
-        --skip-test)   SKIP_TEST=1 ;;   # 兼容旧调用，实际已是默认值
-        --skip-backup) SKIP_BACKUP=1 ;;
+        --with-test)        SKIP_TEST=0 ;;
+        --skip-test)        SKIP_TEST=1 ;;   # 兼容旧调用，实际已是默认值
+        --skip-backup)      SKIP_BACKUP=1 ;;
+        --with-data-backup) BACKUP_DATA=1 ;;
     esac
 done
 
@@ -81,8 +84,12 @@ fi
 # --- 2. 远端备份 ---
 if [ "$SKIP_BACKUP" -eq 0 ]; then
     echo
-    echo "[2/5] 备份远端代码与数据..."
-    ssh "${SSH_OPTS[@]}" "$TARGET" "bash -s -- $(shquote "$REMOTE_ROOT") $(shquote "$TIMESTAMP")" <<'REMOTE'
+    if [ "$BACKUP_DATA" -eq 1 ]; then
+        echo "[2/5] 备份远端代码与数据..."
+    else
+        echo "[2/5] 备份远端代码（数据未备份，需要时加 --with-data-backup）..."
+    fi
+    ssh "${SSH_OPTS[@]}" "$TARGET" "bash -s -- $(shquote "$REMOTE_ROOT") $(shquote "$TIMESTAMP") $(shquote "$BACKUP_DATA")" <<'REMOTE'
 set -e
 cd "$1"
 cp -a app "app.bak-$2"
@@ -90,15 +97,17 @@ if [ -f cli/ai-memory.py ]; then
     mkdir -p "cli.bak-$2"
     cp -a cli/ai-memory.py "cli.bak-$2/ai-memory.py"
 fi
-mkdir -p "data.bak-$2"
-for f in data/secrets.sqlite data/secrets.key data/secrets.key.lock \
-         data/backup-state.json data/history.db data/ai-memory.sqlite; do
-    [ -f "$f" ] && cp -a "$f" "data.bak-$2/" || true
-done
-cp -a .env "data.bak-$2/env" 2>/dev/null || true
 echo "  代码备份: $1/app.bak-$2"
 echo "  CLI 备份: $1/cli.bak-$2/ai-memory.py"
-echo "  数据备份: $1/data.bak-$2"
+if [ "$3" = "1" ]; then
+    mkdir -p "data.bak-$2"
+    for f in data/secrets.sqlite data/secrets.key data/secrets.key.lock \
+             data/backup-state.json data/history.db data/ai-memory.sqlite; do
+        [ -f "$f" ] && cp -a "$f" "data.bak-$2/" || true
+    done
+    cp -a .env "data.bak-$2/env" 2>/dev/null || true
+    echo "  数据备份: $1/data.bak-$2"
+fi
 REMOTE
 else
     echo
@@ -184,6 +193,8 @@ echo " 后端部署完成 ✅"
 if [ "$SKIP_BACKUP" -eq 0 ]; then
     echo " 代码备份: app.bak-$TIMESTAMP"
     echo " CLI 备份: cli.bak-$TIMESTAMP/ai-memory.py"
-    echo " 数据备份: data.bak-$TIMESTAMP"
+    if [ "$BACKUP_DATA" -eq 1 ]; then
+        echo " 数据备份: data.bak-$TIMESTAMP"
+    fi
 fi
 echo "=========================================="
